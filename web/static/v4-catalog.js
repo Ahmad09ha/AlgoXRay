@@ -19,6 +19,7 @@ let run = null;
 let current = null;
 let repair = null;
 let selectedWitness = null;
+let judgmentWitness = null;
 let shownHints = 0;
 
 async function request(path, body) {
@@ -39,7 +40,7 @@ async function request(path, body) {
 const text = (id, value) => { by(id).textContent = value ?? ""; };
 
 function clearResult() {
-  current = repair = selectedWitness = null;
+  current = repair = selectedWitness = judgmentWitness = null;
   by("results").hidden = true;
   text("status", "");
   text("recheck-result", "");
@@ -51,6 +52,12 @@ function showProblem() {
   const problem = problems.find(item => item.id === by("problem").value);
   if (!problem) return;
   text("statement", problem.statement);
+  const input = (problem.input_layout ?? []).map(row => row.join(" ")).join(" / ");
+  const output = {float_tokens: "قيم عددية", tokens: "قيم مفصولة بمسافات",
+    exact: "نص مطابق", unordered_tokens: "قيم بأي ترتيب"}[problem.output?.output];
+  by("problem-format").hidden = !(input && output);
+  text("format-input", input);
+  text("format-output", output);
   by("problem-link").hidden = !problem.url;
   if (problem.url) by("problem-link").href = problem.url;
   const trust = {
@@ -62,9 +69,11 @@ function showProblem() {
 }
 
 function setBusy(busy) {
-  for (const id of ["problem", "student-source", "manual-input", "analyze", "trace-run", "candidate", "recheck"]) {
+  for (const id of ["problem", "student-source", "manual-input", "analyze", "source-upload", "trace-run", "candidate", "recheck"]) {
     by(id).disabled = busy;
   }
+  by("analyze").disabled = busy || problems.length === 0;
+  by("problem").disabled = busy || problems.length === 0;
   by("cancel").hidden = !busy;
   by("cancel").disabled = false;
 }
@@ -76,7 +85,19 @@ function selectTab(selected) {
     button.setAttribute("aria-selected", String(active));
     by(button.getAttribute("aria-controls")).hidden = !active;
   }
-  if (selected === "judgment" && !by("lanterns").hidden) drawLanterns(selectedWitness);
+  if (selected === "judgment" && !by("lanterns").hidden) drawLanterns(judgmentWitness);
+}
+
+function showJudgmentWitness(witness, original = false) {
+  judgmentWitness = witness;
+  by("show-original-case").setAttribute("aria-pressed", String(original));
+  by("show-reduced-case").setAttribute("aria-pressed", String(!original));
+  by("witness").hidden = !witness;
+  text("stdin", witness?.stdin);
+  text("actual", witness?.student?.stdout || witness?.student?.status || "—");
+  text("expected", witness?.reference?.stdout || witness?.reference?.known_expected || "—");
+  by("lanterns").hidden = current?.visualization !== "lanterns" || !witness?.case;
+  if (!by("lanterns").hidden) drawLanterns(witness);
 }
 
 function render(data, mode) {
@@ -91,20 +112,23 @@ function render(data, mode) {
   const execution = witness?.student;
   const problemDetail = execution?.detail === "SyntaxError" ? "خطأ في صياغة Python" : failures[execution?.status];
   text("verdict", problemDetail ? verdict + " · " + problemDetail : verdict);
+  by("results").dataset.tone = data.status === "observed_mismatch" ? "warning" :
+    data.status === "no_witness_found" ? "positive" : "neutral";
   const reason = report.stop_reason.includes("budget") ? " · توقّف عند حد الميزانية" : "";
   text("run-summary", report.physical_executions + " تشغيلًا للعامل · " +
     (report.elapsed_ms / 1000).toFixed(1) + " ثانية" + reason);
-  by("witness").hidden = !witness;
-  text("stdin", witness?.stdin);
-  text("actual", witness?.student?.stdout || witness?.student?.status || "—");
-  text("expected", witness?.reference?.stdout || witness?.reference?.known_expected || "—");
-  by("lanterns").hidden = data.visualization !== "lanterns" || !witness?.case;
   const reduction = data.reduction ?? data.partial_observation?.reduction;
+  const original = data.original_witness;
+  const changed = Boolean(witness && original && witness.stdin !== original.stdin);
+  by("case-switch").hidden = !changed;
+  showJudgmentWitness(witness);
   by("reduction").hidden = !reduction;
   if (reduction) {
-    text("reduction-summary", "تصغير الشاهد من " + reduction.original_complexity[0] + " إلى " +
-      reduction.reduced_complexity[0] + " عنصرًا");
-    text("original-input", data.original_witness?.stdin);
+    const from = reduction.original_complexity[0];
+    const to = reduction.reduced_complexity[0];
+    text("reduction-summary", changed && from !== to ?
+      "تصغير الشاهد من " + from + " إلى " + to + " عنصرًا" : "تفاصيل تصغير الشاهد");
+    text("original-input", original?.stdin);
     text("reduction-detail", reduction.probes + " محاولة · " + (reduction.reduced_replay_count ?? 0) +
       " إعادات مكتملة للشاهد النهائي" + (reduction.original_replay_status === "verified" ?
         " · تأكّد الشاهد الأصلي" : reduction.original_replay_status === "same_as_reduced" ?
@@ -120,7 +144,7 @@ function render(data, mode) {
       by("levels").append(item);
     }
   }
-  by("levels-title").hidden = mode !== "search";
+  by("search-coverage").hidden = !data.search || mode !== "search";
   text("counters", data.search ? data.search.unique_executed + " مدخلًا في البحث الأولي · " +
     data.search.duplicate + " مكرر · " + data.search.rejected_invalid + " مرفوض" : "");
   const events = witness?.trace?.events ?? [];
@@ -214,47 +238,59 @@ function drawLanterns(witness) {
   const {positions, length} = witness.case;
   const canvas = by("lantern-plot");
   const width = canvas.clientWidth;
-  if (!width) return;
-  const pixelRatio = devicePixelRatio;
-  canvas.width = width * pixelRatio;
-  canvas.height = 130 * pixelRatio;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
   const ctx = canvas.getContext("2d");
-  ctx.scale(pixelRatio, pixelRatio);
-  const margin = 20;
+  ctx.scale(ratio, ratio);
+  const margin = 16;
   const x = point => margin + point / length * (width - margin * 2);
-  const radius = Number(witness.student.stdout?.trim());
   const sorted = [...positions].sort((a, b) => a - b);
-  let coveredUntil = 0;
-  const gaps = [];
-  if (witness.student.stdout?.trim() && Number.isFinite(radius) && radius >= 0) {
-    for (const position of sorted) {
-      const start = Math.max(0, position - radius);
-      const end = Math.min(length, position + radius);
-      if (start > coveredUntil) gaps.push([coveredUntil, start]);
-      coveredUntil = Math.max(coveredUntil, end);
-      ctx.fillStyle = "#4abdaa";
-      ctx.fillRect(x(start), 63, x(end) - x(start), 9);
+  const lamps = [...new Set(sorted)];
+
+  function track(rawOutput, label, y) {
+    const output = rawOutput?.trim();
+    const radius = Number(output);
+    const decimal = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,3})?$/;
+    const available = output && output.length <= 128 && decimal.test(output) && Number.isFinite(radius) && radius >= 0;
+    text(label, (label === "student-radius" ? "حلّك" : "المرجع") + (available ? " · " + output : " · لا قيمة"));
+    const gaps = [];
+    ctx.fillStyle = "#d0dfd9";
+    ctx.fillRect(x(0), y - 3, x(length) - x(0), 6);
+    if (available) {
+      let coveredUntil = 0;
+      for (const position of sorted) {
+        const start = Math.max(0, position - radius);
+        const end = Math.min(length, position + radius);
+        if (start > coveredUntil) gaps.push([coveredUntil, start]);
+        coveredUntil = Math.max(coveredUntil, end);
+        ctx.fillStyle = "#187365";
+        ctx.fillRect(x(start), y - 4, x(end) - x(start), 8);
+      }
+      if (coveredUntil < length) gaps.push([coveredUntil, length]);
+      ctx.fillStyle = "#dd946e";
+      for (const [start, end] of gaps) ctx.fillRect(x(start), y - 4, Math.max(1, x(end) - x(start)), 8);
     }
-    if (coveredUntil < length) gaps.push([coveredUntil, length]);
-    ctx.fillStyle = "#f5a971";
-    for (const [start, end] of gaps) ctx.fillRect(x(start), 63, Math.max(1, x(end) - x(start)), 9);
+    ctx.fillStyle = "#23413f";
+    for (const position of lamps) {
+      ctx.beginPath();
+      ctx.arc(x(position), y - 11, 2.9, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    return gaps;
   }
-  ctx.strokeStyle = "#9daec3";
-  ctx.beginPath();
-  ctx.moveTo(x(0), 78);
-  ctx.lineTo(x(length), 78);
-  ctx.stroke();
-  ctx.fillStyle = "#f5e0a5";
-  for (const position of new Set(sorted)) {
-    ctx.beginPath();
-    ctx.arc(x(position), 50, 3.5, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-  ctx.fillStyle = "#e2eaf6";
-  ctx.font = "13px system-ui";
-  ctx.fillText("0", x(0), 103);
+
+  const gaps = track(witness.student?.stdout, "student-radius", height / 4);
+  track(witness.reference?.stdout ?? witness.reference?.known_expected, "reference-radius", height * .75);
+  ctx.font = "12px system-ui";
+  ctx.direction = "ltr";
+  ctx.fillStyle = "#526668";
+  ctx.textAlign = "left";
+  ctx.fillText("0", x(0), height - 9);
   ctx.textAlign = "right";
-  ctx.fillText(String(length), x(length), 103);
+  ctx.fillText(String(length), x(length), height - 9);
   const summary = by("lantern-summary");
   summary.textContent = positions.length + " مصباحًا · طول الشارع " + length;
   if (gaps.length) {
@@ -262,7 +298,7 @@ function drawLanterns(witness) {
     ranges.dir = "ltr";
     ranges.textContent = gaps.slice(0, 4).map(pair => "[" + pair.join(", ") + "]").join(", ") +
       (gaps.length > 4 ? " …" : "");
-    summary.append(" · أجزاء خارج التغطية ", ranges);
+    summary.append(" · أجزاء ما غطّاها حلّك ", ranges);
   }
 }
 
@@ -326,12 +362,15 @@ async function start(mode, rechecking = false) {
         const item = document.createElement("li");
         const label = { witness: "الشاهد المصغّر", original_witness: "الشاهد الأصلي",
           owner_control: "اختبار معلوم", generated_regression: "اختبار مولّد" };
+        item.dataset.status = row.status;
         item.textContent = label[row.kind] + " · " + (row.status === "match" ? "اجتاز" :
           row.status === "oracle_unavailable" ? "تعذّر الحكم" : "خرج مختلف أو خطأ تشغيل");
         by("checks").append(item);
       }
     } else {
       render(result, mode);
+      by("verdict").focus({preventScroll: true});
+      by("results").scrollIntoView({block: "start"});
     }
     text("status", "");
   } catch (error) {
@@ -346,9 +385,47 @@ by("editor").addEventListener("submit", event => { event.preventDefault(); start
 by("repair-form").addEventListener("submit", event => { event.preventDefault(); start("trace", true); });
 by("trace-run").addEventListener("click", () => start("trace"));
 by("problem").addEventListener("change", showProblem);
-by("student-source").addEventListener("input", () => {
+const sourceEditor = by("student-source");
+function syncLineNumbers() {
+  const lineCount = sourceEditor.value.split("\n").length;
+  text("editor-lines", Array.from({length: lineCount}, (_, index) => String(index + 1)).join("\n"));
+  by("editor-lines").scrollTop = sourceEditor.scrollTop;
+}
+sourceEditor.addEventListener("input", () => {
+  syncLineNumbers();
   if (current) text("status", "عدّلت الكود. التقرير الظاهر مرتبط بالتشغيل السابق.");
 });
+sourceEditor.addEventListener("scroll", () => {
+  by("editor-lines").scrollTop = sourceEditor.scrollTop;
+});
+sourceEditor.addEventListener("keydown", event => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    by("editor").requestSubmit();
+  }
+});
+by("source-upload").addEventListener("click", () => by("source-file").click());
+by("source-file").addEventListener("change", async event => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (!file || run) return;
+  if (file.size > 32768) {
+    text("status", "الملف أكبر من الحد المسموح (32 KiB).");
+    return;
+  }
+  const previous = sourceEditor.value;
+  try {
+    const source = await file.text();
+    if (run || sourceEditor.value !== previous) return;
+    sourceEditor.value = source.replace(/^\uFEFF/, "");
+    text("editor-filename", file.name);
+    sourceEditor.dispatchEvent(new Event("input"));
+    sourceEditor.focus();
+  } catch {
+    text("status", "تعذّرت قراءة الملف. الصق الكود في المحرّر.");
+  }
+});
+syncLineNumbers();
 by("cancel").addEventListener("click", async () => {
   if (!run) return;
   const active = run;
@@ -363,6 +440,8 @@ by("cancel").addEventListener("click", async () => {
     }
   }
 });
+by("show-original-case").addEventListener("click", () => showJudgmentWitness(current.original_witness, true));
+by("show-reduced-case").addEventListener("click", () => showJudgmentWitness(selectedWitness));
 by("step").addEventListener("input", showEvent);
 by("previous-event").addEventListener("click", () => { by("step").stepDown(); showEvent(); });
 by("next-event").addEventListener("click", () => { by("step").stepUp(); showEvent(); });
@@ -389,13 +468,17 @@ by("export").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
 window.addEventListener("resize", () => {
-  if (selectedWitness && !by("judgment").hidden && !by("lanterns").hidden) drawLanterns(selectedWitness);
+  if (judgmentWitness && !by("judgment").hidden && !by("lanterns").hidden) drawLanterns(judgmentWitness);
 });
 
 request("").then(result => {
   problems = result;
   for (const problem of problems) by("problem").append(new Option(problem.title, problem.id));
   if (problems.some(problem => problem.id === "cf492b")) by("problem").value = "cf492b";
+  setBusy(false);
   if (problems.length) showProblem();
-  else text("status", "ما في مسائل منشورة حاليًا.");
-}).catch(error => text("status", error.message));
+  else text("statement", "ما في مسائل منشورة حاليًا.");
+}).catch(error => {
+  text("statement", "تعذّر تحميل المسائل.");
+  text("status", error.message);
+});

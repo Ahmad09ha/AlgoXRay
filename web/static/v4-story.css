@@ -75,7 +75,7 @@
 .ux-human-test>strong{grid-column:1/-1;font-size:13px}
 .ux-human-test>button{justify-self:start}
 .ux-human-review>button{margin-inline-end:7px}
-.guided-workspace #ux-load-source{font-size:11px;min-height:26px;padding:3px 8px;background:#2f4567;border-color:#547096;color:#fff}
+.guided-workspace #ux-load-source{font-size:11px;min-height:26px;padding:3px 8px;background:#36534e;border-color:#7d9991;color:var(--workspace-code-text)}
 .guided-workspace #statement{min-height:110px}
 @media(max-width:580px){.ux-human-test{grid-template-columns:1fr}.ux-human-test>strong{grid-column:auto}}
 

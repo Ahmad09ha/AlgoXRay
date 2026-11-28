@@ -28,6 +28,12 @@ def test(url,folder):
         page.locator("#import-problem").click()
         expect(page.locator("#status")).to_contain_text("Codeforces")
         assert not runs
+        page.get_by_role("button", name="إعداد المرجع والنشر").click()
+        expect(page.locator("#ux-reference-source")).to_be_visible()
+        expect(page.locator("#catalog-publish")).to_be_visible()
+        assert not runs
+        page.locator("#ux-manual-problem > summary").click()
+        checks.append("curator_shortcut_opens_reference_and_publication")
         def tab(name):page.locator("#ux-tab-"+name).click()
         def mode(name):
             tab("advanced")

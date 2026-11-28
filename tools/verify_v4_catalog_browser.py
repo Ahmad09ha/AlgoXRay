@@ -51,15 +51,30 @@ def verify(base_url, target, browser_path):
         expect(page.locator("#problem")).to_have_value("cf492b")
         assert page.locator("#package,#reference-source,#trusted").count() == 0
         source = page.locator("#student-source")
-        source.fill(INCORRECT)
+        expect(page.locator("#problem-format")).to_be_visible()
+        page.locator("#source-file").set_input_files(
+            {"name": "lanterns.py", "mimeType": "text/x-python", "buffer": INCORRECT.encode("utf-8")}
+        )
+        expect(source).to_have_value(INCORRECT)
+        expect(page.locator("#editor-filename")).to_have_text("lanterns.py")
+        assert page.locator("#editor-lines").inner_text().split() == ["1", "2", "3", "4", "5"]
+        page.screenshot(path=str(target / "catalog-editor.png"), full_page=True)
         bad = run("wrong_answer")
         assert bad["status"] == "observed_mismatch", bad["status"]
         assert tuple(bad["reduction"]["reduced_complexity"]) < tuple(bad["reduction"]["original_complexity"])
         assert bad["replay_count"] == 3
         expect(page.locator("#lanterns")).to_be_visible()
+        expect(page.locator("#student-radius")).to_contain_text("حلّك")
+        expect(page.locator("#reference-radius")).to_contain_text("المرجع")
+        expect(page.locator("#lantern-summary")).to_contain_text("أجزاء ما غطّاها حلّك")
         expect(page.locator("#levels li")).to_have_count(6)
-        page.screenshot(path=str(target / "catalog-judgment.png"), full_page=True)
         count = len(requests)
+        page.locator("#show-original-case").click()
+        expect(page.locator("#stdin")).to_have_text(bad["original_witness"]["stdin"])
+        page.locator("#show-reduced-case").click()
+        expect(page.locator("#stdin")).to_have_text(bad["witness"]["stdin"])
+        assert len(requests) == count
+        page.screenshot(path=str(target / "catalog-judgment.png"), full_page=True)
         tab("trace")
         expect(page.locator("#event-label")).not_to_be_empty()
         page.locator("#next-event").click()
@@ -118,6 +133,7 @@ def verify(base_url, target, browser_path):
         assert second["status"] == "observed_mismatch" and second["witness"]["case"] == {"w": 2}
         page.set_viewport_size({"width": 430, "height": 890})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(target / "catalog-mobile.png"), full_page=True)
         assert not errors, errors
         browser.close()
     return reports

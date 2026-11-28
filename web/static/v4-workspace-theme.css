@@ -1,0 +1,16 @@
+:root {
+  --workspace-bg: #f4f6f5;
+  --workspace-surface: #fff;
+  --workspace-ink: #172b2b;
+  --workspace-muted: #526668;
+  --workspace-line: #d9e2de;
+  --workspace-accent: #11675a;
+  --workspace-accent-strong: #084b41;
+  --workspace-accent-tint: #e9f5ef;
+  --workspace-warning: #8c3922;
+  --workspace-warning-tint: #fff2eb;
+  --workspace-code: #162727;
+  --workspace-code-text: #e6f3eb;
+  --workspace-focus: #1d876f;
+  --workspace-mono: "Cascadia Code", Consolas, "Liberation Mono", monospace;
+}

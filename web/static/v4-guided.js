@@ -11,7 +11,7 @@
  const by=id=>document.getElementById(id);
  const label=id=>by(id).closest("label")||by(id);
  const field=id=>{const target=by(id),l=document.querySelector('label[for="'+id+'"]');return l?append(node("div","ux-field"),l,target):target};
- const heading=(section,n,title)=>{const h=section.querySelector("h2");h.textContent=title;const wrap=node("div","ux-heading");section.insertBefore(wrap,h);append(wrap,node("span","ux-step-number",n),h)};
+ const heading=(section,title)=>{const h=section.querySelector("h2");h.textContent=title};
  const desc=text=>node("p","ux-description",text);
  const disclosure=(title,id,items,open=false)=>{const d=node("details","ux-disclosure");d.id=id;d.open=open;const c=node("div","ux-disclosure-content");append(d,node("summary","",title),c);append(c,...items);return d};
  const link=node("a","",expert?"الواجهة المبسطة":"وضع الخبير");
@@ -19,21 +19,20 @@
  const headerActions=node("div","ux-header-actions");append(headerActions,header.querySelector("a"),by("student-catalog"),link);header.append(headerActions);
  if(expert)return;
  document.body.classList.add("guided-workspace");
- header.querySelector("p").textContent="فهم الخوارزميات، بالأدلة.";
  const classic=headerActions.querySelector("a");classic.textContent="النسخة السابقة";classic.target="_blank";classic.rel="noopener";
  const problem=by("demo").closest(".panel"),codePanel=by("source").closest(".panel"),settings=by("health").closest(".status");
- const intro=append(node("div","ux-intro"),node("h2","","جرّب حلّك على Codeforces"),desc("ألصق رابط المسألة وكود Python لفحص الأمثلة وحالات الحدود المدعومة."));
+ const intro=append(node("div","ux-intro"),node("h2","","جهّز المسائل واختبر الحلول"),desc("راجع حلًا مرجعيًا للنشر في الكتالوج، أو افحص حل Python على عينات رابط Codeforces."));
  const modes=node("div","ux-modes");modes.setAttribute("role","group");modes.setAttribute("aria-label","هدف التحليل");
  let mode="full",tabs=null;
  const modeButtons=[];
- for(const [id,n,title,detail] of [
-  ["full","01","التحليل الشامل","افهم التنفيذ، اكتشف الأخطاء، وقس الأداء في رحلة واحدة."],
-  ["diagnose","02","تشخيص الخطأ","اعثر على حالة فشل صغيرة وافحص سببها المحتمل."],
-  ["understand","03","فهم التنفيذ","شاهد خطوات الكود والقيم المتغيرة على مدخل تختاره."],
-  ["performance","04","قياس الأداء","قس الزمن دون تتبع أو افحص نمو الزمن مع حجم المدخلات."]
+ for(const [id,title,detail] of [
+  ["full","التحليل الشامل","افهم التنفيذ، اكتشف الأخطاء، وقس الأداء في رحلة واحدة."],
+  ["diagnose","تشخيص الخطأ","اعثر على حالة فشل صغيرة وافحص سببها المحتمل."],
+  ["understand","فهم التنفيذ","شاهد خطوات الكود والقيم المتغيرة على مدخل تختاره."],
+  ["performance","قياس الأداء","قس الزمن دون تتبع أو افحص نمو الزمن مع حجم المدخلات."]
  ]){
   const b=node("button","ux-mode");b.type="button";b.dataset.mode=id;b.setAttribute("aria-pressed",String(mode===id));
-  append(b,node("span","ux-mode-index",n),node("strong","",title),node("small","",detail));modes.append(b);modeButtons.push(b);
+  append(b,node("strong","",title),node("small","",detail));modes.append(b);modeButtons.push(b);
  }
  const separateModes=node("div","ux-single-modes");append(separateModes,...modeButtons.slice(1));
  const separate=disclosure("أدوات منفصلة (اختياري)","ux-separate-modes",[separateModes]);
@@ -95,7 +94,17 @@
  const manualProblem=disclosure("نص المسألة والأمثلة المحفوظة","ux-manual-problem",[
   problemHint,currentProblem,draftEntry,preparationHelp,savedProblem,packageReview,approvalMessage,approvalDetails
  ]);
- problem.replaceChildren(ph,urlInput,manualProblem);
+ const authorShortcut=node("button","ux-author-shortcut","إعداد المرجع والنشر");
+ authorShortcut.type="button";
+ authorShortcut.addEventListener("click",()=>{
+  manualProblem.open=true;
+  packageReview.open=true;
+  author.open=true;
+  if(!authorForm.isDirty())authorForm.refresh();
+  by("catalog-authoring").open=true;
+  author.querySelector("summary").focus();
+ });
+ problem.replaceChildren(ph,urlInput,authorShortcut,manualProblem);
  function syncApproval(){
   const raw=approval.textContent.trim();let state;
   try{state=JSON.parse(raw)}catch(e){}
@@ -111,7 +120,7 @@
  new MutationObserver(syncApproval).observe(approval,{childList:true,subtree:true,characterData:true});
  syncApproval();
  by("demo").value="sum";
- heading(problem,"1","المسألة");
+ heading(problem,"المسألة");
  approved.firstChild.textContent="المسألة المعتمدة ";
  approve.textContent="فحص واعتماد المسألة";approve.classList.add("ux-primary");
  by("load").textContent="تحميل المثال";by("correct").textContent="حل صحيح";by("mutant").textContent="حل فيه خطأ";
@@ -219,7 +228,7 @@
  trusted.classList.add("ux-field");aiLabel.classList.add("ux-field");
  run.textContent="ابحث عن الخطأ";observe.textContent="ابدأ التتبع";benchmark.textContent="قس زمن التنفيذ";cancel.textContent="إلغاء";
  codePanel.replaceChildren(ch,taskHint,editor,source,trusted,diagnoseControls,independentControls,autoNote,fullConsent,actionRow,advanced,timing,performanceControls,friendly,status);
- heading(codePanel,"2","الكود والتنفيذ");
+ heading(codePanel,"الكود والتنفيذ");
  // Settings are available without presenting provider internals on the normal path.
  const settingItems=Array.from(settings.childNodes);
  const settingsWarning=node("p","ux-status-message");settingsWarning.hidden=true;settingsWarning.setAttribute("role","status");settingsWarning.dataset.tone="warning";

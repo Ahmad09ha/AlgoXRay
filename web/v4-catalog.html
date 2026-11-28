@@ -5,26 +5,58 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
+  <link rel="stylesheet" href="/static/v4-workspace-theme.css">
   <link rel="stylesheet" href="/static/v4-catalog.css">
   <script src="/static/v4-catalog.js" defer></script>
 </head>
-<body>
+<body class="catalog-page">
 <header class="catalog-header">
-  <div><strong dir="ltr">AlgoXRay</strong><span>كتالوج المسائل</span></div>
-  <small>نسخة العرض المحلي</small>
+  <div class="catalog-header-inner">
+    <a class="catalog-brand" href="/v4/catalog" aria-label="AlgoXRay"><i aria-hidden="true"></i><bdi>AlgoXRay</bdi></a>
+    <nav aria-label="مساحات العمل">
+      <a aria-current="page" href="/v4/catalog">كتالوج الطالب</a>
+      <a href="/v4">واجهة المشغّل</a>
+    </nav>
+    <span class="catalog-local"><i aria-hidden="true"></i>تشغيل محلي</span>
+  </div>
 </header>
 <main class="catalog">
+  <div class="catalog-intro">
+    <div>
+      <h1>حلّل حلّك</h1>
+      <p>اختَر مسألة وشغّل اختبارات على كودك. إذا ظهر فرق، تتبّع التنفيذ على المدخل اللي كشفه.</p>
+    </div>
+  </div>
   <section class="catalog-input" aria-label="تحليل حل">
     <aside class="panel problem">
       <label for="problem">المسألة</label>
-      <select id="problem" dir="ltr" aria-describedby="statement"></select>
-      <p id="statement"></p>
-      <a id="problem-link" target="_blank" rel="noopener">نص المسألة الأصلي ↗</a>
-      <small id="trust"></small>
+      <select id="problem" dir="auto" aria-describedby="statement" disabled></select>
+      <div class="problem-body">
+        <p id="statement" aria-live="polite">عم نحمّل المسائل…</p>
+        <dl id="problem-format" hidden>
+          <div><dt>صيغة المدخل</dt><dd id="format-input"></dd></div>
+          <div><dt>صيغة الخرج</dt><dd id="format-output"></dd></div>
+        </dl>
+      </div>
+      <div class="problem-footer">
+        <a id="problem-link" target="_blank" rel="noopener" hidden>نص المسألة الأصلي</a>
+        <small id="trust"></small>
+      </div>
     </aside>
     <form class="panel editor" id="editor">
-      <label for="student-source">حلّك بلغة Python</label>
-      <textarea id="student-source" rows="9" dir="ltr" spellcheck="false" placeholder="Paste your Python code here"></textarea>
+      <div class="editor-heading">
+        <label for="student-source">حلّك بلغة Python</label>
+        <button id="source-upload" type="button">تحميل ملف</button>
+        <input id="source-file" type="file" accept=".py,text/plain" hidden>
+      </div>
+      <div class="editor-shell" dir="ltr">
+        <div class="editor-filebar"><span id="editor-filename">solution.py</span><span>Python</span></div>
+        <div class="editor-buffer">
+          <pre id="editor-lines" aria-hidden="true">1</pre>
+          <textarea id="student-source" dir="ltr" rows="9" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    placeholder="# Paste your Python solution here"></textarea>
+        </div>
+      </div>
       <details id="specific-input">
         <summary>تتبّع مدخل محدد</summary>
         <label for="manual-input">المدخل بصيغة المسألة</label>
@@ -32,57 +64,72 @@
         <button id="trace-run" type="button">تتبّع هذا المدخل</button>
       </details>
       <div class="editor-actions">
-        <button type="submit" id="analyze" class="primary">حلّل الكود</button>
+        <button type="submit" id="analyze" class="primary" disabled>حلّل الكود</button>
         <button type="button" id="cancel" hidden>إلغاء</button>
         <span id="status" role="status"></span>
       </div>
     </form>
   </section>
   <section class="panel catalog-results" id="results" hidden>
-    <div class="result-head">
-      <div><h1 id="verdict"></h1><p id="run-summary"></p></div>
+    <header class="result-head">
+      <div>
+        <h2 id="verdict" tabindex="-1"></h2>
+        <p id="run-summary"></p>
+      </div>
       <button type="button" id="export">تنزيل التقرير</button>
-    </div>
+    </header>
     <div class="catalog-tabs" role="tablist" aria-label="تفاصيل النتيجة">
       <button type="button" id="tab-judgment" role="tab" aria-controls="judgment" aria-selected="true">النتيجة والاختبارات</button>
       <button type="button" id="tab-trace" role="tab" aria-controls="trace" aria-selected="false" tabindex="-1">تتبّع التنفيذ</button>
       <button type="button" id="tab-hints" role="tab" aria-controls="hints" aria-selected="false" tabindex="-1">التلميحات</button>
       <button type="button" id="tab-repair" role="tab" aria-controls="repair" aria-selected="false" tabindex="-1">إعادة التحقق</button>
     </div>
-    <div id="judgment" role="tabpanel" aria-labelledby="tab-judgment">
-      <div class="triplet" id="witness">
-        <div><h2>المدخل</h2><pre id="stdin"></pre></div>
-        <div><h2>خرج حلّك</h2><pre id="actual"></pre></div>
-        <div><h2>الخرج المتوقع</h2><pre id="expected"></pre></div>
+    <div id="judgment" role="tabpanel" aria-labelledby="tab-judgment" hidden>
+      <div class="case-switch" id="case-switch" role="group" aria-label="المدخل المعروض" hidden>
+        <button type="button" id="show-reduced-case" aria-pressed="true">الشاهد المصغّر</button>
+        <button type="button" id="show-original-case" aria-pressed="false">المدخل الأول</button>
       </div>
-      <section id="lanterns" hidden>
-        <h2>تغطية الشارع</h2>
-        <canvas id="lantern-plot" role="img" aria-describedby="lantern-summary"></canvas>
+      <div class="catalog-outputs" id="witness">
+        <div><h3>المدخل المجرب</h3><pre id="stdin"></pre></div>
+        <div class="actual-output"><h3>خرج حلّك</h3><pre id="actual"></pre></div>
+        <div class="expected-output"><h3>الخرج المتوقع</h3><pre id="expected"></pre></div>
+      </div>
+      <section class="catalog-figure" id="lanterns" hidden>
+        <div class="catalog-figure-heading">
+          <h3>تغطية الشارع</h3>
+          <ul class="lantern-key" aria-label="مفتاح الرسم"><li>مصباح</li><li>مغطّى</li><li>غير مغطّى</li></ul>
+        </div>
+        <div class="lantern-graphic">
+          <span class="radius-student" id="student-radius">حلّك</span>
+          <span class="radius-reference" id="reference-radius">المرجع</span>
+          <canvas id="lantern-plot" role="img" aria-label="مقارنة تغطية الشارع" aria-describedby="student-radius reference-radius lantern-summary"></canvas>
+        </div>
         <p id="lantern-summary"></p>
       </section>
       <details id="reduction" hidden>
         <summary id="reduction-summary"></summary>
-        <h2>المدخل الأصلي</h2><pre id="original-input"></pre>
+        <h3>المدخل الأصلي</h3><pre id="original-input"></pre>
         <p id="reduction-detail"></p>
       </details>
-      <h2 id="levels-title">مستويات الاختبار</h2>
-      <ul id="levels" aria-labelledby="levels-title"></ul>
-      <p id="counters"></p>
+      <section class="catalog-coverage" id="search-coverage">
+        <h3 id="levels-title">مستويات الاختبار</h3>
+        <ul id="levels" aria-labelledby="levels-title"></ul>
+        <p id="counters"></p>
+      </section>
     </div>
     <div id="trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
-      <p id="trace-summary"></p>
-      <p id="trace-time"></p>
+      <div class="trace-meta"><p id="trace-summary"></p><p id="trace-time"></p></div>
       <div class="trace-controls" id="trace-controls">
         <button type="button" id="previous-event">السابق</button>
         <label for="step">خطوة التنفيذ</label>
         <input type="range" id="step" min="1" value="1">
         <button type="button" id="next-event">التالي</button>
       </div>
-      <p id="event-label"></p>
       <ol id="event-path" aria-label="مسار أحداث التنفيذ" dir="ltr"></ol>
-      <div class="triplet trace-columns">
-        <div><h2>سطر الكود</h2><pre id="active-line"></pre></div>
-        <div><h2>القيم المرصودة</h2><pre id="locals"></pre></div>
+      <p id="event-label" aria-live="polite"></p>
+      <div class="catalog-trace-columns">
+        <div><h3>سطر الكود</h3><pre id="active-line"></pre></div>
+        <div><h3>القيم المرصودة</h3><pre id="locals"></pre></div>
       </div>
       <details id="observed-flow" hidden>
         <summary>الانتقالات المرصودة بين الأسطر</summary>
@@ -97,14 +144,14 @@
     <div id="hints" role="tabpanel" aria-labelledby="tab-hints" hidden>
       <ol id="hint-list"></ol>
       <p id="no-hints">التلميحات تظهر عندما يتأكد شاهد فشل.</p>
-      <button type="button" id="next-hint">أظهر التلميح التالي</button>
+      <button type="button" class="primary" id="next-hint">أظهر التلميح التالي</button>
     </div>
     <div id="repair" role="tabpanel" aria-labelledby="tab-repair" hidden>
       <p id="repair-help">بعد اكتشاف حالة فشل، الصق الحل المعدّل لاختباره على الشاهد وحالات إضافية.</p>
       <form id="repair-form">
         <label for="candidate">الحل المعدّل</label>
         <textarea id="candidate" rows="8" dir="ltr" spellcheck="false"></textarea>
-        <button type="submit" id="recheck">تحقّق من التصحيح</button>
+        <button class="primary" type="submit" id="recheck">تحقّق من التصحيح</button>
       </form>
       <p id="recheck-result" role="status"></p>
       <ul id="checks"></ul>
