@@ -60,12 +60,17 @@ def observed_example(p,source,witness):
             **diagnose_execution(p,source,witness),
             "scope":"One example already observed during bounded search, not a failure witness or proof of general correctness. Instrumented timing is not normal runtime."}
 
-def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False):
+def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False,max_worker_calls=None,worker_seconds=None):
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32:
         raise ValueError("Invalid analysis budget")
     if type(session_seconds) not in (int,float) or not 1<=session_seconds<=300:raise ValueError("Invalid session budget")
+    default_worker_calls = 3 * (8 + len(p.get("test_plan", {}).get("fixed", ())) + count + reduce_calls + 3 + 6 + 4)
+    if max_worker_calls is not None and (type(max_worker_calls) is not int or not 1 <= max_worker_calls <= default_worker_calls):
+        raise ValueError("Invalid worker call budget")
+    if worker_seconds is not None and (type(worker_seconds) not in (int, float) or not .05 <= worker_seconds <= 3):
+        raise ValueError("Invalid per-worker budget")
     ledger=RunLedger("analysis",source,package=p,run_id=run_id,session_seconds=session_seconds,
-        max_executions=3*(8+len(p.get("test_plan", {}).get("fixed", ()))+count+reduce_calls+3+6+4),
+        max_executions=default_worker_calls if max_worker_calls is None else max_worker_calls,
         parameters={"seed":seed,"count":count,"reduce_calls":reduce_calls,"case":case,"generator":generator,
                     "spectrum":spectrum,"guided":guided,"ai_requested":provider is not None,
                     "model":getattr(provider,"model",None),"trace_limit":128,"replays":3,"capture_example":capture_example})
@@ -73,13 +78,13 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
                           ("diagnosis",provider is not None),("spectrum",spectrum)):
         if not enabled:ledger.skip(stage,"not_requested")
     try:
-        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example)
+        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds)
         return ledger.finish(result)
     except BudgetExhausted as exc:
         return ledger.finish({"status":"inconclusive","stop_reason":str(exc),
                               "scope":"Analysis stopped at a declared session budget checkpoint. Partial observations are not a new verified verdict."},stop_reason=str(exc))
 
-def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example):
+def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds):
     ledger.enter("validation")
     validate_package(p);m=p["manifest"]
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32: raise ValueError("Invalid analysis budget")
@@ -95,6 +100,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         nonlocal executions
         executions+=1
         options = {"cancel": cancel} if cancel is not None else {}
+        if worker_seconds is not None:
+            options["seconds"] = worker_seconds
         if catalog_search and trace_limit == 0:
             options["mode"] = "benchmark_uninstrumented"
         return ledger.execute(run, role, src, stdin, trace_limit=trace_limit, **options)
@@ -154,6 +161,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             found=result
             if search is not None:
                 search["selected_case_origin"] = search["tests"][-1]
+                search["first_mismatch_ms"] = ledger.elapsed()
             break
         if capture_example and example is None and (not catalog_search or result["kind"] == "match"):
             example = result
@@ -278,6 +286,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     witness,failure=replay_case(found,128,"Best witness")
     if failure:return failure
     reduction["reduced_replay_count"]=3
+    reduction["first_verified_ms"] = ledger.elapsed()
     seen.add(digest(witness["case"]))
     ledger.partial.update(witness=witness,replay_verified=True)
     if accepted:
