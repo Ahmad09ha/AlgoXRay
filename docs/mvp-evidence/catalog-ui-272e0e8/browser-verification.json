@@ -1,0 +1,63 @@
+{
+  "commit": "272e0e85270d7cec2ebf7d0bd236f8c21dac1504",
+  "worker": "local Docker",
+  "catalog": {
+    "wrong_answer": {
+      "status": "observed_mismatch",
+      "run_id": "516d462d1179402e97099a4899a775b1",
+      "worker_calls": 22
+    },
+    "partial_repair": {
+      "status": "not_passed_or_inconclusive",
+      "run_id": "b67de2e430554b5498561b041fb08289",
+      "worker_calls": 26
+    },
+    "verified_repair": {
+      "status": "passed_named_tests",
+      "run_id": "c9b55a4b63724773af87dbf27b3b4f46",
+      "worker_calls": 26
+    },
+    "large_witness": {
+      "status": "observed_mismatch",
+      "run_id": "df32612457ef470f8fbdea74aa1b1434",
+      "worker_calls": 36
+    },
+    "truncated_trace": {
+      "status": "no_witness_found",
+      "run_id": "be86d544eeaf475bb2df1b7b365edffd",
+      "worker_calls": 4
+    },
+    "second_problem": {
+      "status": "observed_mismatch",
+      "run_id": "d4c4febff86c478f80ed8029dbe9c0ee",
+      "worker_calls": 12
+    }
+  },
+  "operator": {
+    "status": "passed",
+    "checks": [
+      "curator_shortcut_opens_reference_and_publication",
+      "guided_default_hides_technical_controls",
+      "mode_switch_is_local",
+      "manual_trace_without_reference",
+      "manual_performance_measurement",
+      "reviewed_demo_witness_and_progressive_evidence",
+      "evidence_and_reports_remain_reachable",
+      "mobile_layout_and_source_review_reset",
+      "expert_view_preserves_original_controls"
+    ],
+    "page_errors": [],
+    "external_requests": [],
+    "scope": "Synthetic local browser journeys. No human usability evaluation.",
+    "observation": "manual_observation",
+    "diagnosis": "observed_mismatch",
+    "case": {
+      "n": 3,
+      "a": [
+        1,
+        2,
+        3
+      ]
+    }
+  }
+}
