@@ -148,8 +148,11 @@ function showEvent() {
   const position = Number(by("step").value) - 1;
   const event = events[position];
   const labels = { before_line: "قبل تنفيذ السطر", call: "دخول الدالة", return: "رجوع الدالة", exception: "استثناء" };
+  const timing = event?.snapshot_meta;
+  const limits = timing ? " · حتى " + timing.max_collection_items + " عنصرًا في لقطة المجموعة" +
+    (timing.omitted_locals ? " · " + timing.omitted_locals + " متغيرًا غير معروض" : "") : "";
   text("event-label", event ? labels[event.snapshot_timing] + " · السطر " + event.line + " · " +
-    event.function + " · " + event.frame_id + (event.parent_frame_id ? " ← " + event.parent_frame_id : "") : "");
+    event.function + " · " + event.frame_id + (event.parent_frame_id ? " ← " + event.parent_frame_id : "") + limits : "");
   const sourceLine = event && current.student_source.split(/\r?\n/)[event.line - 1];
   text("active-line", sourceLine !== undefined && event ? event.line + "  " + sourceLine : "");
   text("locals", event ? JSON.stringify(event.locals, null, 2) : "");
@@ -252,9 +255,15 @@ function drawLanterns(witness) {
   ctx.fillText("0", x(0), 103);
   ctx.textAlign = "right";
   ctx.fillText(String(length), x(length), 103);
-  const gapList = gaps.slice(0, 4).map(pair => "[" + pair.join(", ") + "]").join("، ");
-  text("lantern-summary", positions.length + " مصباحًا · طول الشارع " + length +
-    (gaps.length ? " · أجزاء خارج التغطية: " + gapList + (gaps.length > 4 ? "…" : "") : ""));
+  const summary = by("lantern-summary");
+  summary.textContent = positions.length + " مصباحًا · طول الشارع " + length;
+  if (gaps.length) {
+    const ranges = document.createElement("bdi");
+    ranges.dir = "ltr";
+    ranges.textContent = gaps.slice(0, 4).map(pair => "[" + pair.join(", ") + "]").join(", ") +
+      (gaps.length > 4 ? " …" : "");
+    summary.append(" · أجزاء خارج التغطية ", ranges);
+  }
 }
 
 function showHints() {
