@@ -22,7 +22,7 @@ for i in range(1, n):
 print(radius)
 """
 PARTIAL = CORRECT.replace("(positions[i] - positions[i-1])/2", "(positions[i] - positions[i-1])//2")
-LARGE = CORRECT.replace("print(radius)", "print(radius + (length == 10**9 and min(positions) == length))")
+LARGE = CORRECT.replace("print(radius)", "print(radius + 2 * (length == 10**9 and min(positions) == length))")
 
 
 def verify(base_url, target, browser_path):
@@ -92,7 +92,7 @@ def verify(base_url, target, browser_path):
 
         source.fill(LARGE)
         large = run("large_witness")
-        assert large["status"] == "observed_mismatch" and large["original_case"]["n"] == 1000
+        assert large["status"] == "observed_mismatch" and large["original_case"]["n"] == 1000, (large["status"], large.get("original_case", {}).get("n"))
         assert large["witness"]["case"]["n"] < 1000
         assert large["run_report"]["source_sha256"] != bad["run_report"]["source_sha256"]
         page.screenshot(path=str(target / "catalog-large.png"), full_page=True)

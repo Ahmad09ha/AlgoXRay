@@ -211,8 +211,8 @@
  const performanceControls=append(node("div","ux-task-controls"),scale,profile);
  const fullButton=node("button","ux-primary");fullButton.id="ux-run-full";fullButton.type="button";
  const fullConsent=desc("");fullConsent.id="ux-full-consent";
- importButton.textContent="استيراد النص وتشغيل الحل";importButton.classList.add("ux-primary");
- const autoNote=desc("بالضغط تؤكد أنك تثق بالكود الظاهر وتشغّله محلياً على مدخلات الاختبار.");autoNote.id="ux-auto-note";
+ importButton.textContent="معاينة اختبارات الرابط";importButton.classList.add("ux-primary");
+ const autoNote=desc("معاينة الرابط تشغّل العينات والحالات المتاحة. افتح كتالوج الطالب للبحث عن شاهد وتصغيره في مسألة مجهّزة.");autoNote.id="ux-auto-note";
  const actionRow=append(node("div","ux-actions"),importButton,fullButton,run,observe,benchmark,cancel);
  const friendly=node("p","ux-status-message","");friendly.hidden=true;friendly.id="ux-friendly-status";friendly.setAttribute("role","status");
  const ch=codePanel.querySelector("h2"),editor=append(node("div","ux-editor-title"),node("span","","solution.py"),fileButton,sourceFile);
@@ -513,7 +513,7 @@
    packageReview.open=true;author.open=true;msg("status","احفظ المرجع والاختبارات في نموذج المراجعة أولاً.");return
   }
   if(fromDraft&&problemUrl.value.trim()){
-   msg("status","استخدم «استيراد النص وتشغيل الحل» لاختبار الرابط الموجود.");return
+   msg("status","استخدم «معاينة اختبارات الرابط» لاختبار الرابط الموجود.");return
   }
   if(fromDraft&&by("statement").value.trim()&&draft?.manifest?.statement!==by("statement").value){
    draftEntry.hidden=false;prepareDraft.focus();

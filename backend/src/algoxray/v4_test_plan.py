@@ -141,7 +141,7 @@ def plan(package, seed, count, generator="catalog"):
 
 def unique_proposals(manifest, proposals, stats):
     """Deduplicate canonical stdin and record proposal losses before execution."""
-    seen = set()
+    seen = {}
     for row in proposals:
         stats["proposed"] += 1
         try:
@@ -154,6 +154,11 @@ def unique_proposals(manifest, proposals, stats):
         identity = sha(stdin)
         if identity in seen:
             stats["duplicate"] += 1
+            first_level = seen[identity]
+            if first_level != row["level"]:
+                stats.setdefault("cross_level_duplicates", []).append({
+                    "input_sha256": identity, "first_level": first_level, "also_level": row["level"],
+                })
             continue
-        seen.add(identity)
+        seen[identity] = row["level"]
         yield row, identity

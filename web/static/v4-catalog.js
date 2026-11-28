@@ -126,7 +126,11 @@ function render(data, mode) {
   text("trace-summary", events.length ? events.length + " حدثًا من حلّك · " +
     (witness.trace.trace_status === "truncated" ? "سجل الأحداث مقتطع" : "سجل الأحداث مكتمل") :
     "لا تتوفر أحداث تتبّع لهذه النتيجة.");
+  const profile = witness?.trace?.profile;
+  text("trace-time", Number.isFinite(profile?.execution_wall_ns) ?
+    "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
   showEvent();
+  showEvidenceLinks(data);
   shownHints = 0;
   showHints();
   by("repair-form").hidden = data.status !== "observed_mismatch";
@@ -163,6 +167,40 @@ function showEvent() {
   });
   by("previous-event").disabled = position <= 0;
   by("next-event").disabled = position >= events.length - 1;
+}
+
+function showEvidenceLinks(data) {
+  const events = selectedWitness?.trace?.events ?? [];
+  function link(heading, eventId) {
+    const step = events.findIndex(event => event.event_id === eventId);
+    const entry = document.createElement("li");
+    if (step < 0) {
+      entry.textContent = heading;
+      return entry;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = heading;
+    button.addEventListener("click", () => {
+      by("step").value = step + 1;
+      showEvent();
+      by("step").focus();
+    });
+    entry.append(button);
+    return entry;
+  }
+
+  const flow = data.observed_flow;
+  const lines = new Map((flow?.nodes ?? []).map(node => [node.id, node.line]));
+  const edges = [...(flow?.edges ?? [])].sort((a, b) => b.count - a.count).slice(0, 8);
+  by("observed-flow").hidden = edges.length === 0;
+  by("flow-list").replaceChildren(...edges.map(edge => link(
+    "السطر " + lines.get(edge.from) + " ثم " + lines.get(edge.to) + " · " + edge.count + " مرات",
+    edge.event_pairs[0]?.[1]
+  )));
+  const ranking = (data.localization?.ranked ?? []).slice(0, 8);
+  by("suspected-lines").hidden = ranking.length === 0;
+  by("localization-list").replaceChildren(...ranking.map(row => link("السطر " + row.line, row.event_ids[0])));
 }
 
 function drawLanterns(witness) {

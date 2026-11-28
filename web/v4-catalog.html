@@ -71,6 +71,7 @@
     </div>
     <div id="trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
       <p id="trace-summary"></p>
+      <p id="trace-time"></p>
       <div class="trace-controls" id="trace-controls">
         <button type="button" id="previous-event">السابق</button>
         <label for="step">خطوة التنفيذ</label>
@@ -83,6 +84,15 @@
         <div><h2>سطر الكود</h2><pre id="active-line"></pre></div>
         <div><h2>القيم المرصودة</h2><pre id="locals"></pre></div>
       </div>
+      <details id="observed-flow" hidden>
+        <summary>الانتقالات المرصودة بين الأسطر</summary>
+        <ol id="flow-list"></ol>
+      </details>
+      <details id="suspected-lines" hidden>
+        <summary>مواضع للفحص حسب الأدلة</summary>
+        <p>هذه الأسطر مرتبطة بأحداث مرصودة. قد يكون السبب عملية حسابية غائبة.</p>
+        <ol id="localization-list"></ol>
+      </details>
     </div>
     <div id="hints" role="tabpanel" aria-labelledby="tab-hints" hidden>
       <ol id="hint-list"></ol>

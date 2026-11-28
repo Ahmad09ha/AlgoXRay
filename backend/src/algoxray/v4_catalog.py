@@ -170,6 +170,9 @@ def student_analysis(package, result):
                                          "witness": _witness(partial["witness"], show_trace=partial.get("replay_verified", False))}
     if result.get("detail", {}).get("case") is not None:
         public["detail"] = _witness(result["detail"])
+    graph = result.get("student_graph") or result.get("example_observation", {}).get("student_graph")
+    if graph:
+        public["observed_flow"] = _fields(graph, ("nodes", "edges"))
     if result.get("evidence_localization"):
         public["localization"] = result["evidence_localization"]
     if raw and result["status"] == "observed_mismatch":

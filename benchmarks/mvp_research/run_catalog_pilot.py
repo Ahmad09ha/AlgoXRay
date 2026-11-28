@@ -94,7 +94,7 @@ def main():
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8") as raw:
         raw.write(json.dumps({"kind": "protocol", **settings}) + "\n")
-        for problem in catalog.list():
+        for problem in (row for row in catalog.list() if row["id"] in PROGRAMS):
             package = catalog.load(problem["id"], problem["key"])
             for program in PROGRAMS[problem["id"]]:
                 for seed in args.seeds:
