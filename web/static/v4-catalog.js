@@ -86,7 +86,11 @@ function render(data, mode) {
   const report = data.run_report;
   const verdict = mode === "trace" && witness?.judgment?.status === "accepted" ?
     "خرج الحل يطابق المتوقع لهذا المدخل" : statusLabels[data.status] ?? data.status;
-  text("verdict", verdict);
+  const failures = {timeout: "انتهت مهلة العامل", output_limit: "تجاوز الخرج الحد المسموح",
+    infrastructure_error: "تعذّر تشغيل العامل", exception: "استثناء أثناء تنفيذ حلّك"};
+  const execution = witness?.student;
+  const problemDetail = execution?.detail === "SyntaxError" ? "خطأ في صياغة Python" : failures[execution?.status];
+  text("verdict", problemDetail ? verdict + " · " + problemDetail : verdict);
   const reason = report.stop_reason.includes("budget") ? " · توقّف عند حد الميزانية" : "";
   text("run-summary", report.physical_executions + " تشغيلًا للعامل · " +
     (report.elapsed_ms / 1000).toFixed(1) + " ثانية" + reason);
@@ -101,7 +105,7 @@ function render(data, mode) {
     text("reduction-summary", "تصغير الشاهد من " + reduction.original_complexity[0] + " إلى " +
       reduction.reduced_complexity[0] + " عنصرًا");
     text("original-input", data.original_witness?.stdin);
-    text("reduction-detail", reduction.probes + " محاولة · " + reduction.reduced_replay_count +
+    text("reduction-detail", reduction.probes + " محاولة · " + (reduction.reduced_replay_count ?? 0) +
       " إعادات مكتملة للشاهد النهائي" + (reduction.original_replay_status === "verified" ?
         " · تأكّد الشاهد الأصلي" : reduction.original_replay_status === "same_as_reduced" ?
           " · الأصل هو الشاهد المعروض" : " · تحقق الأصل غير مكتمل"));

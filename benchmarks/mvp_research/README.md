@@ -29,10 +29,11 @@
 
 ## التحقق من سجل التجميد
 
-من جذر المستودع، يفحص الأمر ملفات التطوير المثبتة. افحص بيان التقييم الخاص مع `--require-holdout` عند التجميد. يعتبر الفاحص حقول المراجعة تصريحات يجب التحقق منها خارج الاختبار الآلي.
+تحقق من بصمات جرد العرض التاريخي في checkout عند `release_commit` المحدد داخل الجرد. أدخل مسار ذلك الإصدار باستخدام `--source-root` عند تشغيل الفاحص من الفرع الحالي. يسجل `catalog-development-inventory.json` مواد تقييم الكتالوج التطويرية. افحص بيان التقييم الخاص مع `--require-holdout` عند التجميد. يعتبر الفاحص حقول المراجعة تصريحات يجب التحقق منها خارج الاختبار الآلي.
 
 ```text
-python benchmarks/mvp_research/check_inventory.py
+python benchmarks/mvp_research/check_inventory.py --source-root PATH_TO_INVENTORY_RELEASE
+python benchmarks/mvp_research/check_inventory.py benchmarks/mvp_research/catalog-development-inventory.json
 python benchmarks/mvp_research/check_inventory.py path/to/private-inventory.json --require-holdout
 ```
 

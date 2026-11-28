@@ -1,0 +1,68 @@
+{
+  "inventory_version": 1,
+  "release_commit": "c7ac90b6dac715461532b5255b4660ee2f80f9b6",
+  "scope": "Disclosed authored development programs and catalog packages",
+  "entries": [
+    {
+      "id": "lantern-coverage-oracle",
+      "family": "lantern-coverage",
+      "split": "development",
+      "source_file": "fixtures/v4_catalog/cf492b.json",
+      "member": "reference"
+    },
+    {
+      "id": "missing_right_end",
+      "family": "lantern-coverage",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "missing_right_end"
+    },
+    {
+      "id": "integer_gap_half",
+      "family": "lantern-coverage",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "integer_gap_half"
+    },
+    {
+      "id": "iterative_correct",
+      "family": "lantern-coverage",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "iterative_correct"
+    },
+    {
+      "id": "watermelon-parity-oracle",
+      "family": "watermelon-parity",
+      "split": "development",
+      "source_file": "fixtures/v4_catalog/cf4a.json",
+      "member": "reference"
+    },
+    {
+      "id": "merely_even",
+      "family": "watermelon-parity",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "merely_even"
+    },
+    {
+      "id": "requires_equal_even_parts",
+      "family": "watermelon-parity",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "requires_equal_even_parts"
+    },
+    {
+      "id": "enumerates_even_parts",
+      "family": "watermelon-parity",
+      "split": "development",
+      "source_file": "benchmarks/mvp_research/run_catalog_pilot.py",
+      "member": "enumerates_even_parts"
+    }
+  ],
+  "source_files": {
+    "benchmarks/mvp_research/run_catalog_pilot.py": "dd7d37a773504fb9b1b078d63f9aa267112f0168ede87081f76cc21ba5adc820",
+    "fixtures/v4_catalog/cf492b.json": "2eceedc1687bf00fb0fb43e2c4404e7e5c12b7b4a57b1fb383ce973cbc8b00d3",
+    "fixtures/v4_catalog/cf4a.json": "1f5f0563ce8f92f328e3873ddba9c01f1055141a0e4039f3518aaf3c3f6127e1"
+  }
+}

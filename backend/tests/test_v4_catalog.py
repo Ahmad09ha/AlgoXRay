@@ -142,3 +142,18 @@ def test_valid_catalog_candidate_and_truncated_observation(lanterns):
     assert report["status"] == "no_witness_found"
     assert report["witness"]["trace"]["trace_status"] == "truncated"
     assert report["witness"]["judgment"]["status"] == "accepted"
+
+
+def test_catalog_timeout_keeps_its_status(lanterns):
+    def worker(source, stdin, **options):
+        if source == DEFECT:
+            return {"status": "timeout", "stdout": "", "trace_status": "disabled", "events": []}
+        return local_guest(source, stdin, **options)
+
+    result = analyze_package(lanterns, DEFECT, case=lanterns["controls"][0]["case"], run=worker,
+                             generator="catalog", capture_example=True)
+    report = student_analysis(lanterns, result)
+    assert report["status"] == "inconclusive"
+    assert report["inconclusive_student_outcomes"] == {"timeout": 1}
+    assert report["detail"]["student"]["status"] == "timeout"
+    assert report["run_report"]["physical_executions"] == 2

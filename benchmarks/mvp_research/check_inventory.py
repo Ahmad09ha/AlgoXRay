@@ -61,10 +61,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", nargs="?", type=Path, default=Path(__file__).with_name("development-inventory.json"))
     parser.add_argument("--require-holdout", action="store_true")
+    parser.add_argument("--source-root", type=Path, default=ROOT, help="Checkout at the inventory release commit")
     args = parser.parse_args()
     try:
         inventory = json.loads(args.inventory.read_text(encoding="utf-8"))
-        summary = check_inventory(inventory, require_holdout=args.require_holdout)
+        summary = check_inventory(inventory, root=args.source_root, require_holdout=args.require_holdout)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         parser.exit(1, f"Inventory check failed: {error}\n")
     print(json.dumps(summary, sort_keys=True))

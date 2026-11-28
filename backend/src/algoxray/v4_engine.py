@@ -135,7 +135,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         candidates = [case] if case is not None else [control["case"] for control in p["controls"]] + list(generated)
         cases = ((candidate, None) for candidate in candidates)
     ledger.enter("search")
-    seen=set();found=None;example=None;inconclusive=Counter()
+    seen=set();found=None;example=None;inconclusive=Counter();first_inconclusive=None
     for c, proposal in cases:
         key=digest(c)
         if key in seen: continue
@@ -155,8 +155,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             if search is not None:
                 search["selected_case_origin"] = search["tests"][-1]
             break
-        if capture_example and example is None:example=result
-        if result["kind"]=="inconclusive": inconclusive[result["student"]["status"]]+=1
+        if capture_example and example is None and (not catalog_search or result["kind"] == "match"):
+            example = result
+        if result["kind"] == "inconclusive":
+            inconclusive[result["student"]["status"]] += 1
+            if first_inconclusive is None:
+                first_inconclusive = result
     def run_suggestions(witness=None,hypotheses=()):
         nonlocal suggested
         suggested=True
@@ -189,6 +193,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         response={"status":"inconclusive" if inconclusive or any(x["status"]=="inconclusive" for x in guidance["probes"]) else "no_witness_found",
                 "attempts":attempts,"generator":generator,"guidance":guidance,"scope":"Bounded tests only; correctness not proven.",
                 "inconclusive_student_outcomes":dict(inconclusive)}
+        if catalog_search and first_inconclusive is not None:
+            response["detail"] = first_inconclusive
         if example is not None:
             ledger.enter("structure")
             ledger.check()
@@ -197,8 +203,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                 if example["kind"] == "cancelled":
                     return {"status": "cancelled", "attempts": attempts}
                 if example["kind"] != "match":
-                    return {"status": "oracle_unavailable" if example["kind"] == "oracle_unavailable" else "unstable",
-                            "detail": example, "attempts": attempts}
+                    status = example["kind"] if example["kind"] in ("oracle_unavailable", "inconclusive") else "unstable"
+                    return {**response, "status": status, "detail": example, "attempts": attempts}
             response["example_observation"]=observed_example(p,source,example)
         return response
     original=found
