@@ -6,7 +6,7 @@ from .v4_isolation import execute_stdio
 from .v4_shrinking import failure_signature
 from .v4_checker import judge_output
 from .v4_test_plan import LEVELS, plan, unique_proposals
-from .v4_run_report import RunLedger,BudgetExhausted
+from .v4_run_report import RunLedger,BudgetExhausted,sha
 from .v4_graph import observed_graph
 from .v4_profiling import attach_profile
 from .v4_loop_observations import with_loops
@@ -65,7 +65,7 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
         raise ValueError("Invalid analysis budget")
     if type(session_seconds) not in (int,float) or not 1<=session_seconds<=300:raise ValueError("Invalid session budget")
     ledger=RunLedger("analysis",source,package=p,run_id=run_id,session_seconds=session_seconds,
-        max_executions=3*(8+count+reduce_calls+3+6+4),
+        max_executions=3*(8+len(p.get("test_plan", {}).get("fixed", ()))+count+reduce_calls+3+6+4),
         parameters={"seed":seed,"count":count,"reduce_calls":reduce_calls,"case":case,"generator":generator,
                     "spectrum":spectrum,"guided":guided,"ai_requested":provider is not None,
                     "model":getattr(provider,"model",None),"trace_limit":128,"replays":3,"capture_example":capture_example})
@@ -121,6 +121,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         search = {"generator_version": p["test_plan"]["version"], "seed": seed,
                   "proposed": 0, "rejected_invalid": 0, "duplicate": 0, "unique_executed": 0,
                   "generated_budget": count, "saved_controls": len(p["controls"]),
+                  "saved_generated": len(p["test_plan"].get("fixed", [])),
                   "levels": dict.fromkeys(LEVELS, 0), "tests": []}
         ledger.search = search
         if case is not None:
@@ -145,7 +146,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             if proposal["level"] is not None:
                 search["levels"][proposal["level"]] += 1
             search["tests"].append({**{k: v for k, v in proposal.items() if k != "case"},
-                                    "input_sha256": digest(result["stdin"]), "outcome": result["kind"]})
+                                    "input_sha256": sha(result["stdin"]), "outcome": result["kind"]})
         if result["kind"]=="cancelled":return {"status":"cancelled","attempts":attempts}
         if result["kind"]=="oracle_unavailable":
             return {"status":"oracle_unavailable","detail":result,"attempts":attempts}
@@ -208,29 +209,42 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     accepted=[]
     checked={digest(original["case"])}
     stop_reason="budget_exhausted" if not budget else "signature_unavailable" if signature is None else "no_smaller_candidate"
-    while reduce_calls>0 and signature is not None:
-        improved=False
-        for c in smaller(m,found["case"]):
-            key=digest(c)
-            if key in checked:continue
-            if reduce_calls<=0:break
-            checked.add(key);reduce_calls-=1
-            candidate=pair(c)
-            if candidate["kind"]=="cancelled":return {"status":"cancelled","attempts":attempts}
-            if candidate["kind"]=="oracle_unavailable":
-                return {"status":"oracle_unavailable","detail":candidate,"attempts":attempts}
-            if failure_signature(candidate)==signature:
-                accepted.append({"case":c,"complexity":complexity(m,c),"stdin":candidate["stdin"]})
-                found=candidate;improved=True;break
+    def reduction_snapshot(reason):
+        return {"original_complexity": complexity(m, original["case"]),
+                "reduced_complexity": complexity(m, found["case"]),
+                "signature": signature, "budget": budget, "probes": budget - reduce_calls,
+                "accepted": accepted, "stop_reason": reason,
+                "scope": "Smallest compatible witness observed within budget. Accepted transformations preserve the recorded failure signature."}
+
+    while reduce_calls > 0 and signature is not None:
+        improved = False
+        for c in smaller(m, found["case"]):
+            key = digest(c)
+            if key in checked:
+                continue
+            if reduce_calls <= 0:
+                break
+            ledger.check()
+            checked.add(key)
+            reduce_calls -= 1
+            candidate = pair(c)
+            if candidate["kind"] == "cancelled":
+                ledger.partial["reduction"] = reduction_snapshot("cancelled")
+                return {"status": "cancelled", "attempts": attempts}
+            if candidate["kind"] == "oracle_unavailable":
+                return {"status": "oracle_unavailable", "detail": candidate, "attempts": attempts}
+            if failure_signature(candidate) == signature:
+                accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"]})
+                found = candidate
+                ledger.partial.update(witness=found, reduction=reduction_snapshot("replay_pending"))
+                improved = True
+                break
         if not improved:
-            stop_reason="budget_exhausted" if reduce_calls<=0 else "no_smaller_candidate"
+            stop_reason = "budget_exhausted" if reduce_calls <= 0 else "no_smaller_candidate"
             break
-    if signature is not None and reduce_calls<=0:stop_reason="budget_exhausted"
-    reduction={"original_complexity":complexity(m,original["case"]),
-               "reduced_complexity":complexity(m,found["case"]),
-               "signature":signature,"budget":budget,"probes":budget-reduce_calls,
-               "accepted":accepted,"stop_reason":stop_reason,
-               "scope":"Best legal compatible witness found within budget; neither global minimality nor identical root cause proven."}
+    if signature is not None and reduce_calls <= 0:
+        stop_reason = "budget_exhausted"
+    reduction = reduction_snapshot(stop_reason)
     def identity(x):
         student=x.get("student",{})
         return (x["kind"],x.get("reference",{}).get("stdout"),student.get("stdout"),student.get("detail"),student.get("failure_location"))
@@ -238,7 +252,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     def replay_case(expected,trace_limit,label):
         first=None
         for index in range(3):
-            replayed=pair(expected["case"],trace_limit if index == 0 else 0)
+            replayed=pair(expected["case"],trace_limit if index == 0 or not catalog_search else 0)
             kind=replayed["kind"]
             if kind=="cancelled":
                 return None,{"status":kind,"attempts":attempts}

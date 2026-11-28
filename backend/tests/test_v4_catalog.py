@@ -1,0 +1,144 @@
+import json
+import subprocess
+import sys
+import threading
+
+import pytest
+from fastapi.testclient import TestClient
+
+from algoxray.v4_catalog import Catalog, student_analysis
+from algoxray.v4_checker import judge_output
+from algoxray.v4_contracts import PackageStore, digest, parse_stdin, serialize, smaller
+from algoxray.v4_engine import analyze_package, review
+from algoxray.v4_isolation import GUEST
+from algoxray.v4_test_plan import plan
+
+
+DEFECT = """n, length = map(int, input().split())
+a = sorted(map(int, input().split()))
+gaps = [right - left for left, right in zip(a, a[1:])]
+print(max(gaps, default=0) / 2)
+"""
+CORRECT = """n, length = map(int, input().split())
+a = sorted(map(int, input().split()))
+radius = max(a[0], length - a[-1])
+for i in range(1, n):
+    radius = max(radius, (a[i] - a[i - 1]) / 2)
+print(radius)
+"""
+
+
+def local_guest(source, stdin, *, mode="trace_profile", trace_limit=0, cancel=None):
+    """Tests run only authored fixtures using the worker entrypoint, without Docker."""
+    if cancel is not None and cancel.is_set():
+        return {"status": "cancelled"}
+    return json.loads(subprocess.check_output(
+        [sys.executable, "-I", "-B", "-c", GUEST],
+        input=json.dumps({"source": source, "stdin": stdin, "seconds": 1,
+                          "trace_limit": trace_limit, "mode": mode}).encode(),
+        timeout=5,
+    ))
+
+
+@pytest.fixture
+def lanterns(tmp_path):
+    catalog = Catalog(PackageStore(tmp_path))
+    entry = next(row for row in catalog.list() if row["id"] == "cf492b")
+    return catalog.load(entry["id"], entry["key"])
+
+
+def test_lantern_grammar_reaches_1000_and_round_trips(lanterns):
+    manifest = lanterns["manifest"]
+    case = {"n": 1000, "length": 10**9, "positions": [10**9, 0] * 500}
+    stdin = serialize(manifest, case)
+    assert parse_stdin(manifest, stdin) == case
+    assert 10_000 < len(serialize(manifest, {**case, "positions": [10**9] * 1000})) < 16_384
+    assert all(parse_stdin(manifest, serialize(manifest, item)) == item for item in list(smaller(manifest, case))[:10])
+    for malformed in ("2 10\n1 3 4", "3 10\n1 3", "2 10\n1 11", "2 10\n1 3\n99"):
+        with pytest.raises(ValueError):
+            parse_stdin(manifest, malformed)
+
+
+def test_numeric_policy_and_invalid_reference(lanterns):
+    case = lanterns["controls"][0]["case"]
+    def check(actual, expected):
+        return judge_output(lanterns, case, actual, expected)["status"]
+    assert check("2.5", "2.5000000000") == "accepted"
+    assert check("1.000000001", "1") == "accepted"
+    assert check("1.000000001000000001", "1") == "rejected"
+    assert check("0", "NaN") == "unavailable"
+    assert check("Infinity", "0") == "rejected"
+    assert check("2 3", "2 3") == "unavailable"
+    assert check("2.5 3", "2.5") == "rejected"
+
+
+def test_catalog_generators_reproduce_and_cover_legal_boundaries(lanterns):
+    proposals = list(plan(lanterns, 7, 12))
+    assert proposals == list(plan(lanterns, 7, 12))
+    assert {row["level"] for row in proposals} == {"published", "minimum", "maximum", "near_limits", "middle", "varied"}
+    assert any(row["case"]["n"] == 1000 for row in proposals)
+    random_proposals = list(plan(lanterns, 7, 12, "uniform_random"))
+    fixed = len(lanterns["controls"]) + len(lanterns["test_plan"]["fixed"])
+    assert proposals[:fixed] == random_proposals[:fixed]
+    assert all(row["level"] == "varied" for row in random_proposals[fixed:])
+
+
+def test_witness_source_timing_and_catalog_projection(lanterns):
+    result = analyze_package(lanterns, DEFECT, count=6, reduce_calls=5, case={"n": 2, "length": 10, "positions": [1, 3]},
+                             run=local_guest, generator="catalog")
+    report = student_analysis(lanterns, result)
+    assert result["status"] == "observed_mismatch"
+    assert result["original_witness"]["student"]["stdout"].strip() == "1.0"
+    assert result["original_witness"]["reference"]["stdout"].strip() == "7.0"
+    assert report["reduction"]["reduced_complexity"] < report["reduction"]["original_complexity"]
+    assert report["replay_count"] == report["reduction"]["original_replay_count"] == 3
+    assert any(event["snapshot_timing"] == "before_line" for event in report["witness"]["trace"]["events"])
+    rendered = json.dumps(report)
+    assert "reference_source" not in rendered and "reference_graph" not in rendered and "twice =" not in rendered
+    assert {entry["requested_mode"] for entry in report["run_report"]["workers"]} == {"trace_profile", "benchmark_uninstrumented"}
+    assert [item["level"] for item in report["hints"]] == [1, 2, 3, 4]
+
+
+def test_catalog_publish_disable_and_legacy_routes_keep_reference_private(monkeypatch, tmp_path, lanterns):
+    from algoxray.v4_api import router_for
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("ALGOXRAY_V4_PACKAGE_STORE", str(tmp_path / "packages"))
+    monkeypatch.setattr("algoxray.v4_api.review", lambda p: review(p, run=local_guest))
+    app = FastAPI()
+    app.include_router(router_for(lambda request: None, "operator"))
+    client = TestClient(app)
+    headers = {"x-algoxray-token": "operator"}
+    package = {**lanterns, "catalog": {**lanterns["catalog"], "version": lanterns["catalog"]["version"] + 1}}
+    approval = client.post("/api/v4/packages/approve", headers=headers, json={"package": package, "owner_reviewed": True})
+    assert approval.status_code == 200 and approval.json()["review"]["passed"]
+    key = approval.json()["key"]
+    assert key == digest(package)
+    assert client.post("/api/v4/catalog/publish", json={"package_key": key}).status_code == 403
+    assert client.post("/api/v4/catalog/publish", headers=headers, json={"package_key": key}).json()["status"] == "published"
+    legacy = {"package_key": key, "source": CORRECT, "trusted_local_source": True}
+    assert client.post("/api/v4/analyze", headers=headers, json=legacy).status_code == 422
+    assert client.post("/api/v4/profile", headers=headers, json=legacy).status_code == 422
+    assert client.get("/api/v4/packages").json() == []
+    assert key in client.get("/api/v4/catalog").text
+    payload = {"package_key": key, "enabled": False}
+    assert client.post("/api/v4/catalog/publish", headers=headers, json=payload).json()["status"] == "disabled"
+    assert "cf492b" not in client.get("/api/v4/catalog").text
+    assert (tmp_path / "packages" / f"{key}.json").is_file()
+
+
+def test_catalog_cancellation_keeps_worker_counts(lanterns):
+    cancel = threading.Event()
+    cancel.set()
+    result = analyze_package(lanterns, DEFECT, generator="catalog", run=local_guest, cancel=cancel)
+    assert result["status"] == "cancelled"
+    assert result["run_report"]["physical_executions"] == 0
+
+
+def test_valid_catalog_candidate_and_truncated_observation(lanterns):
+    result = analyze_package(lanterns, CORRECT, case={"n": 1000, "length": 10, "positions": [10, 0] * 500},
+                             run=local_guest, generator="catalog", capture_example=True)
+    report = student_analysis(lanterns, result)
+    assert report["status"] == "no_witness_found"
+    assert report["witness"]["trace"]["trace_status"] == "truncated"
+    assert report["witness"]["judgment"]["status"] == "accepted"

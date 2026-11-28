@@ -108,6 +108,7 @@ custom_code_token = secrets.token_urlsafe(32)
 @app.middleware("http")
 async def local_boundary(request: Request, call_next):
     if request.method == "POST":
+        max_body = 196608 if request.url.path == "/api/v4/catalog/recheck" else 65536
         origin = request.headers.get("origin")
         if origin and (urlsplit(origin).scheme not in ("http", "https") or urlsplit(origin).netloc != request.headers.get("host")):
             return JSONResponse({"detail": "Cross-origin analysis is disabled"}, status_code=403)
@@ -115,10 +116,10 @@ async def local_boundary(request: Request, call_next):
             content_length = int(request.headers.get("content-length", "0"))
         except ValueError:
             return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
-        if content_length < 0 or content_length > 65536:
+        if content_length < 0 or content_length > max_body:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
         body = await request.body()
-        if len(body) > 65536:
+        if len(body) > max_body:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"

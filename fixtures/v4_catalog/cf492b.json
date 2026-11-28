@@ -112,7 +112,7 @@
     }
   ],
   "catalog": {
-    "version": 1,
+    "version": 2,
     "url": "https://codeforces.com/problemset/problem/492/B",
     "reference_language": "python",
     "reference_origin": "Original reference written for AlgoXRay; no Codeforces submission claimed",
@@ -131,6 +131,33 @@
         "interior_cluster",
         "dominant_inner_gap"
       ]
-    }
+    },
+    "fixed": [
+      {
+        "level": "near_limits",
+        "case": {
+          "n": 4,
+          "length": 10,
+          "positions": [
+            9,
+            0,
+            10,
+            1
+          ]
+        }
+      },
+      {
+        "level": "varied",
+        "case": {
+          "n": 3,
+          "length": 12,
+          "positions": [
+            10,
+            10,
+            10
+          ]
+        }
+      }
+    ]
   }
 }

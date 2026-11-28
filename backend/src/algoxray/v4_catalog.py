@@ -33,6 +33,10 @@ def validate_catalog_metadata(package):
     parsed = urlsplit(url)
     if url and (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password):
         raise ValueError("Problem URL must use HTTPS")
+    manifest = package["manifest"]
+    optional_words = {field["name"] for field in manifest["fields"] if field["kind"] == "word" and field["min"] == 0}
+    if any(len(line) != 1 and optional_words.intersection(line) for line in manifest["lines"]):
+        raise ValueError("A catalog optional word requires its own input line")
     if "test_plan" not in package:
         raise ValueError("Catalog packages require a versioned test plan")
 
@@ -170,7 +174,7 @@ def student_analysis(package, result):
         public["localization"] = result["evidence_localization"]
     if raw and result["status"] == "observed_mismatch":
         public["hints"] = _hints(package, public["witness"])
-    if raw:
+    if raw or public.get("partial_observation") or public.get("detail"):
         public["visualization"] = package["catalog"]["visualization"]
     return public
 

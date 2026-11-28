@@ -51,7 +51,7 @@
     }
   ],
   "catalog": {
-    "version": 1,
+    "version": 2,
     "url": "https://codeforces.com/problemset/problem/4/A",
     "reference_language": "python",
     "reference_origin": "Original reference written for AlgoXRay; no Codeforces submission claimed",
@@ -60,6 +60,14 @@
   },
   "test_plan": {
     "version": 1,
-    "patterns": {}
+    "patterns": {},
+    "fixed": [
+      {
+        "level": "near_limits",
+        "case": {
+          "w": 99
+        }
+      }
+    ]
   }
 }

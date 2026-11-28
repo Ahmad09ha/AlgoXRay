@@ -1,7 +1,8 @@
 """Versioned input strategies for catalog packages."""
 import random
 
-from .v4_contracts import dimension, digest, parse_stdin, serialize
+from .v4_contracts import dimension, parse_stdin, serialize
+from .v4_run_report import sha
 from .v4_spec_v2 import bounds, element_bounds
 
 
@@ -13,12 +14,24 @@ PATTERNS = {"duplicate", "ascending", "descending", "left_cluster", "right_clust
 
 def validate_test_plan(package):
     config = package["test_plan"]
-    if type(config) is not dict or set(config) != {"version", "patterns"} or type(config["version"]) is not int or config["version"] != VERSION:
+    if type(config) is not dict or not {"version", "patterns"} <= set(config) <= {"version", "patterns", "fixed"} or type(config["version"]) is not int or config["version"] != VERSION:
         raise ValueError("Unsupported test plan")
     patterns = config["patterns"]
     if type(patterns) is not dict:
         raise ValueError("Expected patterns indexed by field name")
-    fields = {f["name"]: f for f in package["manifest"]["fields"]}
+    manifest = package["manifest"]
+    fixed = config.get("fixed", [])
+    if type(fixed) is not list or len(fixed) > 8:
+        raise ValueError("Test plans allow up to eight saved generated inputs")
+    identities = set()
+    for row in fixed:
+        if type(row) is not dict or set(row) != {"case", "level"} or row["level"] not in LEVELS[1:]:
+            raise ValueError("Invalid saved generated input")
+        stdin = serialize(manifest, row["case"])
+        if parse_stdin(manifest, stdin) != row["case"] or stdin in identities:
+            raise ValueError("Invalid or duplicate saved generated input")
+        identities.add(stdin)
+    fields = {f["name"]: f for f in manifest["fields"]}
     for field, strategies in patterns.items():
         spec = fields.get(field, {})
         if spec.get("kind") != "ints" or type(strategies) is not list or len(strategies) > len(PATTERNS):
@@ -114,6 +127,8 @@ def plan(package, seed, count, generator="catalog"):
         origin = control.get("origin", "owner_reviewed")
         yield {"case": control["case"], "level": "published" if origin == "published" else "varied",
                "origin": origin, "strategy": "saved_control"}
+    for row in package["test_plan"].get("fixed", []):
+        yield {**row, "origin": "reference_derived", "strategy": "saved_generated"}
     rng = random.Random(seed)
     for index in range(count):
         level = "varied" if generator == "uniform_random" else LEVELS[1 + index % (len(LEVELS) - 1)]
@@ -136,7 +151,7 @@ def unique_proposals(manifest, proposals, stats):
         except ValueError:
             stats["rejected_invalid"] += 1
             continue
-        identity = digest(stdin)
+        identity = sha(stdin)
         if identity in seen:
             stats["duplicate"] += 1
             continue
