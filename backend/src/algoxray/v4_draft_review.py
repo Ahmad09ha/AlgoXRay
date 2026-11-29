@@ -3,6 +3,8 @@ import hashlib,re,string
 ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max")
 
 MANUAL_REVIEWS=(
+    "Manual semantic review: declarative input guarantees and their source sentences.",
+    "Manual semantic review: element bounds that refer to earlier fields.",
     "Manual semantic review: repeated cases and count bounds.",
     "Manual semantic review: scalar relations and their direction.",
     "Manual semantic review: list ordering and uniqueness.",
@@ -62,6 +64,11 @@ def literal_numbers(quote):
     def expand(m):
         exponent=int(m[1] or m[2])
         return str(10**exponent) if exponent<=18 else "UNSUPPORTED_POWER"
+    # a·10^k, a⋅10^k, a\cdot 10^k, a×10^k: one literal, the product.
+    def scaled(m):
+        exponent=int(m[2] or m[3])
+        return str(int(m[1])*10**exponent) if exponent<=18 else "UNSUPPORTED_POWER"
+    normalized=re.sub(r"(?<![\w.])(\d{1,6})\s*(?:\\cdot|⋅|·|×|\*)\s*10\s*\^\s*(?:\((\d{1,3})\)|(\d{1,3}))(?!\d)",scaled,normalized)
     normalized=re.sub(r"(?<!\w)10\s*\^\s*(?:\((\d{1,3})\)|(\d{1,3}))(?!\d)",expand,normalized)
     normalized=re.sub(r"(?<![\w\d])[-+]?\d{1,3}(?: \d{3})+(?![\w\d])",lambda m:m[0].replace(" ",""),normalized)
     return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
@@ -288,6 +295,9 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
     if manifest.get("schema_version")==2:
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
+        if manifest.get("constraints"):pending.append("Manual semantic review: declarative input guarantees and their source sentences.")
+        if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in manifest["fields"]):
+            pending.append("Manual semantic review: element bounds that refer to earlier fields.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
         if any("exclude_repeated_token" in f or "max_from_factor" in f for f in manifest["fields"]):pending.append("Manual semantic review: excluded repeated-token words and scaled element bounds.")

@@ -3,7 +3,7 @@
 from algoxray.problem_engine_v3 import (CompileError, INSTRUCTIONS, canonical_ir, cite_dependent_lengths, compile_ir, infer_layout,
                                         layout_hints, quoted_field_bounds, structural_repair)
 from algoxray.v4_contracts import validate_manifest
-from algoxray.v4_draft_review import element_bound_hints, quote_in_source
+from algoxray.v4_draft_review import element_bound_hints, quote_in_source, resolve_semantic_review, validate_provenance
 
 STATEMENT = ("Input\nThe first line contains an integer n (3 ≤ n ≤ 5). The second line contains n integers a_i (1 ≤ a_i ≤ 100). "
              "Among the numbers there is exactly one whose evenness differs from all the others.\nOutput\nPrint one integer.\n")
@@ -46,8 +46,20 @@ def test_declared_guarantee_reaches_the_manifest_and_requires_review():
     m = result["manifest"]
     assert m["constraints"] == [PARITY]
     pending = result["provenance"]["unresolved"]
-    assert any(x.startswith("Manual semantic review: constraint 1") for x in pending)
+    assert "Manual semantic review: declarative input guarantees and their source sentences." in pending
+    assert any("constraint 1 must express exactly" in x for x in result["compiler"]["canonicalization"])
     assert not any("Unverified guarantee evidence" in x for x in pending)
+    assert result["compiler"]["blockers"] == []
+    approved = resolve_semantic_review({"manifest": m, "provenance": result["provenance"]})
+    validate_provenance(approved)
+    assert "Manual semantic review: declarative input guarantees and their source sentences." in approved["provenance"]["semantic_review"]
+
+
+def test_model_cannot_disguise_a_concern_as_a_manual_review_reminder():
+    fixed, _ = canonical_ir(ir(unresolved=["Manual semantic review: the bound on n may be wrong."]))
+    assert fixed["unresolved"] == ["Model note: the bound on n may be wrong."]
+    result = compile_ir(STATEMENT, fixed)
+    assert "Model note: the bound on n may be wrong." in result["compiler"]["blockers"]
 
 
 def test_guarantee_quote_must_come_from_the_statement():
@@ -62,6 +74,10 @@ def test_invalid_or_impossible_guarantees_are_rejected(predicate):
 
 
 def test_quotation_matching_tolerates_typography_only():
+    from algoxray.v4_draft_review import literal_numbers
+    assert "2000000000" in literal_numbers("1 ≤ n ≤ 2 ⋅ 10^9")
+    assert "2000000000" in literal_numbers("1 \\le n \\le 2 \\cdot 10^{9}".replace("{", "(").replace("}", ")"))
+    assert "1000000000" in literal_numbers("1 ≤ l ≤ 10^(9)")
     source = "The first line contains n, l (1 ≤ n ≤ 1000, 1 ≤ l ≤ 10^(9))."
     assert quote_in_source("1 ≤ n ≤ 1000", source)
     assert quote_in_source("1 <= l <= 10^9", source)

@@ -202,3 +202,84 @@ Verification (this branch):
 Next: DE-02 — use these expressions as bounds inside `GrammarPlan` and add the
 bigint/word/token_word/matrix value types, keeping the 537 historical
 fingerprints unchanged.
+
+## DE-02..DE-05 — dynamic path, implemented on this branch (2026-11-29)
+
+What changed (all problem-independent; no statement sentence or problem ID added):
+- `v4_domain_constraints.py`: V2 manifests may carry `constraints` (≤16
+  DE-01 predicates per input body). Enforced on parse/validate; generation keeps
+  the existing constructive policy with a bounded retry (200) and fails
+  explicitly; shrink candidates are revalidated. Manifests without
+  `constraints` take their previous code paths. `count` gained `mod [K,R]`.
+- Understanding (`problem_engine_v3.py`): model-facing core field schema in
+  which optional attributes are no longer `required` (constrained decoding was
+  forcing `min_from`/`max_from`/`max_from_factor` and legacy flags such as
+  `flow_role` into unrelated drafts); legacy flags are not offered on this
+  path but remain valid for stored packages and the exact-source path.
+  Fixed-size instructions describing the constraint grammar; the previous
+  proposal is returned with repair feedback.
+- Deterministic, recorded corrections that only use the cited source text and
+  published samples (samples are legal inputs): typography-tolerant quotation
+  matching with word boundaries (thin spaces, `\le`, `10^(9)`, `2·10^9`);
+  inequalities whose side names an earlier field become `min_from`/`max_from`
+  or a relation; literal-cited element references are removed; uncited list
+  lengths get the unique Input phrase (`n integers`); the unique smallest
+  structural edit (repeat count, cited dependent length, sample-falsified
+  element reference) under which every sample parses; unique sample-consistent
+  line layout; float-only output options with a non-float policy and
+  instruction echoes are dropped. Every correction is listed in
+  `compiler.canonicalization`. Field bounds are never inferred from samples.
+- Review: two manifest-derived reminders (declarative guarantees; element
+  bounds that refer to earlier fields) join `MANUAL_REVIEWS`, so explicit
+  owner approval can resolve them and `validate_provenance` can recompute them.
+  A model `unresolved` item that starts with "Manual semantic review" is
+  relabelled "Model note:" and stays blocking (previously it was excluded from
+  blockers).
+- Provider: `contract_draft` uses num_ctx 8192 / num_predict 2048 (1024 output
+  tokens truncated measured drafts); other tasks unchanged.
+- `MAX_CASES` 1000 → 10000 (byte and item budgets unchanged).
+
+### Held-out end-to-end measurement
+
+`tools/verify_dynamic_journey.py`, 10 Codeforces problems absent from all
+recognizers and model instructions (520A also appears in the staged corpus40
+list). Per problem: operator URL + reference only; independent oracle,
+legality checker, illegal probes, injected bug and witness are never shown to
+the model. Local Qwen2.5-Coder 7B, pinned worker
+`sha256:92a069b7…ea107`, reduced preparation budget. The semantic review step
+is a test-only stand-in, not owner approval or publication.
+
+| Problem | Baseline `de52738` (authoring only) | This branch, full journey |
+|---|---|---|
+| 492B | needs review (uncited bounds) | **passed** |
+| 520A | authoring passed | **passed** |
+| 1030A | failed (duplicate proposal) | **passed**; hint reached fault line, witness-verified fix |
+| 1335A | failed (duplicate proposal) | **passed**; hint reached fault line, witness-verified fix |
+| 25A | failed | stopped at grammar: model omitted the parity guarantee; independent checker caught illegal generated inputs |
+| 69A | failed | failed: model declared element min 1 (source −100); samples reject every repair |
+| 381A | failed (incomplete response) | needs review: importer dropped the math symbol `n` from "contains n numbers"; no citation invented |
+| 486A | failed | needs review: model commentary in `unresolved` |
+| 785A | failed | failed: 2·10^5 repeated rows exceed the repeat capacity |
+| 141A | failed | needs review: uncited word bounds/alphabet |
+
+Summary: baseline 1/10 drafts validated (authoring only); this branch 4/10
+complete journeys (authoring → 6-level prepared suite verified by the
+independent oracle → wrong student detected with trace and execution
+visualization → 5 hint levels → correct student not accused → benchmark), 0
+illegal inputs reaching preparation, 0 false accusations. Hints reached the
+injected fault line with a witness-verified fix in 2 of 4. Confirmed
+wrong-answer mutants per journey: 0/1/2/1 under the reduced budget.
+
+Regression on this branch: full backend 567 passed, 3 skipped, 1 existing
+Starlette warning (one earlier run hit the known timing-sensitive
+`test_benchmark_host_deadline_starts_after_guest_ready` under concurrent load;
+it passed on rerun and in the final run). Historical differential: 537/537
+case/wire fingerprints across 48 manifest instances identical to the baseline
+report. Two tests were updated only for the raised repeat cap (1001 → 10001).
+
+Not done / open: archived-package replay (165 cases) and browser journeys were
+not rerun on this branch; no merge, deployment or publication. Remaining
+limits are mostly the 7B model (ignores repair feedback, omits guarantees,
+writes commentary), importer math loss, and capacity. Next: prefix-scan
+constraints, operator UI for constraints, a second model pass dedicated to
+guarantees, larger held-out set.

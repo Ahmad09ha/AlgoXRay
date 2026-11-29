@@ -158,10 +158,8 @@ def compile_ir(statement,ir,intake=None):
     if "relations" in ir:manifest["relations"]=deepcopy(ir["relations"])
     for note in quoted_field_bounds(manifest,ir.get("evidence",[])):
         canonical_notes.append(note)
-        pending.append("Manual semantic review: "+note)
     for note in unsupported_element_refs(manifest,ir.get("evidence",[])):
         canonical_notes.append(note)
-        pending.append("Manual semantic review: "+note)
     if ir.get("constraints"):
         items=ir["constraints"]
         if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
@@ -172,7 +170,7 @@ def compile_ir(statement,ir,intake=None):
             # cannot prove that the predicate means what the sentence says.
             if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
                 pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
-            pending.append("Manual semantic review: constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
+            canonical_notes.append("constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -189,7 +187,10 @@ def compile_ir(statement,ir,intake=None):
         repaired=structural_repair(manifest,intake,evidence)
         if repaired is not None:
             manifest,evidence,note=repaired
-            canonical_notes.append(note);pending.append("Manual semantic review: "+note)
+            canonical_notes.append(note)
+            added,note=cite_dependent_lengths(statement,manifest,evidence)
+            if added:
+                evidence=evidence+added;canonical_notes.append(note)
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
@@ -230,7 +231,10 @@ def cite_dependent_lengths(statement,manifest,evidence):
     section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
     if not section:return [],""
     text=section.group(1);added=[]
-    cited={(e.get("field"),e.get("attribute")) for e in evidence if type(e) is dict}
+    from .v4_draft_review import quote_in_source
+    # A citation counts only if it is really in the source and names the field.
+    cited={(e.get("field"),e.get("attribute")) for e in evidence if type(e) is dict and type(e.get("quote")) is str
+           and quote_in_source(e["quote"],statement) and any(_names(e["quote"],f.get("length_from","")) for f in manifest["fields"] if f["name"]==e.get("field") and f.get("length_from"))}
     for f in manifest["fields"]:
         g=f.get("length_from")
         if f["kind"]!="ints" or type(g) is not str or (f["name"],"length_from") in cited:continue
@@ -433,6 +437,10 @@ def canonical_ir(ir):
         for k in dropped:out.pop(k)
         if dropped:notes.append("Ignored float-only output options for policy %s: %s"%(out.get("policy"),", ".join(dropped)))
     if type(ir.get("unresolved")) is list:
+        # Only the compiler and reviewer issue manual-review reminders; a model
+        # item using that prefix must stay a blocking concern.
+        ir["unresolved"]=["Model note: "+x[len("Manual semantic review:"):].strip() if type(x) is str and x.lower().startswith("manual semantic review") else x
+                          for x in ir["unresolved"]]
         guide=_normal(INSTRUCTIONS);guide_grams=_grams(INSTRUCTIONS)
         # An item that repeats a six-word run of these instructions parrots the
         # authoring vocabulary instead of describing the statement.
