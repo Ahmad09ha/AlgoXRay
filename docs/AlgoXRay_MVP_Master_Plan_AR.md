@@ -2,24 +2,29 @@
 title: "AlgoXRay — الخطة التنفيذية الحية للـMVP والتقييم البحثي"
 document_id: "algoxray-mvp-master-plan"
 canonical_filename: "AlgoXRay_MVP_Master_Plan_AR.md"
-version: "2.0.26"
-updated: "2026-11-28"
-timezone: "Europe/Istanbul"
+version: "2.0.27"
+updated: "2026-11-29"
+timezone: "Asia/Damascus"
 document_status: "IN_PROGRESS"
 implementation_status: "VERIFIED"
 repository: "https://github.com/Hussam-alwan/AlgoXRay"
 baseline_branch: "v4-dynamic-ai"
 baseline_commit: "333cf3d1b4c1015f836a14b4304a3a4aedae1abb"
-next_work_package: "WP-07: catalog acceptance; WP-08: independent review and freeze"
+next_work_package: "DP-01: research/tool qualification in the current extension plan"
+historical_next_work_package: "WP-07: catalog acceptance; WP-08: independent review and freeze"
+current_extension_plan: "AlgoXRay_Deep_Preparation_AI_Orchestration_Plan_AR.md"
+current_extension_branch: "feature/deep-problem-preparation"
 ---
 
 # AlgoXRay — الخطة التنفيذية الحية للـMVP والتقييم البحثي
+
+> **تحديث الفرع الجديد — 2026-11-29:** افتُتح الفرع `feature/deep-problem-preparation` من أحدث رأس محلي `fd6a457` في `D:/icips-deep-preparation`. [الخطة الحالية](AlgoXRay_Deep_Preparation_AI_Orchestration_Plan_AR.md) توثق التحضير المسبق الموجه، ودور النموذج، والأبحاث، وحزم التنفيذ المقبلة. بقي `mvp-implementation` عند رأسه السابق. هذا تحديث وثائقي؛ لا تعني حالة `VERIFIED` التاريخية أن قدرات التحضير الجديدة نُفذت أو اختُبرت.
 
 > **الهدف:** بناء نسخة قابلة للعرض والتجربة تستقبل مسألة خوارزمية جديدة وبرنامج Python كاملاً، وتساعد المستخدم على اختبار الحل وفهم تنفيذه وأخطائه وأدائه، مع شاهد فشل صغير وأدلة قابلة للمراجعة.
 >
 > **حالة هذه النسخة:** تحققت حزم MVP-00 إلى MVP-16 لنطاق العرض المحلي. جرى تشغيل معايرة التطوير وتجهيز حزمة بيانات خاصة للمراجعة. يتوقف بدء القياس المستقل على مراجعة المجموعة المحجوبة وتجميدها.
 >
-> **قاعدة المتابعة:** هذا هو ملف الخطة المعتمد من الآن. يُحدَّث مع كل عمل أو تعديل مؤثر نجريه على المشروع، قبل تقديم ملخص الإنجاز. تبقى هوية الملف واحدة ويُحفظ تاريخ نسخه.
+> **قاعدة المتابعة:** يحفظ هذا الملف أساس الـMVP وسجل أدلته. خطة التوسعة الحالية على الفرع الجديد هي [خطة التحضير العميق وتنسيق النموذج](AlgoXRay_Deep_Preparation_AI_Orchestration_Plan_AR.md)، وتبدأ دراستها من DP-01. تُحدَّث كل خطة بما يخص نطاقها، مع بقاء القرارات والأدلة التاريخية مؤرخة.
 
 ## مسار الكتالوج ومراجعة ICIPS 2026
 
@@ -904,6 +909,13 @@ wall time وCPU time مختلفان؛ نسجل حدود القياس وما إذ
 يسجل ما حدث. الأهداف وخطط الاختبار تبقى في الحزم إلى أن تنفذ.
 
 ## 11. سجل الأدلة والتغييرات والتسليم
+
+### 2.0.27 — خطة التحضير العميق على فرع مستقل
+
+- أضيفت [خطة التحضير العميق وتنسيق النموذج](AlgoXRay_Deep_Preparation_AI_Orchestration_Plan_AR.md)، وهي مرجع التوسعة الحالية. نقطة البداية `fd6a4576febf1fb73b57afd94bd54f66ab29cce6` تشمل العمل المحلي السبعة غير المرفوع سابقاً.
+- أُنشئ `feature/deep-problem-preparation` في مجلد مستقل، وحُفظت نسخة محلية من 294 ملف QA مع تحقق SHA-256؛ لا تُدرج هذه النتائج الخاصة في commit الوثائق.
+- يبدأ العمل التالي بدراسة DP-01 وتفصيل العقود؛ لم تُعدَّل ملفات المنتج أو تُنفذ قدرات جديدة أو يُجرَ تدريب أو تقييم منتج جديد في هذه المهمة.
+- تظل سجلات الإصدارات أدناه أدلة تاريخية بتاريخها ونطاقها، ولا تُستخدم للإعلان عن اكتمال هذه التوسعة.
 
 ### متابعة التنفيذ الجارية — GitHub
 
