@@ -4,6 +4,7 @@ Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
 import random
+from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid
 
 VERSION=2
 MAX_CASES=1000
@@ -13,7 +14,7 @@ OPS={"le","lt","ge","gt","eq"}
 
 def legacy_body(m):
     return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k=="length_from")} for f in m["fields"]]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
 
 def bounds(m,f,values):
     low,high=f["min"],f["max"]
@@ -26,7 +27,7 @@ def bounds(m,f,values):
 
 def word_bounds(field,values):
     """A word may depend on an earlier scalar or word's exact length."""
-    if "length_from" not in field:return field["min"],field["max"]
+    if "length_from" not in field:return word_extents(field)
     v=values[field["length_from"]]
     n=len(v) if type(v) is str else v
     return n,n
@@ -65,6 +66,16 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
+        if f["kind"]=="word" and "separator" in f:
+            sep=f["separator"]
+            lo,hi=word_extents(f)
+            if (type(sep) is not str or len(sep)!=1 or "alphabet" not in f or sep not in f["alphabet"]
+                or len(f["alphabet"])<2 or "length_from" in f or lo<1 or lo>hi):
+                raise ValueError("Separated words require a delimiter, term alphabet and nonempty odd length domain")
+        if f["kind"]=="matrix" and "ones" in f:
+            if (type(f["ones"]) is not int or "rows" not in f or "cols" not in f or (low,high)!=(0,1)
+                or not 0<=f["ones"]<=f["rows"]*f["cols"]):
+                raise ValueError("Exact ones count requires a fixed binary matrix")
         if f["kind"]=="word" and "length_from" in f:
             name=f["length_from"]
             src=prior.get(name) if type(name) is str else None
@@ -150,6 +161,10 @@ def validate_body(m,c):
             if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+f["name"])
             if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+f["name"])
             if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+f["name"])
+        if f["kind"]=="matrix" and not matrix_valid(f,v):
+            raise ValueError("Matrix ones count violated: "+f["name"])
+        if f["kind"]=="word" and not word_valid(f,v):
+            raise ValueError("Separated word syntax violated: "+f["name"])
         if f["kind"]=="word" and "length_from" in f:
             lo,hi=word_bounds(f,c)
             if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
@@ -190,7 +205,7 @@ def generate(m,seed,count):
                 from .v4_contracts import word_value
                 v=word_value(f,rng,number(*word_bounds(f,c),i))
             elif kind=="matrix":
-                v=[[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
+                v=matrix_binary(f,rng,"minimum" if i==0 else "maximum" if i==1 else None) if "ones" in f else [[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
             else:
                 lo, hi = element_bounds(f, c)
                 n=f["length"] if "length" in f else c[f["length_from"]]
@@ -219,10 +234,15 @@ def strategy(m):
             if kind=="int":v=draw(st.integers(*bounds(m,f,c)))
             elif kind=="word":
                 lo,hi=word_bounds(f,c)
-                v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
+                if "separator" in f:
+                    v=f["separator"].join(draw(st.lists(st.sampled_from(list(f["alphabet"].replace(f["separator"],""))),min_size=(lo+1)//2,max_size=(hi+1)//2)))
+                else:v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
             elif kind=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
-                v=draw(st.lists(st.lists(numbers,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
+                if "ones" in f:
+                    chosen=set(draw(st.lists(st.integers(0,rows*cols-1),min_size=f["ones"],max_size=f["ones"],unique=True)))
+                    v=[[int(i*cols+j in chosen) for j in range(cols)] for i in range(rows)]
+                else:v=draw(st.lists(st.lists(numbers,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
             else:
                 lo, hi = element_bounds(f, c)
                 n=f["length"] if "length" in f else c[f["length_from"]]
@@ -239,9 +259,8 @@ def strategy(m):
 
 def complexity(m,c):
     from .v4_shrinking import complexity as measure
-    base=legacy_body(m)
-    if "repeat" not in m:return measure(base,c)
-    sizes=[measure(base,x) for x in c["cases"]]
+    if "repeat" not in m:return measure(m,c)
+    sizes=[measure(m,x) for x in c["cases"]]
     return (c["t"],sum(x[0] for x in sizes),sum(x[1] for x in sizes))
 
 def smaller(m,c):
@@ -281,7 +300,7 @@ def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
+                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],

@@ -16,7 +16,10 @@ def complexity(manifest, case):
             cost += field["choices"].index(value) if "choices" in field else sum(field["alphabet"].index(x) for x in value)
         elif field["kind"] == "matrix":
             size += sum(map(len, value))
-            cost += sum(abs(x) for row in value for x in row)
+            if "ones" in field:
+                flat=[x for row in value for x in row]
+                cost += sum((len(flat)-i)*x for i,x in enumerate(flat))
+            else:cost += sum(abs(x) for row in value for x in row)
         else:
             size += len(value)
             cost += sum(abs(x) for x in value)
@@ -104,6 +107,14 @@ def candidates(manifest, case):
                 if "choices" in field:
                     yield from field["choices"]
                     return
+                if "separator" in field:
+                    sep=field["separator"];terms=v.split(sep)
+                    for a,b in deletion_windows(len(terms),(low+2)//2):
+                        yield sep.join(terms[:a]+terms[b:])
+                    first=field["alphabet"].replace(sep,"")[0]
+                    yield sep.join([first]*len(terms))
+                    for i in range(len(terms)):yield sep.join(terms[:i]+[first]+terms[i+1:])
+                    return
                 for a,b in deletion_windows(len(v), low):
                     yield v[:a] + v[b:]
                 first = field["alphabet"][0]
@@ -116,6 +127,15 @@ def candidates(manifest, case):
             target = min(high, max(low, 0))
             def arrays():
                 if kind == "matrix":
+                    if "ones" in field:
+                        ones=[(i,j) for i,row in enumerate(v) for j,x in enumerate(row) if x==1]
+                        zeros=[(i,j) for i,row in enumerate(v) for j,x in enumerate(row) if x==0]
+                        for i,j in ones[:4]:
+                            for k,l in reversed(zeros[-8:]):
+                                if (k,l)<(i,j):continue
+                                d=[row[:] for row in v];d[i][j]=0;d[k][l]=1
+                                yield d
+                        return
                     yield [[target for x in row] for row in v]
                     for i,row in enumerate(v):
                         for j,x in enumerate(row):

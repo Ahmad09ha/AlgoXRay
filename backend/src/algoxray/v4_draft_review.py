@@ -1,6 +1,6 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator")
 
 MANUAL_REVIEWS=(
     "Manual semantic review: repeated cases and count bounds.",
@@ -8,6 +8,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: list ordering and uniqueness.",
     "Manual semantic review: exhaustive text choices.",
     "Manual semantic review: dependent word lengths.",
+    "Manual semantic review: separated word syntax and binary matrix cardinality.",
 )
 
 def literal_numbers(quote):
@@ -171,6 +172,19 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         value=fields[field][attr];found=quote in statement
         if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
             literal=True
+        elif attr=="ones" and found:
+            literal=(value==1 and re.fullmatch(r"the matrix consists of \d+ zeroes and a single number one",quote,re.I) is not None) or bool(re.fullmatch(r"(?:contains|has) exactly "+str(value)+r" ones",quote,re.I))
+        elif attr=="separator" and found:
+            literal=quote=='characters "'+value+'"' or quote=='separator "'+value+'"'
+        elif fields[field].get("ones") is not None and found and attr in ("min","max","rows","cols"):
+            cardinal=re.fullmatch(r"the matrix consists of (\d+) zeroes and a single number one",quote,re.I)
+            dim=re.fullmatch(r"The input consists of (\w+) lines, each line contains (\w+) integers",quote,re.I)
+            words={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
+            literal=(bool(cardinal) and value==(0 if attr=="min" else 1)) if attr in ("min","max") else bool(dim and words.get(dim[1 if attr=="rows" else 2].lower(),-1)==value)
+            literal=literal or str(value) in literal_numbers(quote)
+        elif attr=="alphabet" and fields[field].get("separator")=="+" and found:
+            match=re.fullmatch(r"string [A-Za-z_]\w* is a correct sum of numbers ([0-9]), ([0-9]) and ([0-9])",quote,re.I)
+            literal=bool(match and set(value)==set(match.groups())|{"+"})
         elif attr=="length_from" and fields[field]["kind"]=="word" and found:
             literal=str(value) in quote or (len(fields)==2 and fields.get(value,{}).get("kind")=="word"
                 and re.fullmatch(r"the strings are of the same length",quote,re.I) is not None)
@@ -192,6 +206,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
+        if any("separator" in f or "ones" in f for f in manifest["fields"]):pending.append("Manual semantic review: separated word syntax and binary matrix cardinality.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
@@ -233,6 +248,8 @@ def field_schema(version=1):
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
     if version==2:
         variants.append(variant("word",{"alphabet":{"type":"string"},"length_from":{"type":"string"}}))
+        variants.append(variant("word",{"alphabet":{"type":"string"},"separator":{"type":"string","minLength":1,"maxLength":1}}))
+        variants.append(variant("matrix",{"rows":{"type":"integer","minimum":1,"maximum":32},"cols":{"type":"integer","minimum":1,"maximum":32},"ones":{"type":"integer","minimum":0,"maximum":1024}}))
         for variant in variants:
             if variant["properties"]["kind"].get("const")=="ints":
                 variant["properties"].update(sorted={"type":"boolean"}, descending={"type":"boolean"}, unique={"type":"boolean"},

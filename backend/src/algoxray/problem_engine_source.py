@@ -177,6 +177,23 @@ def dependent_words_candidate(statement,base):
     evidence.extend([{"field":f["name"],"attribute":"alphabet","quote":alphabet_quote},{"field":f["name"],"attribute":"length_from","quote":length_quote}])
     return {**base,"fields":[count,f],"lines":[[count["name"]],[f["name"]]]},evidence
 
+def structured_domain_candidate(statement,base):
+    section=input_section(statement)
+    matrix=re.fullmatch(r"(The input consists of (\w+) lines, each line contains (\w+) integers): the j-th integer in the i-th line of the input represents the element of the matrix that is located on the intersection of the i-th row and the j-th column\. It is guaranteed that (the matrix consists of (\d+) zeroes and a single number one)\.",section)
+    if matrix:
+        words={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
+        rows,cols=words.get(matrix[2]),words.get(matrix[3])
+        if not rows or not cols or rows*cols!=int(matrix[5])+1:return None
+        f={"name":"matrix","kind":"matrix","min":0,"max":1,"rows":rows,"cols":cols,"ones":1}
+        return {**base,"fields":[f],"lines":[["matrix"]]},[{"field":"matrix","attribute":a,"quote":matrix[1 if a in ("rows","cols") else 4]} for a in ("rows","cols","min","max","ones")]
+    expr=re.fullmatch(r'The first line contains a (non-empty string) ('+_ID+r')\s*[\u2014\u2013-]\s*the sum [A-Za-z ]+\. String \2 contains no spaces\. It only contains digits and characters "\+"\. Besides, (string \2 is a correct sum of numbers ([0-9]), ([0-9]) and ([0-9]))\. String \2 is at most (\d+) characters long\.',section)
+    if expr:
+        name=expr[2].lower();terms=expr[4]+expr[5]+expr[6];hi=int(expr[7])
+        if len(set(terms))!=3 or not 1<=hi<=100:return None
+        f={"name":name,"kind":"word","min":1,"max":hi,"alphabet":terms+"+","separator":"+"}
+        return {**base,"fields":[f],"lines":[[name]]},[{"field":name,"attribute":a,"quote":q} for a,q in (("min",expr[1]),("max",expr[7]),("alphabet",expr[3]),("separator","characters "+chr(34)+"+"+chr(34)))]
+    return None
+
 def explicit_unsupported(statement):
     """Known unrepresentable source constructs; never erase a detected constraint."""
     s=input_section(statement)
@@ -193,8 +210,8 @@ def explicit_unsupported(statement):
         return "Cumulative state and final-state constraints require a cross-row grammar"
     if re.search(r"\bstrings are of the same length\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "Equal length of separate string fields requires a dependent word-length grammar"
-    if re.search(r"\bmatrix consists of \d+ zeroes and a single number one\b",s,re.I):
+    if re.search(r"\bmatrix consists of \d+ zeroes and a single number one\b",s,re.I) and not structured_domain_candidate(statement,{}):
         return "Exact matrix value cardinality requires a global matrix constraint"
-    if re.search(r"\bstring \w+ is a correct sum of numbers\b",s,re.I):
+    if re.search(r"\bstring \w+ is a correct sum of numbers\b",s,re.I) and not structured_domain_candidate(statement,{}):
         return "Expression syntax requires a structured token grammar, not a character alphabet"
     return None

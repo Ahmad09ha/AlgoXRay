@@ -4,6 +4,7 @@ import random
 from .v4_contracts import dimension, parse_stdin, serialize
 from .v4_run_report import sha
 from .v4_spec_v2 import bounds, element_bounds, word_bounds
+from .v4_domain_shapes import matrix_binary
 
 
 VERSION = 1
@@ -110,7 +111,7 @@ def construct(manifest, seed, level, patterns=None):
                     value=choices[0] if level=="minimum" else choices[-1] if level=="maximum" else rng.choice(choices)
                 else:value=word_value(field,rng,size)
             elif kind == "matrix":
-                value = [[_position(lo, hi, level, rng) for _ in range(dimension(field, "cols", case))]
+                value = matrix_binary(field,rng,level) if "ones" in field else [[_position(lo, hi, level, rng) for _ in range(dimension(field, "cols", case))]
                          for _ in range(dimension(field, "rows", case))]
             else:
                 n = dimension(field, "length", case)

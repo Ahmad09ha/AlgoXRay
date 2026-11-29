@@ -22,6 +22,10 @@ from algoxray.learning_hints import tutor
 # Independently specified witness, expected output, reference, single injected
 # student error, valid-domain shape. None of these is sent to the draft model.
 DATA={
+"263A":("1 0 0 0 0\n"+"0 0 0 0 0\n"*4,"4","for i in range(5):\n    a=list(map(int,input().split()))\n    if 1 in a:\n        print(abs(i-2)+abs(a.index(1)-2))\n",
+        "abs(i-2)","abs(i-1)",[("matrix",0,1)]),
+"339A":("3+2+1\n","1+2+3","s=input().strip()\nprint('+'.join(sorted(s.split('+'))))\n",
+        "sorted(s.split('+'))","s.split('+')",[("word",1,100)]),
 "112A":("a\nA\n","0","a=input().lower()\nb=input().lower()\nprint((a>b)-(a<b))\n",
         "b=input().lower()","b=input()",[("word",1,100)]*2),
 "266A":("3\nRGG\n","1","n=int(input())\ns=input().strip()\nprint(sum(s[i]==s[i-1] for i in range(1,n)))\n",
@@ -53,7 +57,7 @@ DATA={
 "977A":("10 1\n","1","n,k=map(int,input().split())\nfor _ in range(k):\n    n=n-1 if n%10 else n//10\nprint(n)\n",
         "if n%10 else","if n%10==0 else",[(2,10**9),(1,50)]),
 }
-UNSUPPORTED={"110A","116A","263A","339A","977A"}
+UNSUPPORTED={"110A","116A","977A"}
 # Independent domain and oracle for all accepted test inputs, not just examples.
 def domain(id,raw):
     t=raw.split()
@@ -64,6 +68,11 @@ def domain(id,raw):
             if id=="71A":return len(t)==n+1 and all(1<=len(x)<=100 and x.isascii() and x.islower() and x.isalpha() for x in t[1:])
             if id=="282A":return len(t)==n+1 and all(x in ("++X","X++","--X","X--") for x in t[1:])
             return len(t)==1+n*3 and all(x in ("0","1") for x in t[1:])
+        if id=="263A":
+            rows=raw.splitlines()
+            return len(rows)==5 and all(len(x.split())==5 for x in rows) and all(x in ("0","1") for x in t) and t.count("1")==1
+        if id=="339A":
+            return len(t)==1 and 1<=len(t[0])<=100 and all(x in ("1","2","3") for x in t[0].split("+"))
         if id=="112A":return len(t)==2 and 1<=len(t[0])==len(t[1])<=100 and all(x.isascii() and x.isalpha() for x in t)
         if id=="266A":
             n=int(t[0]);return len(t)==2 and 1<=n<=50 and len(t[1])==n and all(x in "RGB" for x in t[1])
@@ -84,6 +93,10 @@ def domain(id,raw):
 def oracle(id,raw):
     assert domain(id,raw),(id,raw[:150])
     t=raw.split()
+    if id=="263A":
+        row,col=divmod(t.index("1"),5);return str(max(row-2,2-row)+max(col-2,2-col))
+    if id=="339A":
+        return "+".join(x for x in ("1","2","3") for _ in range(t[0].count(x)))
     if id=="112A":
         a,b=t[0].casefold(),t[1].casefold()
         return "0" if a==b else "-1" if a<b else "1"
@@ -113,7 +126,7 @@ def oracle(id,raw):
         return str(n)
     raise KeyError(id)
 
-INVALID={"112A":["a\nbb","a1\nbb"],"266A":["3\nRG","2\nRX","51\n"+"R"*51],"1A":["0 2 1","1000000001 2 1"],"4A":["0","101"],"50A":["3 2","1 17"],
+INVALID={"263A":["0 0 0 0 0\n"*5,"1 1 0 0 0\n"+"0 0 0 0 0\n"*4],"339A":["1++2","1+","12","4","+1"],"112A":["a\nbb","a1\nbb"],"266A":["3\nRG","2\nRX","51\n"+"R"*51],"1A":["0 2 1","1000000001 2 1"],"4A":["0","101"],"50A":["3 2","1 17"],
  "71A":["1\nABC","2\na"],"158A":["2 3\n100 0","2 1\n0 100","2 1\n101 0"],
  "231A":["1\n0 1 2","2\n1 1 0"],"236A":["A","a1"],"282A":["1\n+-X","1\nXXX"],
  "41A":["a\nB","a1\nb"],"546A":["0 0 2","1 1000000001 1"],"59A":["a1","+"],
@@ -161,6 +174,8 @@ def run_case(path,out,image):
             assert fields[2].get("descending") is True and not fields[2].get("sorted") and not fields[2].get("unique")
             assert m.get("relations")==[{"left":fields[0]["name"],"right":fields[1]["name"],"op":"ge"}]
         if id in ("71A","231A","282A"):assert m["repeat"]=={"min":1,"max":{"71A":100,"231A":1000,"282A":150}[id]}
+        if id=="263A":assert fields[0]["ones"]==1 and fields[0]["rows"]==fields[0]["cols"]==5
+        if id=="339A":assert fields[0]["separator"]=="+" and set(fields[0]["alphabet"])==set("123+")
         if id in ("112A","266A"):assert fields[1]["length_from"]==fields[0]["name"]
         if id=="282A":assert set(fields[0]["choices"])=={"++X","--X","X++","X--"}
         assert all(domain(id,serialize(m,c)) for c in generate(m,2026,12))

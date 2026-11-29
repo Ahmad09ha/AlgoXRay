@@ -5,7 +5,8 @@ existing reviewed oracle runs it. No algorithm classification is assumed.
 """
 import ast
 import random
-from .v4_contracts import parse_stdin, serialize
+from .v4_contracts import parse_stdin, serialize, word_value
+from .v4_domain_shapes import word_extents
 from .v4_spec_v2 import element_bounds, reflow_words
 from .v4_test_plan import construct
 
@@ -86,12 +87,23 @@ def proposals(package, seed, *, max_cases=8):
                     for value in f["choices"][:8]:add({**c,name:value},"finite_token_choice",name)
                     continue
                 n=len(c[name]);alphabet=f["alphabet"]
+                if "separator" in f:
+                    sep=f["separator"];terms=alphabet.replace(sep,"")
+                    add({**c,name:sep.join(terms[i%len(terms)] for i in range((n+1)//2))},"alternating_terms",name)
+                    add({**c,name:sep.join([terms[-1]]*((n+1)//2))},"repeated_terms",name)
+                    continue
                 if n>=2 and len(alphabet)>1:
                     add({**c,name:"".join(alphabet[i%2] for i in range(n))},"alternating_symbols",name)
                     add({**c,name:alphabet[0]*(n-1)+alphabet[-1]},"single_end_symbol",name)
             elif kind=="matrix":
                 n=len(c[name]);width=len(c[name][0]) if n else 0
                 lo,hi=f["min"],f["max"]
+                if "ones" in f:
+                    # Explore corners, center and edges for a single marked cell.
+                    if f["ones"]==1:
+                        for i,j in dict.fromkeys(((0,0),(0,width-1),(n-1,0),(n-1,width-1),(n//2,width//2),(0,width//2),(n//2,0))):
+                            add({**c,name:[[int((r,col)==(i,j)) for col in range(width)] for r in range(n)]},"marked_cell_position",name)
+                    continue
                 if n and width:
                     add({**c,name:[[lo if (i+j)%2==0 else hi for j in range(width)] for i in range(n)]},"checkerboard",name)
                 # Binary square matrices: useful for adjacency and grid tasks.
@@ -128,7 +140,7 @@ def word_boundary_cases(package, seed, *, max_cases=4):
         except (ValueError,TypeError,KeyError,OverflowError):return
         seen.add(stdin);output.append({"case":case,"field":field,"kind":"word_length_boundary"})
     for f in fields:
-        lo,hi=f["min"],f["max"];name=f["name"]
+        lo,hi=word_extents(f);name=f["name"]
         if "choices" in f:
             choices=f["choices"]
             if "repeat" in m:
@@ -148,7 +160,7 @@ def word_boundary_cases(package, seed, *, max_cases=4):
         sizes=list(dict.fromkeys(n for n in [*(v+d for v in sorted(literals) for d in (-1,0,1)),lo,lo+1,hi-1,hi] if lo<=n<=hi))
         sizes=sizes[:24]
         def word(n):
-            return "".join(rng.choice(alphabet) for _ in range(n))
+            return word_value(f,rng,n)
         def resized(base,n):
             by_name={x["name"]:x for x in m["fields"]}
             root=f
@@ -156,7 +168,7 @@ def word_boundary_cases(package, seed, *, max_cases=4):
             name_root=root["name"]
             if root["kind"]=="int":base={**base,name_root:n}
             elif root["kind"]=="word" and "alphabet" in root:
-                base={**base,name_root:"".join(rng.choice(root["alphabet"]) for _ in range(n))}
+                base={**base,name_root:word_value(root,rng,n)}
             elif name_root!=name:return base
             base[name]=word(n)
             try:return reflow_words(m["fields"],base)

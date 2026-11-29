@@ -280,3 +280,45 @@ def test_dependent_word_grammar_source_and_all_generation_paths():
     text=dependent_word_statements()[0][0].replace("Latin letters.","Latin letters. The strings contain distinct letters.")
     from algoxray.problem_engine_source import explicit_unsupported
     assert explicit_unsupported(text)
+
+
+def test_structured_domains_roundtrip_generation_and_shrinking():
+    from algoxray.v4_contracts import parse_stdin,serialize,validate_manifest,validate_case,generate,smaller
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_preparation_quality import extent_matches
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    from algoxray.v4_spec_v2 import complexity
+    matrix=("Input\nThe input consists of five lines, each line contains five integers: the j-th integer in the i-th line of the input represents the element of the matrix that is located on the intersection of the i-th row and the j-th column. It is guaranteed that the matrix consists of 24 zeroes and a single number one.\nOutput\nPrint the answer.\nExamples\nInput\n1 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\nOutput\n4")
+    expr=("Input\nThe first line contains a non-empty string s - the sum Xenia needs to count. String s contains no spaces. It only contains digits and characters \"+\". Besides, string s is a correct sum of numbers 1, 2 and 3. String s is at most 100 characters long.\nOutput\nPrint the answer.\nExamples\nInput\n3+2+1\nOutput\n1+2+3")
+    zeros="0 0 0 0 0\n"
+    for statement,good,bad in [(matrix,"1 0 0 0 0\n"+zeros*4,[zeros*5,"1 1 0 0 0\n"+zeros*4]),
+                                (expr,"3+2+1\n",["1++2","1+","12","4","+1"])]:
+        ir=source_candidate(statement);assert ir
+        d=understand(statement,None,Sequence([{"output":{"policy":"tokens"},"unresolved":[]}]),attempts=1)
+        assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+        assert not d["constraint_review"]["uncited_attributes"]
+        m=d["manifest"];validate_manifest(m)
+        c=parse_stdin(m,good)
+        for raw in bad:
+            with pytest.raises(ValueError):parse_stdin(m,raw)
+        cases=[*generate(m,2026,30),*hypothesis_cases(m,3,10),*[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")]]
+        reduced=list(smaller(m,c));assert reduced
+        assert all(complexity(m,x)<complexity(m,c) for x in reduced)
+        cases.extend(reduced)
+        if statement==expr:
+            cases.extend(x["case"] for x in word_boundary_cases({"manifest":m,"reference":"s=input()\nprint(len(s))\n"},2026))
+        for x in cases:
+            assert parse_stdin(m,serialize(m,x))==x
+            if statement==matrix:assert sum(v for row in x["matrix"] for v in row)==1
+            else:assert all(t in ("1","2","3") for t in x["s"].split("+"))
+        for level in ("minimum","maximum"):
+            assert extent_matches(m,construct(m,9,level),level)
+        if statement==expr:assert len(construct(m,9,"maximum")["s"])==99
+        wrong=copy.deepcopy(m)
+        if statement==matrix:wrong["fields"][0]["ones"]=26
+        else:wrong["fields"][0]["separator"]="?"
+        with pytest.raises(ValueError):validate_manifest(wrong)
+    from algoxray.problem_engine_source import explicit_unsupported
+    assert explicit_unsupported(matrix.replace("24 zeroes","25 zeroes"))
+    assert explicit_unsupported(expr.replace("String s is at most","String s has distinct terms. String s is at most"))

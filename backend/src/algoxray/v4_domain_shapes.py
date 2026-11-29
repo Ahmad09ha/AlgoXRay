@@ -1,0 +1,24 @@
+"""Bounded structured-word and fixed binary-matrix constraints."""
+def word_extents(field):
+    lo,hi=field["min"],field["max"]
+    if "separator" in field:
+        lo+=1-lo%2;hi-=1-hi%2
+    return lo,hi
+
+def word_valid(field,value):
+    if "separator" not in field:return True
+    terms=value.split(field["separator"])
+    return all(len(x)==1 and x in field["alphabet"] for x in terms)
+
+def word_size(field,size):
+    if "separator" not in field:return size
+    lo,hi=word_extents(field)
+    return max(lo,min(hi,size-(1-size%2)))
+
+def matrix_binary(field,rng,side=None):
+    n=field["rows"]*field["cols"];k=field["ones"]
+    positions=set(range(n-k,n) if side=="minimum" else range(k) if side=="maximum" else rng.sample(range(n),k))
+    return [[int(i*field["cols"]+j in positions) for j in range(field["cols"])] for i in range(field["rows"])]
+
+def matrix_valid(field,value):
+    return "ones" not in field or sum(x for row in value for x in row)==field["ones"]

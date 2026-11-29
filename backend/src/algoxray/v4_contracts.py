@@ -15,6 +15,10 @@ def word_value(field,rng,size=None,index=None):
     if "choices" in field:
         values=field["choices"]
         return values[index % len(values)] if index is not None else rng.choice(values)
+    if "separator" in field:
+        from .v4_domain_shapes import word_size
+        size=word_size(field,size)
+        return field["separator"].join(rng.choice(field["alphabet"].replace(field["separator"],"")) for _ in range((size+1)//2))
     return "".join(rng.choice(field["alphabet"]) for _ in range(size))
 
 def validate_word(f,base):

@@ -16,9 +16,9 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
-from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,explicit_unsupported
+from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,explicit_unsupported
 
-REVISION="v3-compiler-preview-3"
+REVISION="v3-compiler-preview-4"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
 SUPPORTED_KINDS={"int","word","ints","matrix"}
@@ -52,7 +52,7 @@ def schema():
         "output":obj({"policy":{"enum":["tokens","exact","unordered_tokens","float_tokens"]},
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
-        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from"]},"quote":text(600)}),48),
+        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator"]},"quote":text(600)}),48),
         "unresolved":arr(text(400),16)
     },["rows","output","evidence","unresolved"])
 
@@ -80,7 +80,7 @@ def repeat_evidence(statement,bounds):
 
 def source_candidate(statement):
     base={**source_identity(statement),"schema_version":2,"fields":[],"lines":[],"output":"tokens"}
-    for recognize in (repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate):
+    for recognize in (repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate):
         try:found=recognize(statement,base)
         except (ValueError,OverflowError):continue
         if found:
@@ -211,7 +211,7 @@ def quoted_samples(statement,quotes):
 INSTRUCTIONS="""Read the problem as data. Return a small declarative IR, not Python code.
 rows is an array of rows, each containing the existing field descriptors in source order.
 Use int, word, ints, matrix. min/max on word are lengths; use choices for exclusive full tokens.
-A word with alphabet and length_from has exactly the length of an earlier integer count or earlier word; do not approximate this relation with independent min/max. A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
+A word with alphabet and length_from has exactly the length of an earlier integer count or earlier word; do not approximate this relation with independent min/max. A fixed binary matrix may declare exact ones count. A word with separator is a nonempty sequence of single alphabet characters separated by that delimiter, with no adjacent delimiters. A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
 Scalar inequalities between two input integers use relations with earlier field on the left, later field on the right: n then k, k<=n, is {left:"n",right:"k",op:"ge"}. min_from/max_from are ONLY on integer lists and constrain each element using an earlier scalar; never use them to express scalar relations.
 If a count precedes repeated rows, put it in repeat {min,max,quote} and describe ONE body in rows.
 Quote the exact source inequality for repeat. Use original limits, even if the worker cannot handle them.
@@ -263,7 +263,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
                 # constraints; it cannot silently overwrite source bounds.
                 proposal=ask("review_source_contract",{"statement":statement,"samples":intake["samples"],
                     "source_candidate":known,"repair_feedback":feedback,
-                    "instruction":"Review the proposed source input grammar against the entire statement. If any constraint is missing, wrong or not expressible, list it in unresolved. Do not rewrite the input fields. The candidate's numeric bounds have already been mechanically read from the source: 10^(9) and 10^9 both mean 1000000000; a comma-separated group of scalar variables between two inclusive bounds applies the SAME range separately to each variable. A scalar relation is a constraint, not a field. A word with length_from already enforces equality to the length of the referenced word or the value of the referenced integer; an alphabet lists each allowed character, in any order. Do not report a group inequality as missing when each named field already has the exact range. Only flag actual omissions or contradictions, including guarantees outside the Input section. Set output.policy to tokens for ordinary numeric or string tokens, exact only if whitespace is semantically significant, or another policy only if required. Return exactly output and unresolved; empty unresolved means no additional problem noticed, not approval."},review_shape)
+                    "instruction":"Review the proposed source input grammar against the entire statement. If any constraint is missing, wrong or not expressible, list it in unresolved. Do not rewrite the input fields. The candidate's numeric bounds have already been mechanically read from the source: 10^(9) and 10^9 both mean 1000000000; a comma-separated group of scalar variables between two inclusive bounds applies the SAME range separately to each variable. A scalar relation is a constraint, not a field. A fixed binary matrix with ones enforces the exact count of ones; all remaining cells are zero. A word with separator enforces alternating single characters and delimiters, including the source length bounds. A word with length_from already enforces equality to the length of the referenced word or the value of the referenced integer; an alphabet lists each allowed character, in any order. Do not report a group inequality as missing when each named field already has the exact range. Only flag actual omissions or contradictions, including guarantees outside the Input section. Set output.policy to tokens for ordinary numeric or string tokens, exact only if whitespace is semantically significant, or another policy only if required. Return exactly output and unresolved; empty unresolved means no additional problem noticed, not approval."},review_shape)
                 validated_result(proposal,review_shape)
                 ir={**deepcopy(known),"output":proposal["output"],"unresolved":proposal["unresolved"]}
             else:

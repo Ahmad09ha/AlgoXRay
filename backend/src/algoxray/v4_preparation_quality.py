@@ -8,7 +8,8 @@ from copy import deepcopy
 from itertools import product
 from math import prod
 from .v4_contracts import parse_stdin, serialize
-from .v4_spec_v2 import bounds, element_bounds
+from .v4_spec_v2 import bounds, element_bounds, word_bounds
+from .v4_domain_shapes import matrix_binary
 from .v4_run_report import sha
 
 LEVELS=("published","minimum","maximum","near_limits","middle","varied")
@@ -30,6 +31,7 @@ def extent_matches(manifest, case, side):
                 lo,hi=bounds(manifest,f,body)
                 if v!=(lo if minimum else hi):return False
             elif kind=="word":
+                lo,hi=word_bounds(f,body)
                 if len(v)!=(lo if minimum else hi):return False
             elif kind=="ints":
                 lo,hi=element_bounds(f,body)
@@ -38,7 +40,9 @@ def extent_matches(manifest, case, side):
                     if sorted(v)!=list(expected):return False
                 elif any(x!=(lo if minimum else hi) for x in v):return False
             elif kind=="matrix":
-                if any(x!=(lo if minimum else hi) for row in v for x in row):return False
+                if "ones" in f:
+                    if v!=matrix_binary(f,None,side):return False
+                elif any(x!=(lo if minimum else hi) for row in v for x in row):return False
             else:return False
     return True
 
