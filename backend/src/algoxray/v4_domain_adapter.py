@@ -8,7 +8,7 @@ This adapter does not accept native grammars from public APIs.
 from .v4_domain_grammar import GrammarPlan
 
 def project_simple_v2(manifest):
-    if type(manifest) is not dict or manifest.get("schema_version")!=2 or manifest.get("relations"):
+    if type(manifest) is not dict or manifest.get("schema_version")!=2 or manifest.get("relations") or "constraints" in manifest:
         return None
     fields=manifest.get("fields");layout=manifest.get("lines")
     if type(fields) is not list or type(layout) is not list:return None

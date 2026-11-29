@@ -151,6 +151,9 @@ def validate_manifest(m):
         cells=(cells+len(m["fields"]))*repeat["max"]
     if cells>250000:raise ValueError("Maximum input item count exceeds worker budget")
     if total>MAX_INPUT:raise ValueError("Maximum input size exceeds worker budget")
+    if "constraints" in m:
+        from .v4_domain_constraints import compile_constraints
+        compile_constraints(m)
     return m
 
 def validate_body(m,c):
@@ -230,9 +233,13 @@ def smaller(m,c):
             for x in candidates({k: v for k, v in m.items() if k != "repeat"},item):
                 yield {"t":c["t"],"cases":c["cases"][:i]+[x]+c["cases"][i+1:]}
     seen=set();original=complexity(m,c)
+    guarded="constraints" in m
     for x in options():
         try:serialize(m,x)
         except ValueError:continue
+        if guarded:
+            try:validate_case(m,x)
+            except ValueError:continue
         key=digest(x)
         if key not in seen and complexity(m,x)<original:
             seen.add(key);yield x
@@ -255,6 +262,7 @@ def capabilities():
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"max_short_token_rows":MAX_SHORT_TOKEN_ROWS,"shape":{"t":"integer","cases":"array of body cases"}},
                   "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":150000,"max_word_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
+                  "constraints":"Up to 16 data-only predicates per input body (v4_domain_expr): arithmetic, aggregates, counts, digit functions, comparisons, all/any/not. Bounded retry generation; explicit failure otherwise.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],
             "unsupported":["nested repeats","cross-case aggregate constraints","arbitrary predicates",

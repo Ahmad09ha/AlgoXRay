@@ -17,7 +17,7 @@ FLAGS=("sorted","descending","unique")
 ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 
 def legacy_body(m):
-    return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
+    return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
             "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"]]}
 
 def _scalar_interval(f,values,incoming):
@@ -72,6 +72,8 @@ class DomainRuntime:
         self.fields=tuple(self._manifest["fields"])
         self.repeat=self._manifest.get("repeat")
         self.flow=flow_fields(self._manifest)
+        from .v4_domain_constraints import compile_constraints
+        self.constraints=compile_constraints(self._manifest)
         self._incoming={f["name"]:[] for f in self.fields}
         for r in self._manifest.get("relations",[]):self._incoming[r["right"]].append(r)
 
@@ -108,6 +110,9 @@ class DomainRuntime:
                     raise ValueError(("Exact decimal range violated: " if "decimal_min" in f else "Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+name)
                 if "length_from" in f and not d.lo<=len(v)<=d.hi:raise ValueError("Dependent word length violated: "+name)
             elif f["kind"]=="int" and not d.lo<=v<=d.hi:raise ValueError("Scalar relation violated: "+name)
+        if self.constraints:
+            from .v4_domain_constraints import check
+            check(self.constraints,self.fields,c)
         return c
 
     def validate(self,c):
@@ -131,16 +136,27 @@ class DomainRuntime:
         if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")
         return s
 
-    def build_body(self,choose):
-        c={}
-        for f in self.fields:
-            c[f["name"]]=choose(f,self.resolve(f,c))
-        return c
+    def build_body(self,choose,retry=None):
+        if not self.constraints:
+            c={}
+            for f in self.fields:
+                c[f["name"]]=choose(f,self.resolve(f,c))
+            return c
+        # Declared guarantees: keep the constructive policy, retry a bounded
+        # number of times, and fail explicitly rather than emit illegal input.
+        from .v4_domain_constraints import GENERATION_ATTEMPTS,satisfied
+        for attempt in range(GENERATION_ATTEMPTS):
+            c={}
+            for f in self.fields:
+                c[f["name"]]=choose(f,self.resolve(f,c))
+            if satisfied(self.constraints,self.fields,c):return c
+            if retry is not None:retry(attempt)
+        raise ValueError("Input guarantees not satisfied within the bounded generation budget")
 
-    def build(self,choose,choose_count,flow_pick,flow_mode=None):
-        if self.repeat is None:return self.build_body(choose)
+    def build(self,choose,choose_count,flow_pick,flow_mode=None,retry=None):
+        if self.repeat is None:return self.build_body(choose,retry)
         t=choose_count(self.repeat["min"],self.repeat["max"])
-        rows=flow_rows(self._manifest,t,flow_pick,flow_mode) if self.flow else [self.build_body(choose) for _ in range(t)]
+        rows=flow_rows(self._manifest,t,flow_pick,flow_mode) if self.flow else [self.build_body(choose,retry) for _ in range(t)]
         return {"t":t,"cases":rows}
 
 def position(lo,hi,level,rng):
@@ -200,4 +216,8 @@ def construct(runtime,rng,level,patterns=None,*,edge_biased=False):
         options=patterns.get(f["name"],[])
         pattern=rng.choice(options) if level=="varied" and options else None
         return _list_values(d.length,d.lo,d.hi,level,rng,f,pattern,number,edge_biased)
-    return runtime.build(choose,number,rng.randint,None if edge_biased and level=="varied" else level)
+    def retry(attempt):
+        # A boundary level that violates a guarantee is retried as varied.
+        nonlocal level
+        level="varied"
+    return runtime.build(choose,number,rng.randint,None if edge_biased and level=="varied" else level,retry if runtime.constraints else None)

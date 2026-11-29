@@ -53,6 +53,9 @@ def schema():
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
         "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max"]},"quote":text(600)}),48),
+        # Guarantees between fields of one input body, in the closed data-only
+        # expression language (v4_domain_expr). The compiler verifies them.
+        "constraints":arr(obj({"predicate":{"type":"object"},"quote":text(600)}),16),
         "unresolved":arr(text(400),16)
     },["rows","output","evidence","unresolved"])
 
@@ -92,8 +95,9 @@ def compile_ir(statement,ir,intake=None):
     """Compile a declarative IR; return draft + falsification checks, not approval."""
     if type(ir) is not dict:
         raise CompileError("invalid_ir","Expected a declarative input description")
-    if set(ir)-{"rows","repeat","relations","output","evidence","unresolved"}:
+    if set(ir)-{"rows","repeat","relations","constraints","output","evidence","unresolved"}:
         raise CompileError("unsupported_structure","Unknown IR node; no constraint may be dropped")
+    ir,canonical_notes=canonical_ir(ir)
     rows=ir.get("rows")
     if type(rows) is not list or not rows or any(type(row) is not list or not row for row in rows):
         raise CompileError("invalid_ir","Rows must contain explicit fields")
@@ -123,6 +127,17 @@ def compile_ir(statement,ir,intake=None):
         exact=r["quote"] in statement and repeat_evidence(r["quote"],r)
         if not exact:pending.append("Unverified repeat count bounds: cite the exact source inequality.")
     if "relations" in ir:manifest["relations"]=deepcopy(ir["relations"])
+    if ir.get("constraints"):
+        items=ir["constraints"]
+        if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
+            raise CompileError("invalid_ir","Each constraint needs exactly predicate and quote")
+        manifest["constraints"]=[deepcopy(c["predicate"]) for c in items]
+        for i,c in enumerate(items):
+            # The compiler proves syntax, domains and constructibility; it
+            # cannot prove that the predicate means what the sentence says.
+            if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
+                pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
+            pending.append("Manual semantic review: constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -155,7 +170,34 @@ def compile_ir(statement,ir,intake=None):
             "compiler":{"revision":REVISION,"status":"needs_review" if blockers else "draft_validated",
                         "lowered_to":2,"ir_sha256":digest(ir),"declared_bounds_preserved":True,
                         "sample_count":len((intake or {}).get("samples",[])),
-                        "roundtrip_checks":checks,"blockers":blockers,"approval_required":True,"semantic_completeness_verified":False}}
+                        "roundtrip_checks":checks,"blockers":blockers,"approval_required":True,"semantic_completeness_verified":False,
+                        "canonicalization":canonical_notes}}
+
+_FLOAT_ONLY=("tolerance","output_count","relative_to")
+
+def _normal(value):
+    return " ".join(str(value).lower().split())
+
+def canonical_ir(ir):
+    """Remove model output that carries no source meaning; record every removal.
+
+    Float comparison options have no effect unless the policy is float_tokens,
+    and an unresolved item that only repeats these instructions says nothing
+    about the problem. Neither removal touches a field, bound or guarantee.
+    """
+    ir=deepcopy(ir);notes=[]
+    out=ir.get("output")
+    if type(out) is dict and out.get("policy")!="float_tokens":
+        dropped=[k for k in _FLOAT_ONLY if k in out]
+        for k in dropped:out.pop(k)
+        if dropped:notes.append("Ignored float-only output options for policy %s: %s"%(out.get("policy"),", ".join(dropped)))
+    if type(ir.get("unresolved")) is list:
+        guide=_normal(INSTRUCTIONS)
+        kept=[x for x in ir["unresolved"] if not (type(x) is str and len(_normal(x))>=12 and _normal(x) in guide)]
+        if len(kept)!=len(ir["unresolved"]):
+            notes.append("Removed %d unresolved item(s) that only repeat the authoring instructions"%(len(ir["unresolved"])-len(kept)))
+        ir["unresolved"]=kept
+    return ir,notes
 
 # Examples are treated as source quotations, never generated oracle outputs.
 _HEADING=re.compile(r"(?im)^[ \t]*(?:Examples?|Sample (?:Tests?|Examples?))[ \t]*:?[ \t]*$")
@@ -227,8 +269,19 @@ Scalar inequalities between two input integers use relations with earlier field 
 If a count precedes repeated rows, put it in repeat {min,max,quote} and describe ONE body in rows.
 Quote the exact source inequality for repeat. Use original limits, even if the worker cannot handle them.
 output.policy is tokens unless exact, unordered or explicit float tolerance is required.
+constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
+as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
+predicate grammar (JSON, nothing else is accepted):
+  expression: integer literal | {"ref":"n"} | {"len":"a"} (list or word) | {"sum"|"min_of"|"max_of"|"distinct":"a"} (integer list)
+    | {"count":{"of":"a","equals":K}} | {"count":{"of":"a","mod":[K,R]}} (items x with x%K==R)
+    | {"count":{"of":"s","chars":"xyz"}} (characters of word s in the set)
+    | {"add"|"min"|"max":[e,e,...]} | {"sub"|"mul":[e,e]} | {"div"|"mod":[e,K]} (K positive literal) | {"digit_sum"|"digit_count":e}
+  predicate: {"le"|"lt"|"ge"|"gt"|"eq"|"ne":[e,e]} | {"all"|"any":[p,...]} | {"not":p}
+  example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
+  example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
+A matrix field is visible to constraints as its row-major list of cells.
 Return precise source evidence for every field bound/length/choice. Use unresolved for unsupported
-nested repeats, cross-case sums, graph/tree constraints, arbitrary predicates, decimal inputs,
+nested repeats, cross-case sums, graph/tree constraints, guarantees that the constraint grammar cannot state,
 ambiguous semantics or multiple valid outputs not expressible by these policies. Never omit them.
 Examples test format, not completeness of constraints. Do not invent samples or constraints."""
 
