@@ -33,12 +33,12 @@ def verify(base_url, target, browser_path):
         page = browser.new_page(viewport={"width": 1320, "height": 1000}, accept_downloads=True)
         page.on("pageerror", lambda event: errors.append(str(event)))
         requests = []
-        page.on("request", lambda request: requests.append(request.url) if request.method == "POST" and not request.url.endswith("/catalog/explain") else None)
+        page.on("request", lambda request: requests.append(request.url) if request.method == "POST" and not request.url.endswith("/catalog/learning/explain") else None)
 
         def tab(name):
             page.locator("#tab-" + name).click()
 
-        def run(name, button="#analyze", endpoint="/analyze"):
+        def run(name, button="#analyze", endpoint="/learning/analyze"):
             with page.expect_response(lambda r: r.url.endswith("/api/v4/catalog" + endpoint), timeout=190_000) as response:
                 page.locator(button).click()
             result = response.value.json()
@@ -86,7 +86,7 @@ def verify(base_url, target, browser_path):
         expect(page.locator("#event-label")).to_contain_text("قبل تنفيذ السطر")
         page.screenshot(path=str(target / "catalog-trace.png"), full_page=True)
         tab("hints")
-        page.locator("#next-hint").click()
+        expect(page.locator("#hint-list li")).to_have_count(1)
         page.locator("#next-hint").click()
         expect(page.locator("#hint-list li")).to_have_count(2)
         page.screenshot(path=str(target / "catalog-hints.png"), full_page=True)
@@ -121,7 +121,7 @@ def verify(base_url, target, browser_path):
         source.fill(CORRECT)
         stdin = page.locator("#manual-input")
         stdin.fill("2 10\n1 11")
-        with page.expect_response(lambda r: r.url.endswith("/catalog/analyze")) as rejected:
+        with page.expect_response(lambda r: r.url.endswith("/catalog/learning/analyze")) as rejected:
             page.locator("#trace-run").click()
         assert rejected.value.status == 422
         expect(page.locator("#trace-run")).to_be_enabled()

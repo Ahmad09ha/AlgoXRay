@@ -250,7 +250,10 @@ def poster():
 
 
 from .v4_api import router_for
-app.include_router(router_for(require_loopback,custom_code_token))
+_v4_router=router_for(require_loopback,custom_code_token)
+app.include_router(_v4_router)
+from .learning_hints import router_for_learning
+app.include_router(router_for_learning(_v4_router,require_loopback))
 
 @app.get("/v4",include_in_schema=False)
 def v4_page():

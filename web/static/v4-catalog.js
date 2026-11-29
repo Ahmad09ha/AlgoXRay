@@ -461,7 +461,8 @@ function hintTraceButton(index,line){
 function showHints() {
   const targeted=boundaryHint(current,selectedWitness);
   const original=current?.hints??[];
-  const hints=targeted?[{key:"boundary_observation",...targeted},...original.filter(h=>h.key!=="inspect_before_output"&&h.key!=="output_mismatch")]:original;
+  const structured=current?.ai?.learning_hints??current?.learning_hints;
+  const hints=structured?.length?structured.map(h=>({...h,key:"learning_evidence"})):targeted?[{key:"boundary_observation",...targeted},...original.filter(h=>h.key!=="inspect_before_output"&&h.key!=="output_mismatch")]:original;
   const labels = {
     output_mismatch: "قارن خرج حلّك بالخرج المتوقع في تبويب النتيجة.",
     student_exception: "ابدأ من الاستثناء الظاهر في تبويب التتبّع.",
@@ -473,6 +474,21 @@ function showHints() {
   by("hint-list").replaceChildren();
   for (const hint of hints.slice(0, shownHints)) {
     const item = document.createElement("li");
+    if(hint.key==="learning_evidence"){
+      const title=document.createElement("strong");
+      title.textContent=({1:"حالة الفشل",2:"القيم المرصودة",3:"موضع المراجعة",4:"تحليل الذكاء الاصطناعي",5:"تجربة التصحيح"}[hint.level]||"التلميح")+" — ";
+      item.append(title, hint.text+" ");
+      const events=selectedWitness?.trace?.events??[];
+      const index=events.findIndex(e=>e.event_id===hint.event_id);
+      if(index>=0)item.append(hintTraceButton(index,hint.line));
+      if(hint.before||hint.after){
+        const diff=document.createElement("pre");
+        diff.dir="ltr";diff.textContent="- "+(hint.before||"")+"\n+ "+(hint.after||"");
+        item.append(diff);
+      }
+      by("hint-list").append(item);
+      continue;
+    }
     if(hint.key==="boundary_observation"){
       item.textContent=hint.text+" ";
       item.append(hintTraceButton(hint.index,hint.line));
@@ -506,6 +522,11 @@ function showModelHints(ai) {
   const status = statuses[ai.status] ?? "تعذّر الحصول على شرح من الموديل. التلميحات الأساسية متاحة.";
   text("ai-hint-status", status);
   text("trace-ai-status", status);
+  if(ai.learning_hints?.length || current?.learning_hints?.length){
+    text("ai-hint-status",ai.status==="pending"?"الموديل يحلل الأدلة ويختبر فرضياته...":ai.status==="ok"?"تحديث التلميحات جاهز. اضغط «أظهر التلميح التالي» للتدرج في الشرح.": "التلميحات المرصودة متاحة؛ لم يكتمل تحليل الموديل.");
+    text("trace-ai-status","راجع التلميحات المتدرجة في تبويب التلميحات.");
+    return;
+  }
   const targeted=boundaryHint(current,selectedWitness);
   if(targeted){
     // Prefer the recorded boundary observation over unverified model prose.
@@ -547,13 +568,14 @@ function showModelHints(ai) {
 
 async function attachModelExplanation(analysis, key) {
   try {
-    const explanation = await request("/explain", { key });
+    const explanation = await request("/learning/explain", { key });
     if (current !== analysis) return;
     analysis.ai = explanation;
   } catch {
     if (current !== analysis) return;
     analysis.ai.status = "unavailable_or_invalid";
   }
+  showHints();
   showModelHints(analysis.ai);
   if (window.CatalogDiagrams.suggest(analysis.ai.diagram)) showEvent();
 }
@@ -596,7 +618,7 @@ async function start(mode, rechecking = false) {
   text("status", rechecking ? "إعادة تشغيل الشاهد والاختبارات الإضافية…" :
     mode === "trace" ? "تشغيل المدخل المحدد وجمع التتبّع…" : "تشغيل الاختبارات والبحث عن حالة فشل…");
   try {
-    const result = await request(rechecking ? "/recheck" : "/analyze", body);
+    const result = await request(rechecking ? "/recheck" : "/learning/analyze", body);
     if (run !== result.analysis_id) return;
     if (rechecking) {
       repair = result;

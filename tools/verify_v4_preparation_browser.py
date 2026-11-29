@@ -101,7 +101,7 @@ def main():
                           "print('YES' if n>2 and not n%2 else 'NO')\n" if args.problem == "cf4a" else
                           "n,L=map(int,input().split())\na=sorted(map(int,input().split()))\nprint(max(a[0], L-a[-1], max(((y-x)/2 for x,y in zip(a,a[1:])), default=0)))\n")
                 page.locator("#student-source").fill(source)
-                with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/analyze"), timeout=330000) as response:
+                with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/learning/analyze"), timeout=330000) as response:
                     page.locator("#analyze").click()
                 result = response.value.json()
                 assert response.value.ok, result
@@ -126,7 +126,7 @@ def main():
                     page.screenshot(path=str(args.output / "student-trace-table-mobile.png"), full_page=True)
                     page.set_viewport_size({"width": 1360, "height": 950})
                     page.locator("#student-source").fill("n=int(input())\nprint('YES' if n%2==0 else 'NO')\n")
-                    with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/analyze"), timeout=330000) as failure:
+                    with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/learning/analyze"), timeout=330000) as failure:
                         page.locator("#analyze").click()
                     failed = failure.value.json()
                     assert failed["status"] == "observed_mismatch"
