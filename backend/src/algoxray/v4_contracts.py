@@ -273,6 +273,8 @@ def parse_stdin(manifest, stdin):
                         raise ValueError("Missing integer " + name)
                     case[name] = integers(tokens[:1])[0]
                     if not field["min"] <= case[name] <= field["max"]:
+                        if field["min"] <= case[name] <= field.get("declared_max", field["max"]):
+                            raise ValueError(name + " is within the problem's bounds but above the worker capacity of " + str(field["max"]))
                         raise ValueError("Illegal " + name)
                     tokens = tokens[1:]
                 else:

@@ -149,6 +149,12 @@ def compile_ir(statement,ir,intake=None):
         parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
         if parent and parent.get("kind")=="int":
             f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+        # A closed set of words fixes its own length range.
+        if f.get("kind")=="word" and type(f.get("choices")) is list and f["choices"] and all(type(x) is str for x in f["choices"]):
+            span=(min(map(len,f["choices"])),max(map(len,f["choices"])))
+            if (f.get("min"),f.get("max"))!=span:
+                canonical_notes.append("%s length range %s..%s replaced by %d..%d: the lengths of its listed choices"%(f["name"],f.get("min"),f.get("max"),*span))
+                f["min"],f["max"]=span
     known_positive=positive_steps_candidate(statement,{})
     if known_positive is not None and (manifest["fields"]!=known_positive[0]["fields"] or manifest["lines"]!=known_positive[0]["lines"] or ir.get("repeat") or ir.get("relations")):
         raise CompileError("missing_state_constraint","Exact positive-result transition constraint must be preserved")
@@ -192,11 +198,21 @@ def compile_ir(statement,ir,intake=None):
         # it does not clip a bound to fit the V2 worker.
         capacity=("unique list length exceeds available values" not in error.lower()
                   and any(x in error.lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length","invalid matrix dimension","invalid dependent dimension","invalid word length bounds","invalid integer bounds")))
-        raise CompileError("execution_capacity_or_domain" if capacity else "invalid_contract",error) from None
+        # Owner policy (2026-11-29): the declared domain stays as declared_max;
+        # only generation is capped, proportionally, and the cap is reviewed.
+        scaled=scale_to_capacity(manifest) if capacity else None
+        if scaled is None:
+            raise CompileError("execution_capacity_or_domain" if capacity else "invalid_contract",error) from None
+        manifest,note=scaled
+        canonical_notes.append(note)
     evidence=ir["evidence"]
     added,note=cite_dependent_lengths(statement,manifest,evidence)
     if added:
         evidence=evidence+added;canonical_notes.append(note)
+    counted=cite_edge_counts(statement,manifest,evidence)
+    if counted:
+        evidence=evidence+counted
+        canonical_notes.append("edge count cited from the Input sentence: "+"; ".join(e["quote"][:120] for e in counted))
     if intake and sample_issues(manifest,intake):
         repaired=structural_repair(manifest,intake,evidence,statement)
         if repaired is not None:
@@ -396,11 +412,70 @@ def structural_repair(manifest,intake,evidence,statement=""):
         if accepted:return None
     return None
 
+SIZE_KEYS=("length_from","count_from","vertices_from","rows_from","cols_from")
+_SCALE=10**6
+
+def scale_to_capacity(manifest):
+    """The largest proportional cap of the size fields under which the manifest fits the worker.
+
+    Size fields are integers that give a list length, an edge count or a
+    vertex count. Each keeps its source bound as declared_max; values, element
+    ranges and every other bound are unchanged, and edge endpoint ranges follow
+    the capped vertex count. Returns (manifest, note) or None if even the
+    smallest sizes do not fit.
+    """
+    sizes={f.get(k) for f in manifest["fields"] for k in SIZE_KEYS}-{None}
+    targets=[f["name"] for f in manifest["fields"] if f["name"] in sizes and f["kind"]=="int" and f["max"]>f["min"] and "declared_max" not in f]
+    if not targets:return None
+
+    def capped(p):
+        m=deepcopy(manifest);by_name={f["name"]:f for f in m["fields"]}
+        for name in targets:
+            f=by_name[name];cap=max(f["min"],f["max"]*p//_SCALE)
+            if cap<f["max"]:f["declared_max"],f["max"]=f["max"],cap
+        for f in m["fields"]:
+            parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
+            if parent:f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+        return m
+
+    def fits(p):
+        try:validate_manifest(capped(p))
+        except (ValueError,TypeError,KeyError,OverflowError):return False
+        return True
+
+    if not fits(1):return None
+    low,high=1,_SCALE-1
+    while low<high:
+        mid=(low+high+1)//2
+        if fits(mid):low=mid
+        else:high=mid-1
+    m=capped(low)
+    changed=["%s %d -> %d"%(f["name"],f["declared_max"],f["max"]) for f in m["fields"] if "declared_max" in f]
+    return m,"generation capped to fit the worker: "+", ".join(changed)+"; the declared bounds are kept as declared_max and checked against the source"
+
 def _input_sentences(statement,pattern):
     """Sentences of the Input section that match `pattern`, in source order."""
     section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
     text=section.group(1) if section else ""
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and re.search(pattern,s,re.I)]
+
+def cite_edge_counts(statement,manifest,evidence):
+    """Locate the exact Input sentence ("m lines ...") for an uncited edge count.
+
+    Like cite_dependent_lengths: a citation counts only if it is in the source
+    and names the count field; an existing valid citation is never replaced.
+    """
+    from .v4_draft_review import quote_in_source,notation
+    added=[]
+    for f in manifest["fields"]:
+        c=f.get("count_from") if f.get("kind")=="edges" else None
+        if not c:continue
+        named=r"(?<![A-Za-z0-9_])"+re.escape(c)+r"(?![A-Za-z0-9_])"
+        if any(type(e) is dict and e.get("field")==f["name"] and e.get("attribute")=="count_from" and type(e.get("quote")) is str
+               and quote_in_source(e["quote"],statement) and re.search(named,notation(e["quote"])) for e in evidence):continue
+        sentences=[s for s in _input_sentences(statement,named+r"\s+lines?\b") if quote_in_source(s,statement)]
+        if sentences:added.append({"field":f["name"],"attribute":"count_from","quote":sentences[0][:600]})
+    return added
 
 def canonical_graph_counts(statement,manifest,evidence):
     """Exact rewrites of edge-list counts that the field grammar cannot state directly.

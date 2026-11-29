@@ -1,4 +1,4 @@
-﻿"""1.5 generic fixes: exact rewrites of edge-list counts, cited by the source text only."""
+"""1.5 generic fixes: exact rewrites of edge-list counts, cited by the source text only."""
 import pytest
 
 from algoxray.problem_engine_v3 import CompileError, compile_ir
@@ -107,3 +107,38 @@ def test_an_order_between_endpoints_is_never_dropped_by_the_repair():
     quote = "1 ≤ x < y ≤ n"
     with pytest.raises(CompileError, match="(?i)sample"):
         compile_ir(EDGE_ROW.replace("1 ≤ x, y ≤ n", quote), row_ir(quote), INTAKE)
+
+
+COUNTED = ("Routes\nInput\nThe first line contains two integers n and m (2 \u2264 n \u2264 100, 1 \u2264 m \u2264 100).\n"
+           "Then m lines follow, i-th contains two integers v and u (1 \u2264 v, u \u2264 n).\nOutput\nPrint one integer.\n")
+
+
+def counted_ir(m_quote="1 \u2264 m \u2264 100", m_max=100, cite_count=False):
+    evidence = [ev("n", "min", "2 \u2264 n \u2264 100"), ev("n", "max", "2 \u2264 n \u2264 100"),
+                ev("m", "min", m_quote), ev("m", "max", m_quote), ev("edges", "vertices_from", "1 \u2264 v, u \u2264 n")]
+    if cite_count:
+        evidence.append(ev("edges", "count_from", "two integers"))  # in the source, but does not name m
+    return {"rows": [[{"name": "n", "kind": "int", "min": 2, "max": 100}, {"name": "m", "kind": "int", "min": 1, "max": m_max}],
+                     [{"name": "edges", "kind": "edges", "min": 1, "max": 100, "vertices_from": "n", "count_from": "m"}]],
+            "output": {"policy": "tokens"}, "evidence": evidence, "unresolved": []}
+
+
+def test_an_uncited_edge_count_is_cited_from_its_input_sentence():
+    for cite in (False, True):
+        draft = compile_ir(COUNTED, counted_ir(cite_count=cite))
+        assert not any("count_from" in x for x in draft["compiler"]["blockers"]), cite
+        assert any(note.startswith("edge count cited from the Input sentence: Then m lines follow") for note in draft["compiler"]["canonicalization"])
+    # Without such a sentence nothing is invented.
+    draft = compile_ir(COUNTED.replace("Then m lines follow", "Then the routes follow"), counted_ir())
+    assert any("edges.count_from" in x for x in draft["compiler"]["blockers"])
+
+
+def test_a_maximum_bounded_by_another_field_takes_that_fields_declared_maximum():
+    statement = COUNTED.replace("1 \u2264 m \u2264 100", "1 \u2264 m \u2264 n")
+    ok = compile_ir(statement, counted_ir("1 \u2264 m \u2264 n", m_max=100))
+    assert not any("m.max" in x for x in ok["compiler"]["blockers"])
+    # quoted_field_bounds already sets m.max from the quote; the review itself rejects any other value.
+    from algoxray.v4_draft_review import review_draft
+    manifest = {**ok["manifest"], "fields": [{**f, "max": 60} if f["name"] == "m" else f for f in ok["manifest"]["fields"]]}
+    checked = review_draft(statement, manifest, [ev("m", "max", "1 \u2264 m \u2264 n")], [])
+    assert any("m.max" in x for x in checked["provenance"]["unresolved"])

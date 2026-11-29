@@ -21,7 +21,7 @@ def legacy_body(m):
     # keeps every other field exactly as before.
     graph={f["name"] for f in m["fields"] if f.get("kind")=="edges"}
     body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"] if f["name"] not in graph]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
     if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
     return body
 

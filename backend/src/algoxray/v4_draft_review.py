@@ -26,8 +26,17 @@ def pair_count_bound(manifest,field):
             return f.get("vertices_from")
     return None
 
+
+def bounding_field(quote,field,fields):
+    """The other integer field that the quote names as this field's upper bound ("1 <= m <= n")."""
+    t=notation(quote).replace(" ","")
+    found=re.search(r"(?<![A-Za-z0-9_])"+re.escape(field)+r"≤([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_(\-+*/^·])",t)
+    other=fields.get(found.group(1)) if found else None
+    return other if other is not None and other["name"]!=field and other["kind"]=="int" else None
+
 MANUAL_REVIEWS=(
     "Manual semantic review: graph edges, numbering and graph guarantees.",
+    "Manual semantic review: tests are generated below the declared size bounds (worker capacity).",
     "Manual semantic review: declarative input guarantees and their source sentences.",
     "Manual semantic review: element bounds that refer to earlier fields.",
     "Manual semantic review: repeated cases and count bounds.",
@@ -246,14 +255,19 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         field,attr,quote=item["field"],item["attribute"],item["quote"]
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
-        value=fields[field][attr];found=quote_in_source(quote,statement)
+        value=fields[field].get("declared_max",fields[field][attr]) if attr=="max" else fields[field][attr];found=quote_in_source(quote,statement)
         if attr in GRAPH_WORDS and type(value) is bool:
             literal=(not value) or (found and re.search(GRAPH_WORDS[attr],quote,re.I) is not None)
         elif (attr=="max" and found and fields[field]["kind"]=="int" and pair_count_bound(manifest,field) in fields
               and pair_count_divisor(quote,field,pair_count_bound(manifest,field)) is not None):
             # "m <= n(n-1)/2": the field maximum is that expression at the largest n.
-            top=fields[pair_count_bound(manifest,field)]["max"]
+            top=fields[pair_count_bound(manifest,field)].get("declared_max",fields[pair_count_bound(manifest,field)]["max"])
             literal=value==top*(top-1)//pair_count_divisor(quote,field,pair_count_bound(manifest,field))
+        elif attr=="max" and found and fields[field]["kind"]=="int" and bounding_field(quote,field,fields) is not None:
+            # The maximum of "m <= n" is the largest declared n; the per-case
+            # relation itself is recorded separately and reviewed.
+            other=bounding_field(quote,field,fields)
+            literal=value==other.get("declared_max",other["max"])
         elif attr in ("vertices_from","count_from") and found:
             literal=re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
         elif attr=="weights" and found and type(value) is dict:
@@ -335,6 +349,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if manifest.get("constraints"):pending.append("Manual semantic review: declarative input guarantees and their source sentences.")
         if any(f["kind"]=="edges" for f in manifest["fields"]):pending.append("Manual semantic review: graph edges, numbering and graph guarantees.")
+        if any("declared_max" in f for f in manifest["fields"]):pending.append("Manual semantic review: tests are generated below the declared size bounds (worker capacity).")
         if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in manifest["fields"]):
             pending.append("Manual semantic review: element bounds that refer to earlier fields.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")

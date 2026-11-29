@@ -59,6 +59,8 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
+        if "declared_max" in f and (f["kind"]!="int" or type(f["declared_max"]) is not int or not high<f["declared_max"]<=10**15):
+            raise ValueError("A generation cap needs an integer field whose declared maximum is larger than its generated maximum")
         if f["kind"]=="int" and "positive_steps_from" in f:
             key=f["positive_steps_from"]
             source=prior.get(key) if type(key) is str else None
@@ -131,6 +133,11 @@ def validate_manifest(m):
             or m["lines"]!=[[f["name"] for f in fields]] or m.get("relations")):
             raise ValueError("Balanced flow requires two repeated bounded integer columns (out, in), zero lower bounds and equal caps")
     relations=m.get("relations",[])
+    # A cap below the declared bound is only for sizes (lengths, counts, vertex
+    # numbers); a value field keeps its full declared domain.
+    sizes={f.get(k) for f in m["fields"] for k in ("length_from","count_from","vertices_from","rows_from","cols_from")}
+    if any("declared_max" in f and f["name"] not in sizes for f in m["fields"]):
+        raise ValueError("Only fields that set a size may be generated below their declared maximum")
     if type(relations) is not list or len(relations)>16:
         raise ValueError("Invalid scalar relations")
     positions={f["name"]:i for i,f in enumerate(m["fields"])}
