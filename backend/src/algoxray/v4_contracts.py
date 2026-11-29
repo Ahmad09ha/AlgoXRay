@@ -19,10 +19,16 @@ def word_value(field,rng,size=None,index=None):
         from .v4_domain_shapes import word_size
         size=word_size(field,size)
         return field["separator"].join(rng.choice(field["alphabet"].replace(field["separator"],"")) for _ in range((size+1)//2))
+    groups=field.get("required_groups",[])
+    if groups:
+        size=max(size,len(groups))
+        chars=[rng.choice(field["alphabet"]) for _ in range(size)]
+        for pos,group in zip(rng.sample(range(size),len(groups)),groups):chars[pos]=rng.choice(group)
+        return "".join(chars)
     return "".join(rng.choice(field["alphabet"]) for _ in range(size))
 
-def validate_word(f,base):
-    if type(f.get("min")) is not int or type(f.get("max")) is not int or not 0<=f["min"]<=f["max"]<=100:
+def validate_word(f,base,word_limit=100):
+    if type(f.get("min")) is not int or type(f.get("max")) is not int or not 0<=f["min"]<=f["max"]<=word_limit:
         raise ValueError("Invalid word length bounds")
     if set(f)==base|{"choices"}:
         choices=f["choices"]
@@ -35,7 +41,7 @@ def validate_word(f,base):
             raise ValueError("Invalid word alphabet; use unique printable ASCII characters")
     else:raise ValueError("Word requires exactly one of alphabet or choices")
 
-def validate_manifest(m, *, list_limit=100):
+def validate_manifest(m, *, list_limit=100, word_limit=100):
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.validate_manifest(m)
@@ -64,7 +70,7 @@ def validate_manifest(m, *, list_limit=100):
         if k=="int":
             if set(f)!=base or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid integer bounds")
         elif k=="word":
-            validate_word(f,base)
+            validate_word(f,base,word_limit)
         elif k=="ints":
             if set(f) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid list bounds")
             if "length" in f:

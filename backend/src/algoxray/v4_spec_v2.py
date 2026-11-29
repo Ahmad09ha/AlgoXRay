@@ -14,7 +14,7 @@ OPS={"le","lt","ge","gt","eq"}
 
 def legacy_body(m):
     return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
 
 def bounds(m,f,values):
     low,high=f["min"],f["max"]
@@ -58,7 +58,7 @@ def validate_manifest(m):
         raise ValueError("Unsupported schema_version; use legacy or 2")
     if type(m.get("fields")) is not list or any(type(f) is not dict for f in m["fields"]):
         raise ValueError("Invalid fields")
-    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH)
+    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000)
     prior={}
     for f in m["fields"]:
         if any(k in f for k in FLAGS) and (f["kind"] != "ints" or any(type(f[k]) is not bool for k in FLAGS if k in f)):
@@ -66,6 +66,12 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
+        if f["kind"]=="word" and "required_groups" in f:
+            groups=f["required_groups"]
+            if ("alphabet" not in f or "separator" in f or "length_from" in f or type(groups) is not list or not 1<=len(groups)<=8
+                or any(type(g) is not str or not g or len(g)!=len(set(g)) or not set(g)<=set(f["alphabet"]) for g in groups)
+                or sum(map(len,groups))!=len(set("".join(groups))) or len(groups)>high):
+                raise ValueError("Required word groups must be disjoint nonempty alphabet subsets within the word length")
         if f["kind"]=="word" and "separator" in f:
             sep=f["separator"]
             lo,hi=word_extents(f)
@@ -98,7 +104,19 @@ def validate_manifest(m):
         if f.get("unique"):
             largest = f["length"] if "length" in f else prior[f["length_from"]]["max"]
             if largest > high - low + 1:
-                raise ValueError("Unique list length exceeds available values")
+                # The global minimum of an upper bound is not independent
+                # of the list length when both derive from a count. Prove
+                # the narrow common shape 1..bound with length <= bound.
+                length_name=f.get("length_from");upper_name=f.get("max_from")
+                count=prior.get(upper_name,{})
+                rels=m.get("relations",[])
+                correlated=(type(rels) is list and any(type(r) is dict and
+                    r.get("left")==upper_name and r.get("right")==length_name and
+                    r.get("op") in ("ge","gt","eq") for r in rels))
+                guaranteed=("min_from" not in f and low==1 and upper_name and length_name
+                    and count.get("min",0)>=1 and f["max"]>=count.get("max",f["max"]+1)
+                    and (length_name==upper_name or correlated))
+                if not guaranteed:raise ValueError("Unique list length exceeds available values")
         prior[f["name"]]=f
     repeat=m.get("repeat")
     if "repeat" in m:
@@ -164,7 +182,7 @@ def validate_body(m,c):
         if f["kind"]=="matrix" and not matrix_valid(f,v):
             raise ValueError("Matrix ones count violated: "+f["name"])
         if f["kind"]=="word" and not word_valid(f,v):
-            raise ValueError("Separated word syntax violated: "+f["name"])
+            raise ValueError(("Separated word syntax violated: " if "separator" in f else "Required word group missing: ")+f["name"])
         if f["kind"]=="word" and "length_from" in f:
             lo,hi=word_bounds(f,c)
             if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
@@ -236,6 +254,12 @@ def strategy(m):
                 lo,hi=word_bounds(f,c)
                 if "separator" in f:
                     v=f["separator"].join(draw(st.lists(st.sampled_from(list(f["alphabet"].replace(f["separator"],""))),min_size=(lo+1)//2,max_size=(hi+1)//2)))
+                elif "required_groups" in f:
+                    size=draw(st.integers(lo,hi));groups=f["required_groups"]
+                    chars=draw(st.lists(st.sampled_from(list(f["alphabet"])),min_size=size,max_size=size))
+                    positions=draw(st.lists(st.integers(0,size-1),min_size=len(groups),max_size=len(groups),unique=True))
+                    for pos,group in zip(positions,groups):chars[pos]=draw(st.sampled_from(list(group)))
+                    v="".join(chars)
                 else:v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
             elif kind=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
@@ -300,7 +324,7 @@ def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
+                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"max_word_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],

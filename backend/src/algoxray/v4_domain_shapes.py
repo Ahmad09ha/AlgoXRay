@@ -3,9 +3,11 @@ def word_extents(field):
     lo,hi=field["min"],field["max"]
     if "separator" in field:
         lo+=1-lo%2;hi-=1-hi%2
+    lo=max(lo,len(field.get("required_groups",[])))
     return lo,hi
 
 def word_valid(field,value):
+    if any(not any(x in group for x in value) for group in field.get("required_groups",[])):return False
     if "separator" not in field:return True
     terms=value.split(field["separator"])
     return all(len(x)==1 and x in field["alphabet"] for x in terms)

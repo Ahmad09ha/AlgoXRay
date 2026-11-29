@@ -322,3 +322,65 @@ def test_structured_domains_roundtrip_generation_and_shrinking():
     from algoxray.problem_engine_source import explicit_unsupported
     assert explicit_unsupported(matrix.replace("24 zeroes","25 zeroes"))
     assert explicit_unsupported(expr.replace("String s is at most","String s has distinct terms. String s is at most"))
+
+
+def test_required_word_groups_and_long_word_generation():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_preparation_quality import extent_matches
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    from algoxray.problem_engine_source import common_counted_candidate
+    statement=('Input\nThe first input line contains a non-empty string consisting of characters "0" and "1", which represents players. The length of the string does not exceed 100 characters. There\'s at least one player from each team present on the field.\nOutput\nPrint the answer.\nExamples\nInput\n01\nOutput\nNO')
+    ir=source_candidate(statement);assert ir
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
+    m=d["manifest"];f=m["fields"][0]
+    assert f["required_groups"]==["0","1"]
+    for raw in ("0","1","00000","11111"):
+        with pytest.raises(ValueError):parse_stdin(m,raw)
+    example=parse_stdin(m,"000000011")
+    cases=[*generate(m,19,20),*hypothesis_cases(m,4,8),*smaller(m,example),
+           *[construct(m,6,l) for l in ("minimum","maximum","near_limits","middle","varied")]]
+    cases.extend(x["case"] for x in word_boundary_cases({"manifest":m,"reference":"s=input()\nprint(len(s)>7)\n"},2026))
+    for c in cases:
+        assert set(c["s"])=={"0","1"}
+        assert parse_stdin(m,serialize(m,c))==c
+    assert len(construct(m,3,"minimum")["s"])==2
+    assert extent_matches(m,construct(m,3,"minimum"),"minimum")
+    for g in (["0","01"],["a"],[],[""]):
+        bad=copy.deepcopy(m);bad["fields"][0]["required_groups"]=g
+        with pytest.raises(ValueError):validate_manifest(bad)
+    text="Input\nA single line contains a non-empty word. This word consists of lowercase and uppercase English letters. The length of the word will not exceed 10^(3).\nOutput\nPrint the answer.\nExamples\nInput\na\nOutput\nA"
+    ir=source_candidate(text);assert ir
+    m=compile_ir(text,ir)["manifest"]
+    assert m["fields"][0]["max"]==1000
+    assert len(construct(m,4,"maximum")["s"])==1000
+    assert parse_stdin(m,"a"*1000)=={"s":"a"*1000}
+    with pytest.raises(ValueError):parse_stdin(m,"a"*1001)
+    legacy=copy.deepcopy(m);legacy.pop("schema_version")
+    with pytest.raises(ValueError):validate_manifest(legacy)
+
+
+def test_correlated_unique_lengths_not_independent_worst_case():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_test_plan import construct
+    m={"id":"correlated","title":"Correlated","statement":"Permutation and subset","schema_version":2,"output":"tokens",
+       "fields":[{"name":"n","kind":"int","min":1,"max":100},{"name":"p","kind":"int","min":0,"max":100},
+                 {"name":"a","kind":"ints","min":1,"max":100,"length_from":"p","max_from":"n","unique":True}],
+       "lines":[["n"],["p","a"]],"relations":[{"left":"n","right":"p","op":"ge"}]}
+    validate_manifest(m)
+    c=parse_stdin(m,"3\n2 3 1")
+    for x in [*generate(m,7,20),*hypothesis_cases(m,4,8),*smaller(m,c),
+              *[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")]]:
+        assert 0<=x["p"]<=x["n"] and len(x["a"])==x["p"] and len(set(x["a"]))==x["p"]
+        assert all(1<=v<=x["n"] for v in x["a"])
+        assert parse_stdin(m,serialize(m,x))==x
+    for bad in ("1\n2 1 2","2\n2 1 1","2\n1 3"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for rel in ([],[{"left":"n","right":"p","op":"le"}]):
+        bad=copy.deepcopy(m);bad["relations"]=rel
+        with pytest.raises(ValueError):validate_manifest(bad)
+    permutation=copy.deepcopy(m);permutation["fields"].pop(1);permutation["fields"][1]["length_from"]="n";permutation["lines"]=[["n"],["a"]];permutation.pop("relations")
+    validate_manifest(permutation)
+    for x in generate(permutation,2026,20):assert sorted(x["a"])==list(range(1,x["n"]+1))
