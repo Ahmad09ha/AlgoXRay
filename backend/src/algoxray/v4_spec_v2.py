@@ -4,7 +4,7 @@ Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
 import random
-from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid, repair_word, positive_decimal_steps, flow_fields, flow_peak, flow_rows, flow_reductions, decimal_bounds, decimal_token
+from .v4_domain_shapes import word_extents, repair_word, flow_fields, flow_reductions, decimal_token
 
 VERSION=2
 MAX_CASES=1000
@@ -16,30 +16,9 @@ def repeat_capacity(m):
         return MAX_SHORT_TOKEN_ROWS
     return MAX_CASES
 
-FLAGS=("sorted","descending","unique")
-ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 OPS={"le","lt","ge","gt","eq"}
 
-def legacy_body(m):
-    return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"]]}
-
-def bounds(m,f,values):
-    low,high=f["min"],f["max"]
-    if "positive_steps_from" in f:high=min(high,positive_decimal_steps(values[f["positive_steps_from"]]))
-    for r in m.get("relations",[]):
-        if r["right"]!=f["name"]:continue
-        x=values[r["left"]];op=r["op"]
-        if op in ("le","lt","eq"):low=max(low,x+(op=="lt"))
-        if op in ("ge","gt","eq"):high=min(high,x-(op=="gt"))
-    return low,high
-
-def word_bounds(field,values):
-    """A word may depend on an earlier scalar or word's exact length."""
-    if "length_from" not in field:return word_extents(field)
-    v=values[field["length_from"]]
-    n=len(v) if type(v) is str else v
-    return n,n
+from .v4_domain_runtime import DomainRuntime,FLAGS,ELEMENT_BOUNDS,legacy_body,bounds,word_bounds,element_bounds,construct as construct_domain
 
 def reflow_words(fields,case):
     """Synchronize only deterministic transformations, never raw model inputs."""
@@ -51,14 +30,6 @@ def reflow_words(fields,case):
             old=case[f["name"]]
             case[f["name"]]=old[:n]+f["alphabet"][0]*max(0,n-len(old))
     return case
-
-def element_bounds(field, values):
-    low, high = field["min"], field["max"]
-    if "min_from" in field:
-        low = max(low, values[field["min_from"]])
-    if "max_from" in field:
-        high = min(high, values[field["max_from"]]*field.get("max_from_factor",1))
-    return low, high
 
 def validate_manifest(m):
     from .v4_contracts import MAX_LIST_LENGTH, validate_manifest as legacy_validate
@@ -128,28 +99,6 @@ def validate_manifest(m):
             name = f[key]
             if f["kind"] != "ints" or type(name) is not str or prior.get(name, {}).get("kind") != "int":
                 raise ValueError("Element bounds require an earlier integer field")
-            if key == "min_from":
-                low = max(low, prior[name]["max"])
-            else:
-                high = min(high, prior[name]["min"]*f.get("max_from_factor",1))
-        if low > high:
-            raise ValueError("Element bounds do not guarantee a constructible interval")
-        if f.get("unique"):
-            largest = f["length"] if "length" in f else prior[f["length_from"]]["max"]
-            if largest > high - low + 1:
-                # The global minimum of an upper bound is not independent
-                # of the list length when both derive from a count. Prove
-                # the narrow common shape 1..bound with length <= bound.
-                length_name=f.get("length_from");upper_name=f.get("max_from")
-                count=prior.get(upper_name,{})
-                rels=m.get("relations",[])
-                correlated=(type(rels) is list and any(type(r) is dict and
-                    r.get("left")==upper_name and r.get("right")==length_name and
-                    r.get("op") in ("ge","gt","eq") for r in rels))
-                guaranteed=("min_from" not in f and low==1 and upper_name and length_name
-                    and count.get("min",0)>=1 and f["max"]>=count.get("max",f["max"]+1)
-                    and (length_name==upper_name or correlated))
-                if not guaranteed:raise ValueError("Unique list length exceeds available values")
         prior[f["name"]]=f
     repeat=m.get("repeat")
     if "repeat" in m:
@@ -181,19 +130,10 @@ def validate_manifest(m):
         key=(r["left"],r["right"],r["op"])
         if key in seen:raise ValueError("Duplicate relation")
         seen.add(key)
-    # Conservative totality: every earlier allowed value admits a later value.
-    for f in m["fields"]:
-        if f["kind"]!="int":continue
-        incoming=[r for r in relations if r["right"]==f["name"]]
-        if len(incoming)==1 and incoming[0]["op"]=="eq":
-            source=prior[incoming[0]["left"]]
-            if source["min"]>=f["min"] and source["max"]<=f["max"]:continue
-        low,high=f["min"],f["max"]
-        for r in incoming:
-            source=prior[r["left"]]
-            if r["op"] in ("le","lt","eq"):low=max(low,source["max"]+(r["op"]=="lt"))
-            if r["op"] in ("ge","gt","eq"):high=min(high,source["min"]-(r["op"]=="gt"))
-        if low>high:raise ValueError("Relations do not guarantee a constructible interval; revise bounds")
+    # Prove totality over the legal scalar prefix rather than treating
+    # correlated bounds as independent or using per-problem exceptions.
+    from .v4_domain_proof import prove_constructible
+    prove_constructible(m["fields"],relations)
     # Conservative serialized bytes including empty list lines and separators.
     total=len(m["lines"])+len(m["fields"]);cells=0
     for f in m["fields"]:
@@ -214,124 +154,56 @@ def validate_manifest(m):
     return m
 
 def validate_body(m,c):
-    from .v4_contracts import validate_case as legacy_validate
-    legacy_validate(legacy_body(m),c)
-    for f in m["fields"]:
-        v=c[f["name"]]
-        if f["kind"]=="ints":
-            lo, hi = element_bounds(f, c)
-            if any(not lo <= item <= hi for item in v):
-                raise ValueError("Element bound violated: " + f["name"])
-            if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+f["name"])
-            if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+f["name"])
-            if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+f["name"])
-        if f["kind"]=="matrix" and not matrix_valid(f,v):
-            raise ValueError("Matrix ones count violated: "+f["name"])
-        if f["kind"]=="word" and not word_valid(f,v):
-            raise ValueError(("Exact decimal range violated: " if "decimal_min" in f else "Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+f["name"])
-        if f["kind"]=="word" and "length_from" in f:
-            lo,hi=word_bounds(f,c)
-            if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
-        if f["kind"]=="int":
-            lo,hi=bounds(m,f,c)
-            if not lo<=v<=hi:raise ValueError("Scalar relation violated: "+f["name"])
-    return c
+    return DomainRuntime(m).validate_body(c)
 
 def validate_case(m,c):
-    if "repeat" not in m:return validate_body(m,c)
-    if type(c) is not dict or set(c)!={"t","cases"} or type(c["t"]) is not int or type(c["cases"]) is not list:
-        raise ValueError("Repeated case requires t and cases")
-    if c["t"]!=len(c["cases"]) or not m["repeat"]["min"]<=c["t"]<=m["repeat"]["max"]:
-        raise ValueError("Invalid repeated case count")
-    for item in c["cases"]:validate_body(m,item)
-    if flow_fields(m):flow_peak(m,c["cases"])
-    return c
+    return DomainRuntime(m).validate(c)
 
 def serialize(m,c):
-    from .v4_contracts import serialize as legacy_serialize
-    from .v4_isolation import MAX_INPUT
-    validate_case(m,c);base=legacy_body(m)
-    if "repeat" not in m:return legacy_serialize(base,c)
-    s=str(c["t"])+"\n"+"".join(legacy_serialize(base,x) for x in c["cases"])
-    if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")
-    return s
+    return DomainRuntime(m).serialize(c)
 
 def generate(m,seed,count,*,random_only=False):
-    from .v4_contracts import dimension
+    runtime=DomainRuntime(m)
     rng=random.Random(seed)
-    def number(lo,hi,i):
-        return lo if i==0 else hi if i==1 else rng.choice([lo,hi,rng.randint(lo,hi)])
-    def one(i):
-        c={}
-        for f in m["fields"]:
-            lo,hi=f["min"],f["max"];kind=f["kind"]
-            if kind=="int":v=number(*bounds(m,f,c),i)
-            elif kind=="word":
-                from .v4_contracts import word_value
-                v=str(number(*decimal_bounds(f),i)) if "decimal_min" in f else word_value(f,rng,number(*word_bounds(f,c),i))
-            elif kind=="matrix":
-                v=matrix_binary(f,rng,"minimum" if i==0 else "maximum" if i==1 else None) if "ones" in f else [[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
-            else:
-                lo, hi = element_bounds(f, c)
-                n=f["length"] if "length" in f else c[f["length_from"]]
-                if f.get("unique"):
-                    v=list(range(lo,lo+n)) if i==0 else list(range(hi-n+1,hi+1)) if i==1 else rng.sample(range(lo,hi+1),n)
-                    if not (f.get("sorted") or f.get("descending")) and i>1:rng.shuffle(v)
-                else:v=[number(lo,hi,i) for _ in range(n)]
-                if f.get("sorted") or f.get("descending"):v.sort(reverse=bool(f.get("descending")))
-            c[f["name"]]=v
-        return c
-    for i in range(2 if random_only else 0,count+(2 if random_only else 0)):
-        if "repeat" in m:
-            t=number(m["repeat"]["min"],m["repeat"]["max"],i)
-            c={"t":t,"cases":flow_rows(m,t,rng.randint,"minimum" if i==0 else "maximum" if i==1 else None) if flow_fields(m) else [one(i) for _ in range(t)]}
-        else:c=one(i)
-        yield validate_case(m,c)
+    start=2 if random_only else 0
+    for i in range(start,start+count):
+        level="minimum" if i==0 else "maximum" if i==1 else "varied"
+        yield runtime.validate(construct_domain(runtime,rng,level,edge_biased=True))
 
 def strategy(m):
     from hypothesis import strategies as st
-    from .v4_contracts import dimension
     maxima={f["name"]:f["max"] for f in m["fields"]}
     if m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
         return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
+    runtime=DomainRuntime(m)
     @st.composite
-    def one(draw):
-        c={}
-        for f in m["fields"]:
-            lo,hi=f["min"],f["max"];kind=f["kind"];numbers=st.integers(lo,hi)
-            if kind=="int":v=draw(st.integers(*bounds(m,f,c)))
+    def cases(draw):
+        def choose(f,d):
+            lo,hi=d.lo,d.hi;kind=f["kind"];numbers=st.integers(lo,hi)
+            if kind=="int":v=draw(numbers)
             elif kind=="word":
-                lo,hi=word_bounds(f,c)
-                if "decimal_min" in f:v=str(draw(st.integers(*decimal_bounds(f))))
+                if d.decimal:v=str(draw(st.integers(*d.decimal)))
                 elif "separator" in f:
                     v=f["separator"].join(draw(st.lists(st.sampled_from(list(f["alphabet"].replace(f["separator"],""))),min_size=(lo+1)//2,max_size=(hi+1)//2)))
                 elif "required_groups" in f:
-                    size=draw(st.integers(lo,hi));groups=f["required_groups"]
+                    size=draw(numbers);groups=f["required_groups"]
                     chars=draw(st.lists(st.sampled_from(list(f["alphabet"])),min_size=size,max_size=size))
                     positions=draw(st.lists(st.integers(0,size-1),min_size=len(groups),max_size=len(groups),unique=True))
                     for pos,group in zip(positions,groups):chars[pos]=draw(st.sampled_from(list(group)))
                     v="".join(chars)
                 else:v=repair_word(f,draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi)))
             elif kind=="matrix":
-                rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
+                rows,cols=d.rows,d.cols
                 if "ones" in f:
                     chosen=set(draw(st.lists(st.integers(0,rows*cols-1),min_size=f["ones"],max_size=f["ones"],unique=True)))
                     v=[[int(i*cols+j in chosen) for j in range(cols)] for i in range(rows)]
                 else:v=draw(st.lists(st.lists(numbers,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
             else:
-                lo, hi = element_bounds(f, c)
-                n=f["length"] if "length" in f else c[f["length_from"]]
-                v=draw(st.lists(st.integers(lo, hi),min_size=n,max_size=n,unique=f.get("unique",False)))
+                v=draw(st.lists(numbers,min_size=d.length,max_size=d.length,unique=f.get("unique",False)))
                 if f.get("sorted") or f.get("descending"):v.sort(reverse=bool(f.get("descending")))
-            c[f["name"]]=v
-        return c
-    if "repeat" not in m:return one()
-    @st.composite
-    def repeated(draw):
-        t=draw(st.integers(m["repeat"]["min"],m["repeat"]["max"]))
-        rows=flow_rows(m,t,lambda lo,hi:draw(st.integers(lo,hi))) if flow_fields(m) else draw(st.lists(one(),min_size=t,max_size=t))
-        return {"t":t,"cases":rows}
-    return repeated()
+            return v
+        return runtime.validate(runtime.build(choose,lambda lo,hi:draw(st.integers(lo,hi)),lambda lo,hi:draw(st.integers(lo,hi))))
+    return cases()
 
 def complexity(m,c):
     from .v4_shrinking import complexity as measure
