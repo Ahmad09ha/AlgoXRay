@@ -8,9 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from algoxray.v4_catalog import Catalog, student_analysis
+from algoxray.v4_catalog_diagrams import diagram_choices, input_diagram
 from algoxray.v4_checker import judge_output
 from algoxray.v4_contracts import PackageStore, digest, parse_stdin, serialize, smaller, validate_package
 from algoxray.v4_engine import analyze_package, review
+from algoxray.v4_diagnostic_context import diagnose_execution
 from algoxray.v4_isolation import GUEST
 from algoxray.v4_provider import DEFAULT_LOCAL_MODEL, ProviderError
 from algoxray.v4_test_plan import plan
@@ -240,6 +242,43 @@ def test_catalog_cancellation_keeps_worker_counts(lanterns):
     result = analyze_package(lanterns, DEFECT, generator="catalog", run=local_guest, cancel=cancel)
     assert result["status"] == "cancelled"
     assert result["run_report"]["physical_executions"] == 0
+
+
+def test_catalog_graph_from_input_and_replayed_deque(tmp_path, lanterns):
+    catalog = Catalog(PackageStore(tmp_path))
+    entry = next(row for row in catalog.list() if row["id"] == "graph_bfs_demo")
+    package = catalog.load(entry["id"], entry["key"])
+    assert review(package, run=local_guest)["passed"]
+    case = package["controls"][0]["case"]
+    source = "from collections import deque\n" + package["reference"].replace("queue=[0]", "queue=deque([0])").replace(".pop(0)", ".popleft()").replace("for v in range(n):", "for v in range(n-1):")
+    result = analyze_package(package, source, case=case, reduce_calls=0, run=local_guest, generator="catalog")
+    report = student_analysis(package, result)
+    assert report["status"] == "observed_mismatch"
+    assert report["diagram"]["vertices"] == [0, 1, 2] and report["diagram"]["edges"] == [[0, 1], [1, 2]]
+    assert any(event["locals"].get("queue", {}).get("kind") == "deque" for event in report["witness"]["trace"]["events"])
+    choices = diagram_choices(report["diagram"], result["witness"])
+    assert choices == ["graph", "numeric"]
+
+    class DiagramChoice:
+        def __init__(self, choice):
+            self.choice = choice
+
+        def propose(self, task, context, schema):
+            assert schema["properties"]["diagram"]["enum"] == choices
+            return {"hypotheses": [], "diagram": self.choice}
+
+    assert diagnose_execution(package, source, result["witness"], DiagramChoice("graph"), diagrams=choices)["diagram"] == "graph"
+    assert "diagram" not in diagnose_execution(package, source, result["witness"], DiagramChoice("grid"), diagrams=choices)
+
+    for original, kind, field in [(lanterns, "array", "positions"), (package, "grid", "a")]:
+        custom = {**original, "catalog": {**original["catalog"], "visualization": kind, "visual_config": {"field": field}}}
+        validate_package(custom)
+        control_case = custom["controls"][0]["case"]
+        assert input_diagram(custom, {"case": control_case})["values"] == control_case[field]
+
+    invalid = {**package, "catalog": {**package["catalog"], "visual_config": {"field": "n"}}}
+    with pytest.raises(ValueError, match="matching field"):
+        validate_package(invalid)
 
 
 def test_valid_catalog_candidate_and_truncated_observation(lanterns):

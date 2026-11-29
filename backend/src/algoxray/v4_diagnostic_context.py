@@ -136,7 +136,7 @@ def check_branches(response,source,events):
     return results
 
 
-def diagnose_execution(package,source,witness,provider=None,ranking=None,cancel=None,*,localization=None,reduction=None,branches=None,sample_statement=None):
+def diagnose_execution(package,source,witness,provider=None,ranking=None,cancel=None,*,localization=None,reduction=None,branches=None,sample_statement=None,diagrams=()):
     """Shared optional diagnosis: unavailable inference never discards execution evidence."""
     from .v4_provider import ProviderError,DIAGNOSIS_SCHEMA,bounded_propose,check_hypotheses,check_facts
     result={"hypotheses":[],"ai_facts":[],"ai_branches":[],"ai_context":{},"ai_status":"disabled",
@@ -147,7 +147,13 @@ def diagnose_execution(package,source,witness,provider=None,ranking=None,cancel=
         supplied=context["events"]
         result["ai_context"]={k:context[k] for k in ("identity","context_bytes","source_complete","statement_complete","input_complete","outputs_complete","execution_status","trace_status")}
         options={"deadline":20} if package is None else {}
-        proposal=bounded_propose(provider,"diagnosis",context,DIAGNOSIS_SCHEMA,cancel=cancel,**options)
+        schema = DIAGNOSIS_SCHEMA
+        if diagrams:
+            schema = {**schema, "required": [*schema["required"], "diagram"], "properties": {**schema["properties"], "diagram": {
+                "type": "string", "enum": list(diagrams),
+                "description": "Choose the most useful available diagram for the hint. Numeric plots show recorded scalar values; graph shows input edges and available traversal state; array and grid show the observed input."}}}
+        proposal=bounded_propose(provider,"diagnosis",context,schema,cancel=cancel,**options)
+        diagram = proposal.pop("diagram", None) if diagrams and type(proposal) is dict else None
         supplied_lines=set(range(1,len(python_source_lines(source))+1)) if context["source_complete"] else {x["line"] for x in context["source_excerpt"]}
         hypotheses=check_hypotheses(proposal,supplied,supplied_lines)
         facts=check_facts(proposal,supplied)
@@ -163,6 +169,8 @@ def diagnose_execution(package,source,witness,provider=None,ranking=None,cancel=
             judgment=context.get("judgment"))
         result.update(hypotheses=hypotheses,ai_facts=facts,ai_branches=checked_branches,ai_status="ok",
                       ai_conflicting_claims=len(conflicts))
+        if diagram in diagrams and not conflicts:
+            result["diagram"] = diagram
     except ProviderError as exc:result.update(ai_status="unavailable_or_invalid",ai_error=str(exc))
     except (ValueError,TypeError,KeyError,RuntimeError):result.update(ai_status="unavailable_or_invalid",ai_error="invalid_model_output")
     result["ai_usage"]=dict(getattr(provider,"usage",{}))

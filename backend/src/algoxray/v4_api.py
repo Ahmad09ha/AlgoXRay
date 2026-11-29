@@ -8,6 +8,7 @@ from .paths import ROOT
 from .v4_contracts import PackageStore, parse_stdin, validate_package, validate_manifest
 from .v4_engine import review,analyze_package
 from .v4_catalog import Catalog, public_explanation, student_analysis
+from .v4_catalog_diagrams import diagram_choices
 from .v4_provider import DEFAULT_LOCAL_MODEL,OllamaProvider,model_health,ProviderError
 from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
@@ -221,9 +222,11 @@ def router_for(require_loopback,token):
             public = student_analysis(package, result)
             witness = result.get("witness")
             if body.defer_ai and body.use_ai and result["status"] == "observed_mismatch" and witness["student"].get("events"):
+                choices = diagram_choices(public.get("diagram"), witness)
                 explain = partial(diagnose_execution, package, body.source, witness,
                                   localization=result.get("evidence_localization"), reduction=result.get("reduction"),
-                                  branches=result.get("student_graph", {}).get("branches"))
+                                  branches=result.get("student_graph", {}).get("branches"),
+                                  diagrams=choices if len(choices) > 1 else ())
                 key = secrets.token_hex(16)
                 with active_lock:
                     if len(pending_explanations) >= 8:

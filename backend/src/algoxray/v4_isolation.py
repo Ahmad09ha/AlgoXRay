@@ -23,6 +23,7 @@ BENCHMARK_READY = b"ALGOXRAY_BENCHMARK_READY\n"
 # A static bootstrap, never interpolated with user source. No host bind mounts.
 GUEST = PROFILE_BOOTSTRAP + r'''
 import contextlib, hashlib, io, json, sys, time, math, itertools
+from collections import deque
 req = json.loads(sys.stdin.readline())
 src = req["source"]
 mode = req.get("mode", "trace_profile")
@@ -57,6 +58,8 @@ def snap(v,depth=0):
     if depth<2 and type(v) in (set,frozenset):
         return {"kind":"set","size":len(v),"items":[snap(x,depth+1) for x in itertools.islice(v,24)],
                 "truncated":len(v)>24,"order":"unspecified"}
+    if depth<2 and type(v) is deque:
+        return {"kind":"deque","size":len(v),"items":[snap(x,depth+1) for x in itertools.islice(v,24)],"truncated":len(v)>24}
     return {"unavailable": True}
 def trace(f, kind, arg):
     global counter, truncated, trace_bytes
@@ -78,7 +81,7 @@ def trace(f, kind, arg):
         ev = {"event_id":"E"+str(len(events)+1),"frame_id":frame,"parent_frame_id":parent,
               "line":f.f_lineno,"kind":kind,"function":f.f_code.co_name,
               "snapshot_timing":"before_line" if kind=="line" else kind,
-              "locals":{k:snap(v) for k,v in [(k,v) for k,v in f.f_locals.items() if not k.startswith("__") and type(v) in (int,bool,float,str,list,tuple,dict,set,frozenset,type(None))][:32]}}
+              "locals":{k:snap(v) for k,v in [(k,v) for k,v in f.f_locals.items() if not k.startswith("__") and type(v) in (int,bool,float,str,list,tuple,dict,set,frozenset,deque,type(None))][:32]}}
         ev["snapshot_meta"]={"captured_locals":len(ev["locals"]),
                              "omitted_locals":sum(not k.startswith("__") for k in f.f_locals)-len(ev["locals"]),
                              "max_collection_items":24,"max_collection_depth":2}

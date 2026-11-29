@@ -6,9 +6,10 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=3">
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=4">
   <script src="/static/v4-catalog-plot.js" defer></script>
-  <script src="/static/v4-catalog.js?rev=4" defer></script>
+  <script src="/static/v4-catalog-diagrams.js" defer></script>
+  <script src="/static/v4-catalog.js?rev=5" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -53,6 +54,7 @@
     <form class="panel editor" id="editor">
       <div class="editor-heading">
         <label for="student-source">حلّك بلغة Python</label>
+        <button id="graph-example" type="button" hidden>حمّل حل BFS فيه خطأ</button>
         <button id="source-upload" type="button">تحميل ملف</button>
         <input id="source-file" type="file" accept=".py,text/plain" hidden>
       </div>
@@ -162,6 +164,23 @@
           <button type="button" id="next-event">التالي</button>
         </div>
       </section>
+      <div class="diagram-picker" id="diagram-picker" hidden>
+        <label for="diagram-choice">الرسم</label>
+        <select id="diagram-choice"></select>
+        <button id="diagram-recommendation" type="button" hidden></button>
+      </div>
+      <p id="diagram-too-large" hidden>الغراف كبير للعرض في لوحة التتبّع. جرّب مدخلًا أصغر لتفحص العلاقات بصريًا.</p>
+      <figure class="catalog-figure" id="input-diagram" hidden>
+        <h3 id="diagram-title"></h3>
+        <svg id="diagram-graph" viewBox="0 0 480 300" role="img" aria-label="عقد الغراف الموجّه وحوافه" aria-describedby="diagram-note diagram-state" hidden></svg>
+        <ol id="diagram-array" dir="ltr"></ol>
+        <div id="diagram-grid" dir="ltr"></div>
+        <ul id="diagram-state"></ul>
+        <figcaption id="diagram-note"></figcaption>
+        <details id="diagram-edges" hidden>
+          <summary>الحواف من المدخل</summary><pre id="diagram-edge-list" dir="ltr"></pre>
+        </details>
+      </figure>
       <p id="event-label" aria-live="polite"></p>
       <div class="catalog-trace-columns">
         <div><h3>سطر الكود</h3><pre id="active-line"></pre></div>

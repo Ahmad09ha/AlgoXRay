@@ -13,6 +13,20 @@ const statusLabels = {
   unstable: "لم يتكرر الفشل بثبات",
   inconclusive: "لم يكتمل الحكم على الحل"
 };
+const graphExample = `from collections import deque
+
+n = int(input())
+a = [list(map(int, input().split())) for _ in range(n)]
+seen = {0}
+queue = deque([0])
+while queue:
+    u = queue.popleft()
+    for v in range(n - 1):
+        if a[u][v] and v not in seen:
+            seen.add(v)
+            queue.append(v)
+print(len(seen))
+`;
 
 let problems = [];
 let run = null;
@@ -72,6 +86,7 @@ function clearResult() {
 function showProblem() {
   clearResult();
   const problem = problems.find(item => item.id === by("problem").value);
+  by("graph-example").hidden = problem?.id !== "graph_bfs_demo";
   const tags = by("selected-tags");
   tags.replaceChildren();
   tags.hidden = !problem?.tags.length;
@@ -102,7 +117,7 @@ function showProblem() {
 }
 
 function setBusy(busy) {
-  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "candidate", "recheck"]) {
+  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "graph-example", "candidate", "recheck"]) {
     by(id).disabled = busy;
   }
   for (const id of ["problem", "analyze", "trace-run"]) by(id).disabled = busy || !by("problem").value;
@@ -125,7 +140,8 @@ function showJudgmentWitness(witness, original = false) {
   by("show-original-case").setAttribute("aria-pressed", String(original));
   by("show-reduced-case").setAttribute("aria-pressed", String(!original));
   by("witness").hidden = !witness;
-  by("view-trace-map").hidden = original || !witness?.trace?.events?.length;
+  by("view-trace-map").hidden = original || !(witness?.trace?.events?.length || current?.diagram);
+  text("view-trace-map", current?.diagram ? "افتح الرسم والتتبّع" : "شاهد مسار التنفيذ");
   text("stdin", witness?.stdin);
   text("actual", witness?.student?.stdout || witness?.student?.status || "—");
   text("expected", witness?.reference?.stdout || witness?.reference?.known_expected || "—");
@@ -211,6 +227,7 @@ function render(data, mode) {
   text("trace-time", Number.isFinite(profile?.execution_wall_ns) ?
     "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
   window.CatalogVariableChart.reset();
+  window.CatalogDiagrams.setInput(data.diagram, events);
   showEvent();
   showEvidenceLinks(data);
   shownHints = 0;
@@ -219,7 +236,7 @@ function render(data, mode) {
   by("repair-form").hidden = data.status !== "observed_mismatch";
   by("candidate").value = data.student_source || "";
   by("results").hidden = false;
-  selectTab(mode === "trace" && events.length ? "trace" : "judgment");
+  selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large) ? "trace" : "judgment");
 }
 
 function showEvent() {
@@ -253,6 +270,7 @@ function showEvent() {
     entry.dataset.kind = item.kind;
     if (index === position) button.setAttribute("aria-current", "step");
     button.addEventListener("click", () => {
+      window.CatalogDiagrams.touch();
       by("step").value = index + 1;
       showEvent();
       by("event-path").querySelector('[aria-current="step"]')?.focus();
@@ -262,7 +280,7 @@ function showEvent() {
   });
   by("previous-event").disabled = position <= 0;
   by("next-event").disabled = position >= events.length - 1;
-  window.CatalogVariableChart.render(events, position);
+  window.CatalogDiagrams.render(events, position);
 }
 
 function showEvidenceLinks(data) {
@@ -437,13 +455,14 @@ async function attachModelExplanation(analysis, key) {
     analysis.ai.status = "unavailable_or_invalid";
   }
   showModelHints(analysis.ai);
+  if (window.CatalogDiagrams.suggest(analysis.ai.diagram)) showEvent();
 }
 
 function focusTrace(position) {
   selectTab("trace");
   if (position !== undefined) by("step").value = position + 1;
   showEvent();
-  by("step").focus();
+  (by("execution-map").hidden ? by("tab-trace") : by("step")).focus();
 }
 
 async function start(mode, rechecking = false) {
@@ -519,6 +538,12 @@ by("hint-model").addEventListener("change", () => {
   if (!current) text("status", "");
 });
 const sourceEditor = by("student-source");
+by("graph-example").addEventListener("click", () => {
+  sourceEditor.value = graphExample;
+  text("editor-filename", "bfs_example.py");
+  sourceEditor.dispatchEvent(new Event("input"));
+  sourceEditor.focus();
+});
 function syncLineNumbers() {
   const lineCount = sourceEditor.value.split("\n").length;
   text("editor-lines", Array.from({length: lineCount}, (_, index) => String(index + 1)).join("\n"));
@@ -576,9 +601,11 @@ by("cancel").addEventListener("click", async () => {
 by("show-original-case").addEventListener("click", () => showJudgmentWitness(current.original_witness, true));
 by("show-reduced-case").addEventListener("click", () => showJudgmentWitness(selectedWitness));
 by("view-trace-map").addEventListener("click", () => focusTrace());
-by("step").addEventListener("input", showEvent);
-by("previous-event").addEventListener("click", () => { by("step").stepDown(); showEvent(); });
-by("next-event").addEventListener("click", () => { by("step").stepUp(); showEvent(); });
+by("step").addEventListener("input", () => { window.CatalogDiagrams.touch(); showEvent(); });
+by("previous-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepDown(); showEvent(); });
+by("next-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepUp(); showEvent(); });
+by("diagram-choice").addEventListener("change", () => { window.CatalogDiagrams.touch(); showEvent(); });
+by("diagram-recommendation").addEventListener("click", () => { if (window.CatalogDiagrams.applySuggestion()) showEvent(); });
 by("next-hint").addEventListener("click", () => { shownHints++; showHints(); });
 const tabs = [...document.querySelectorAll(".catalog-tabs button")];
 for (const tab of tabs) {

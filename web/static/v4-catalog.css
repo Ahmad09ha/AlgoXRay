@@ -176,6 +176,27 @@
 #trace-ai ol { padding-inline-start: 1.4rem; margin: 0; }
 #trace-ai li + li { margin-block-start: .4rem; }
 #trace-ai button { margin-inline-start: .35rem; }
+.diagram-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
+.diagram-picker select { min-height: 39px; padding: 5px 9px; }
+#input-diagram { background: var(--workspace-bg); }
+#diagram-graph { min-width: 0; width: 100%; max-width: 560px; margin: 0 auto; }
+#diagram-graph .graph-edge { stroke: #52716b; stroke-width: 1.8; }
+#diagram-graph .graph-arrow { fill: #52716b; stroke: none; }
+#diagram-graph .graph-node circle { fill: var(--workspace-surface); stroke: #678079; stroke-width: 1.8; }
+#diagram-graph .graph-node text { fill: var(--workspace-ink); font: 650 13px var(--workspace-mono); }
+#diagram-graph .graph-node.visited circle { fill: #b7e0cf; stroke: #307a64; }
+#diagram-graph .graph-node.queued circle { stroke: #735014; stroke-width: 3; stroke-dasharray: 3 2; }
+#diagram-graph .graph-node.current circle { fill: #075b50; stroke: #075b50; }
+#diagram-graph .graph-node.current text { fill: white; }
+#diagram-state { display: flex; gap: 6px 12px; flex-wrap: wrap; padding: 0; list-style: none; margin: 8px 0; font-size: .85rem; }
+#diagram-state li { border: 1px solid var(--workspace-line); border-radius: 5px; padding: 2px 8px; overflow-wrap: anywhere; max-width: 100%; }
+#diagram-array { display: flex; flex-wrap: wrap; list-style: none; gap: 6px; padding: 0; margin: 0 0 8px; }
+#diagram-array li { display: grid; justify-items: center; min-width: 2.3rem; padding: 3px 8px; background: var(--workspace-surface); border: 1px solid var(--workspace-line); border-radius: 5px; font-family: var(--workspace-mono); }
+#diagram-grid { overflow-x: auto; }
+#diagram-grid td { min-width: 28px; padding: 3px 6px; text-align: center; border: 1px solid var(--workspace-line); background: var(--workspace-surface); font-family: var(--workspace-mono); }
+#diagram-grid table { border-collapse: collapse; }
+#diagram-array:empty, #diagram-grid:empty, #diagram-state:empty { display: none; }
+#diagram-too-large { color: var(--workspace-muted); font-size: .83rem; margin-block: 7px; }
 #hint-list { padding-inline-start: 1.5rem; max-width: 70ch; }
 #hint-list li { background: var(--workspace-accent-tint); border-radius: 7px; padding: 10px; margin-bottom: 8px; }
 #hint-list:empty { display: none; }

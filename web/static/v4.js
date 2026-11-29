@@ -605,6 +605,27 @@ async function publishedCatalog() {
 $("catalog-authoring").addEventListener("toggle", () => {
  if ($("catalog-authoring").open) publishedCatalog().catch(error => msg("catalog-author-status", error.message));
 });
+$("catalog-visualization").addEventListener("change", event => {
+ $("catalog-visual-fields").hidden = !event.target.value;
+ $("catalog-graph-settings").hidden = event.target.value !== "graph";
+});
+
+function catalogVisualSettings(existing) {
+ const kind = $("catalog-visualization").value;
+ if (!kind) return {visualization: existing?.visualization || "execution",
+   ...(existing?.visual_config ? {visual_config: existing.visual_config} : {})};
+ const field = $("catalog-visual-field").value.trim();
+ if (!field) throw Error("اكتب اسم حقل المدخل اللي بدك ترسمه.");
+ const visual_config = {field};
+ if (kind === "graph") {
+  visual_config.vertex_base = Number($("catalog-graph-base").value);
+  visual_config.function = $("catalog-graph-function").value.trim() || "<module>";
+  visual_config.trace = Object.fromEntries(["current", "visited", "frontier", "distances"]
+   .map(role => [role, $("catalog-graph-" + role).value.trim()]).filter(([, name]) => name));
+ }
+ return {visualization: kind, visual_config};
+}
+
 async function catalogMutation(enabled) {
  if (busy) return;
  setBusy(true);
@@ -620,7 +641,7 @@ async function catalogMutation(enabled) {
    p.catalog = {
     version: $("catalog-version").valueAsNumber, reference_language: "python", reference_origin: origin,
     trust_basis: $("catalog-accepted").checked ? "accepted_reported_by_curator" : "curator_supplied_reference",
-    url: $("catalog-url").value || $("problem-url").value || "", visualization: p.catalog?.visualization || "execution",
+    url: $("catalog-url").value || $("problem-url").value || "", ...catalogVisualSettings(p.catalog),
     tags
    };
    p.test_plan ??= {version: 1, patterns: {}};

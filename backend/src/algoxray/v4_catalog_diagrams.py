@@ -1,0 +1,70 @@
+"""Checked input bindings for data-structure diagrams in the student catalog."""
+import math
+
+
+FIELD_KINDS = {"graph": "matrix", "array": "ints", "grid": "matrix"}
+GRAPH_ROLES = {"current", "visited", "frontier", "distances"}
+
+
+def validate_diagram(manifest, kind, config):
+    if kind not in FIELD_KINDS:
+        if config is not None:
+            raise ValueError("Diagram configuration requires a graph, array or grid")
+        return
+    if type(config) is not dict or type(config.get("field")) is not str:
+        raise ValueError("Choose the input field to visualize")
+    field = next((f for f in manifest["fields"] if f["name"] == config["field"]), {})
+    if field.get("kind") != FIELD_KINDS[kind] or "repeat" in manifest:
+        raise ValueError("This visualization requires a matching field in a single-case input")
+    if kind != "graph":
+        if set(config) != {"field"}:
+            raise ValueError("Array and grid diagrams require only an input field")
+        return
+    if set(config) - {"field", "vertex_base", "trace", "function"}:
+        raise ValueError("Invalid graph configuration")
+    base = config.get("vertex_base", 0)
+    if type(base) is not int or base not in (0, 1):
+        raise ValueError("Graph numbering must start at 0 or 1")
+    square = field.get("rows_from") == field.get("cols_from") and field.get("rows") == field.get("cols")
+    if not square or not 0 <= field["min"] <= field["max"] <= 1:
+        raise ValueError("Graph diagrams require a square 0/1 adjacency matrix for a directed graph")
+    roles = config.get("trace", {})
+    if type(roles) is not dict or not roles.keys() <= GRAPH_ROLES or any(
+        type(name) is not str or not name.isidentifier() or len(name) > 60 for name in roles.values()
+    ):
+        raise ValueError("Graph trace roles must refer to valid Python variable names")
+    function = config.get("function", "<module>")
+    if type(function) is not str or len(function) > 60 or (function != "<module>" and not function.isidentifier()):
+        raise ValueError("Specify a Python function name for the graph trace")
+
+
+def input_diagram(package, witness):
+    meta = package["catalog"]
+    kind = meta["visualization"]
+    if kind not in FIELD_KINDS or not witness or not witness.get("case"):
+        return None
+    config = meta["visual_config"]
+    values = witness["case"][config["field"]]
+    if kind == "array":
+        return {"kind": kind, "values": values[:64], "size": len(values)}
+    if kind == "grid":
+        return {"kind": kind, "values": values}
+    base = config.get("vertex_base", 0)
+    edges = [[i + base, j + base] for i, row in enumerate(values) for j, connected in enumerate(row) if connected]
+    vertices = list(range(base, base + len(values)))
+    if len(vertices) > 24 or len(edges) > 96:
+        return {"kind": kind, "size": len(vertices), "edge_count": len(edges), "too_large": True}
+    return {"kind": kind, "vertices": vertices, "edges": edges, "trace": config.get("trace", {}),
+            "function": config.get("function", "<module>")}
+
+
+def diagram_choices(structure, witness):
+    choices = [structure["kind"]] if structure and not structure.get("too_large") else []
+    numeric = any(
+        (type(value) is int and abs(value) <= 2**53 - 1) or
+        (type(value) is float and math.isfinite(value) and (not value.is_integer() or abs(value) <= 2**53 - 1))
+        for event in witness["student"].get("events", []) for value in event.get("locals", {}).values()
+    )
+    if numeric:
+        choices.append("numeric")
+    return choices

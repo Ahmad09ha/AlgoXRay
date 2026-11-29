@@ -1,0 +1,102 @@
+{
+  "manifest": {
+    "id": "graph_bfs_demo",
+    "title": "BFS · الوصول في غراف موجّه",
+    "statement": "اقرأ عدد العقد n من 1 إلى 4، ثم مصفوفة مجاورة مربعة من أصفار وآحاد. القيمة 1 في الصف u والعمود v تعني حافة موجّهة من u إلى v. العقد مرقّمة من 0. اطبع عدد العقد الممكن الوصول إليها من 0، بما فيها العقدة 0. الحلقات الذاتية مسموحة.",
+    "fields": [
+      {
+        "name": "n",
+        "kind": "int",
+        "min": 1,
+        "max": 4
+      },
+      {
+        "name": "a",
+        "kind": "matrix",
+        "min": 0,
+        "max": 1,
+        "rows_from": "n",
+        "cols_from": "n"
+      }
+    ],
+    "lines": [
+      [
+        "n"
+      ],
+      [
+        "a"
+      ]
+    ],
+    "output": "tokens"
+  },
+  "reference": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nseen={0}\nqueue=[0]\nwhile queue:\n    u=queue.pop(0)\n    for v in range(n):\n        if a[u][v] and v not in seen:\n            seen.add(v)\n            queue.append(v)\nprint(len(seen))\n",
+  "reference_alt": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nreach=[False]*n\nreach[0]=True\nfor _ in range(n):\n    for u in range(n):\n        for v in range(n):\n            if reach[u] and a[u][v]:\n                reach[v]=True\nprint(sum(reach))\n",
+  "controls": [
+    {
+      "case": {
+        "n": 3,
+        "a": [
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "expected": "3",
+      "origin": "independent_calculation"
+    },
+    {
+      "case": {
+        "n": 2,
+        "a": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      "expected": "1",
+      "origin": "independent_calculation"
+    }
+  ],
+  "catalog": {
+    "version": 1,
+    "url": "",
+    "reference_language": "python",
+    "reference_origin": "Original BFS teaching example from the AlgoXRay operator workspace",
+    "trust_basis": "development_reference",
+    "tags": [
+      "graphs",
+      "bfs"
+    ],
+    "visualization": "graph",
+    "visual_config": {
+      "field": "a",
+      "vertex_base": 0,
+      "trace": {
+        "current": "u",
+        "visited": "seen",
+        "frontier": "queue"
+      }
+    }
+  },
+  "test_plan": {
+    "version": 1,
+    "patterns": {}
+  }
+}

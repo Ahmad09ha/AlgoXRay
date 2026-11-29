@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
+from .v4_catalog_diagrams import FIELD_KINDS, input_diagram, validate_diagram
 from .v4_run_report import sha
 
 
@@ -19,7 +20,7 @@ CODEFORCES_PROBLEM = re.compile(r"/(?:problemset/problem/(\d+)/(\w+)|contest/(\d
 def validate_catalog_metadata(package):
     value = package["catalog"]
     keys = {"version", "url", "reference_language", "reference_origin", "trust_basis", "visualization"}
-    if type(value) is not dict or not keys <= value.keys() <= keys | {"tags"} or type(value["version"]) is not int or value["version"] < 1:
+    if type(value) is not dict or not keys <= value.keys() <= keys | {"tags", "visual_config"} or type(value["version"]) is not int or value["version"] < 1:
         raise ValueError("Invalid catalog metadata or version")
     tags = value.get("tags", [])
     if type(tags) is not list or len(tags) > 16 or any(
@@ -33,8 +34,9 @@ def validate_catalog_metadata(package):
         raise ValueError("Only Python catalog references are supported")
     if value["trust_basis"] not in ("development_reference", "curator_supplied_reference", "accepted_reported_by_curator"):
         raise ValueError("Unsupported reference trust basis")
-    if value["visualization"] not in ("execution", "lanterns"):
+    if type(value["visualization"]) is not str or value["visualization"] not in ("execution", "lanterns", *FIELD_KINDS):
         raise ValueError("Unsupported catalog visualization")
+    validate_diagram(package["manifest"], value["visualization"], value.get("visual_config"))
     if value["visualization"] == "lanterns":
         fields = {field["name"]: field["kind"] for field in package["manifest"]["fields"]}
         if fields != {"n": "int", "length": "int", "positions": "ints"} or "repeat" in package["manifest"]:
@@ -167,7 +169,8 @@ def public_explanation(model, result, *, default="not_needed"):
         for item in result.get("hypotheses", [])
         if item["status"] == "hypothesis" and not item.get("conflicting_claims")
     ]
-    return {"model": model, "status": result.get("ai_status", default), "suggestions": suggestions}
+    return {"model": model, "status": result.get("ai_status", default), "suggestions": suggestions,
+            **_fields(result, ("diagram",))}
 
 
 def student_analysis(package, result):
@@ -209,6 +212,9 @@ def student_analysis(package, result):
         public["ai"] = public_explanation(report["parameters"]["model"], result)
     if raw or public.get("partial_observation") or public.get("detail"):
         public["visualization"] = package["catalog"]["visualization"]
+        drawn = input_diagram(package, raw or result.get("partial_observation", {}).get("witness") or result.get("detail"))
+        if drawn:
+            public["diagram"] = drawn
     return public
 
 
