@@ -413,6 +413,8 @@ class SerialModel:
     """One model for the whole run; cloud models only with the owner's explicit consent flag."""
     model = "qwen2.5-coder:7b"
     consent = False
+    min_interval = 0.0
+    _last = 0.0
 
     def __init__(self):
         self.calls = []
@@ -421,13 +423,19 @@ class SerialModel:
 
     def propose(self, task, data, schema):
         with MODEL_LOCK:
+            # Pace calls for provider rate limits (e.g. tokens per minute on free tiers).
+            wait = SerialModel._last + self.min_interval - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
             started = time.monotonic()
             try:
                 result = self.provider.propose(task, data, schema)
             except Exception as exc:
+                SerialModel._last = time.monotonic()
                 self.calls.append({"task": task, "feedback": data.get("repair_feedback") if type(data) is dict else None,
                                    "error": str(exc)[:300], "seconds": round(time.monotonic() - started, 1)})
                 raise
+            SerialModel._last = time.monotonic()
             self.calls.append({"task": task, "feedback": data.get("repair_feedback") if type(data) is dict else None,
                                "response": json.dumps(result, ensure_ascii=False)[:2500], "seconds": round(time.monotonic() - started, 1)})
             return result
@@ -590,8 +598,9 @@ def main():
     p.add_argument("--model", default="qwen2.5-coder:7b", help="Model for every stage of this run")
     p.add_argument("--cloud-consent", action="store_true",
                    help="Owner consent to send the statement and samples to a cloud model (required for cloud models)")
+    p.add_argument("--min-interval", type=float, default=0.0, help="Seconds between model calls (provider rate limits)")
     args = p.parse_args(); os.environ["ALGOXRAY_V4_IMAGE"] = args.image
-    SerialModel.model, SerialModel.consent = args.model, args.cloud_consent
+    SerialModel.model, SerialModel.consent, SerialModel.min_interval = args.model, args.cloud_consent, args.min_interval
     if args.cloud_consent and args.stop_after != "authoring":
         p.error("Cloud consent covers understanding only (statement and samples): use --stop-after authoring")
     args.output.mkdir(parents=True, exist_ok=True)
