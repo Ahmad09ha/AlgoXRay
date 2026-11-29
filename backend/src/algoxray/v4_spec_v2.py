@@ -43,6 +43,12 @@ def validate_manifest(m):
     legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000, input_limit=MAX_INPUT)
     prior={}
     for f in m["fields"]:
+        if f.get("kind")=="edges":
+            from .v4_domain_graph import validate_edges_field
+            validate_edges_field(f,prior)
+            if [f["name"]] not in m["lines"]:raise ValueError("An edge list must occupy its own line group")
+            prior[f["name"]]=f
+            continue
         if any(k in f for k in FLAGS) and (f["kind"] != "ints" or any(type(f[k]) is not bool for k in FLAGS if k in f)):
             raise ValueError("List ordering/uniqueness require integer list and boolean flags")
         if f.get("sorted") and f.get("descending"):
@@ -103,6 +109,8 @@ def validate_manifest(m):
                 raise ValueError("Element bounds require an earlier integer field")
         prior[f["name"]]=f
     repeat=m.get("repeat")
+    if any(f.get("kind")=="edges" for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
+        raise ValueError("Lines must list every field exactly once in field order")
     if "repeat" in m:
         if type(repeat) is not dict or set(repeat)!={"min","max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m):
             raise ValueError(f"repeat requires min/max within 1..{repeat_capacity(m)}")
@@ -135,7 +143,7 @@ def validate_manifest(m):
     # Prove totality over the legal scalar prefix rather than treating
     # correlated bounds as independent or using per-problem exceptions.
     from .v4_domain_proof import prove_constructible
-    prove_constructible(m["fields"],relations)
+    prove_constructible([f for f in m["fields"] if f["kind"]!="edges"],relations)
     # Conservative serialized bytes including empty list lines and separators.
     total=len(m["lines"])+len(m["fields"]);cells=0
     for f in m["fields"]:
@@ -145,6 +153,9 @@ def validate_manifest(m):
         elif f["kind"]=="ints":
             length=f["length"] if "length" in f else prior[f["length_from"]]["max"]
             total+=width*length;cells+=length
+        elif f["kind"]=="edges":
+            from .v4_domain_graph import max_count,wire_bytes
+            total+=wire_bytes(f,prior)+max_count(f,prior);cells+=max_count(f,prior)*(3 if "weights" in f else 2)
         else:
             dims=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
             total+=width*dims[0]*dims[1]+dims[0];cells+=dims[0]*dims[1]
@@ -178,7 +189,7 @@ def generate(m,seed,count,*,random_only=False):
 def strategy(m):
     from hypothesis import strategies as st
     maxima={f["name"]:f["max"] for f in m["fields"]}
-    if m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
+    if m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="edges" for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
         return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     runtime=DomainRuntime(m)
     @st.composite

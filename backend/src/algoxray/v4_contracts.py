@@ -136,12 +136,14 @@ def validate_case(m,case):
         if not ok: raise ValueError("Illegal "+f["name"])
     return case
 
-def _format_body(m,case):
+def _format_body(m,case,skip_empty=()):
     """Internal encoder: caller must already have validated the concrete body."""
     def token(v):
         if type(v) is list and v and type(v[0]) is list:return "\n".join(" ".join(map(str,row)) for row in v)
         return " ".join(map(str,v)) if type(v) is list else str(v)
-    return "\n".join(" ".join(token(case[n]) for n in line) for line in m["lines"])+"\n"
+    # An empty edge list occupies no line at all (zero edge rows follow).
+    rows=[line for line in m["lines"] if not (len(line)==1 and line[0] in skip_empty and case[line[0]]==[])]
+    return "\n".join(" ".join(token(case[n]) for n in line) for line in rows)+"\n" if rows else ""
 
 def serialize(m,case):
     if type(m) is GrammarPlan:return m.serialize(case)
@@ -243,6 +245,13 @@ def parse_stdin(manifest, stdin):
     def body():
         case = {}
         for line in manifest["lines"]:
+            if len(line) == 1 and fields[line[0]]["kind"] == "edges":
+                from .v4_domain_graph import edge_count
+                count = edge_count(fields[line[0]], case)
+                if not 0 <= count <= MAX_LIST_LENGTH:
+                    raise ValueError("Invalid edge count for " + line[0])
+                case[line[0]] = [integers(read_row()) for _ in range(count)]
+                continue
             tokens = read_row()
             for name in line:
                 field = fields[name]

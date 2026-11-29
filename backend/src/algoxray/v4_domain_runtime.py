@@ -17,8 +17,13 @@ FLAGS=("sorted","descending","unique")
 ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 
 def legacy_body(m):
-    return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"]]}
+    # Edge lists have their own validator (v4_domain_graph); the legacy body
+    # keeps every other field exactly as before.
+    graph={f["name"] for f in m["fields"] if f.get("kind")=="edges"}
+    body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"] if f["name"] not in graph]}
+    if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
+    return body
 
 def _scalar_interval(f,values,incoming):
     low,high=f["min"],f["max"]
@@ -74,11 +79,17 @@ class DomainRuntime:
         self.flow=flow_fields(self._manifest)
         from .v4_domain_constraints import compile_constraints
         self.constraints=compile_constraints(self._manifest)
+        self.edges=tuple(f for f in self.fields if f["kind"]=="edges")
+        self._edge_names=frozenset(f["name"] for f in self.edges)
         self._incoming={f["name"]:[] for f in self.fields}
         for r in self._manifest.get("relations",[]):self._incoming[r["right"]].append(r)
 
     def resolve(self,f,values):
         kind=f["kind"];lo,hi=f["min"],f["max"]
+        if kind=="edges":
+            from .v4_domain_graph import edge_count
+            n=values[f["vertices_from"]];base=f.get("base",1)
+            return Extent(base,base+n-1,rows=edge_count(f,values),cols=n)
         if kind=="int":
             lo,hi=_scalar_interval(f,values,self._incoming[f["name"]])
         elif kind=="word":
@@ -95,10 +106,14 @@ class DomainRuntime:
         # Keep legacy structural/type checks and error behavior, but reuse the
         # normalized schema instead of rebuilding it for each repeated row.
         from .v4_contracts import validate_case as legacy_validate
-        legacy_validate(self._base,c)
+        legacy_validate(self._base,{k:v for k,v in c.items() if k not in self._edge_names} if self._edge_names and type(c) is dict else c)
+        if self._edge_names and (type(c) is not dict or not self._edge_names<=set(c)):raise ValueError("Wrong case fields")
         for f in self.fields:
             name=f["name"];v=c[name];d=self.resolve(f,c)
-            if f["kind"]=="ints":
+            if f["kind"]=="edges":
+                from .v4_domain_graph import check_edges
+                check_edges(f,v,c)
+            elif f["kind"]=="ints":
                 if any(not d.lo<=item<=d.hi for item in v):raise ValueError("Element bound violated: "+name)
                 if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+name)
                 if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+name)
@@ -131,8 +146,9 @@ class DomainRuntime:
         from .v4_contracts import _format_body
         from .v4_isolation import MAX_INPUT
         self.validate(c)
-        if self.repeat is None:s=_format_body(self._base,c)
-        else:s=str(c["t"])+"\n"+"".join(_format_body(self._base,x) for x in c["cases"])
+        layout={"lines":self._manifest["lines"]} if self._edge_names else self._base
+        if self.repeat is None:s=_format_body(layout,c,self._edge_names)
+        else:s=str(c["t"])+"\n"+"".join(_format_body(layout,x,self._edge_names) for x in c["cases"])
         if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")
         return s
 
@@ -145,11 +161,15 @@ class DomainRuntime:
         # Declared guarantees: keep the constructive policy, retry a bounded
         # number of times, and fail explicitly rather than emit illegal input.
         from .v4_domain_constraints import GENERATION_ATTEMPTS,satisfied
+        from .v4_domain_graph import GraphInfeasible
         for attempt in range(GENERATION_ATTEMPTS):
             c={}
-            for f in self.fields:
-                c[f["name"]]=choose(f,self.resolve(f,c))
-            if satisfied(self.constraints,self.fields,c):return c
+            try:
+                for f in self.fields:
+                    c[f["name"]]=choose(f,self.resolve(f,c))
+            except GraphInfeasible:
+                c=None
+            if c is not None and satisfied(self.constraints,self.fields,c):return c
             if retry is not None:retry(attempt)
         raise ValueError("Input guarantees not satisfied within the bounded generation budget")
 
@@ -199,6 +219,9 @@ def construct(runtime,rng,level,patterns=None,*,edge_biased=False):
         return position(lo,hi,level,rng)
     def choose(f,d):
         kind=f["kind"]
+        if kind=="edges":
+            from .v4_domain_graph import build_edges,extent_values
+            return build_edges(f,extent_values(f,d),level,rng)
         if kind=="int":return number(d.lo,d.hi)
         if kind=="word":
             if edge_biased:
