@@ -8,7 +8,7 @@ import math
 import time
 from copy import deepcopy
 from statistics import median
-from .v4_isolation import execute_stdio,MAX_SOURCE,MAX_INPUT
+from .v4_isolation import execute_stdio,MAX_SOURCE,MAX_INPUT,MAX_OUTPUT
 from .v4_graph import observed_graph
 from .v4_profiling import attach_profile
 from .v4_loop_observations import with_loops
@@ -33,7 +33,7 @@ def observe_source(source,stdin,*,expected=None,expected_reviewed=False,
     ledger.enter("validation")
     validate_text(source,stdin)
     if comparison not in ("tokens","exact"):raise ValueError("Unsupported sample comparison")
-    if expected is not None and (type(expected) is not str or len(expected.encode("utf-8"))>8192):
+    if expected is not None and (type(expected) is not str or len(expected.encode("utf-8"))>MAX_OUTPUT):
         raise ValueError("Expected sample exceeds bounds")
     if mode not in ("trace_profile","benchmark_uninstrumented"):raise ValueError("Unsupported execution mode")
     ledger.enter("student")

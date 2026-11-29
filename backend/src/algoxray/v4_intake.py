@@ -6,7 +6,7 @@ are untrusted data. No URL supplied as text is fetched automatically.
 from datetime import datetime, timezone
 import hashlib
 from .v4_authoring import import_problem, normalize_url
-from .v4_isolation import MAX_INPUT
+from .v4_isolation import MAX_INPUT,MAX_OUTPUT
 from .codeforces_tags import source_tags
 
 KINDS=("codeforces","text","description")
@@ -22,7 +22,7 @@ def validate_samples(samples):
     for sample in samples:
         if type(sample) is not dict or set(sample)!={"stdin","stdout"}:
             raise ValueError("Sample requires stdin and stdout")
-        for k,cap in (("stdin",MAX_INPUT),("stdout",8192)):
+        for k,cap in (("stdin",MAX_INPUT),("stdout",MAX_OUTPUT)):
             if type(sample[k]) is not str or len(sample[k].encode("utf-8"))>cap:
                 raise ValueError("Sample exceeds bounds: "+k)
     if sum(len(x[k].encode("utf-8")) for x in samples for k in ("stdin","stdout"))>65536:

@@ -58,7 +58,7 @@ INVALID=[
  ("graph", make_ir([[{"name":"g","kind":"graph","min":1,"max":20}]]),"unsupported_structure"),
  ("unknown_predicate", {**make_ir([[integer()]]),"predicate":"exec('print(1)')"},"unsupported_structure"),
  ("repeat_over_budget",make_ir([[integer()]],rep(1,1001)),"execution_capacity_or_domain"),
- ("byte_over_budget",make_ir([[word(lo=1,hi=100)]],rep(1,1000)),"execution_capacity_or_domain"),
+ ("byte_over_budget",make_ir([[{**ints(length=150000),"max":10**15}]]),"execution_capacity_or_domain"),
  ("impossible_unique",make_ir([[{"name":"v","kind":"ints","min":0,"max":1,"length":3,"unique":True}]]),"invalid_contract"),
 ]
 @pytest.mark.parametrize("name,ir,code",INVALID,ids=[x[0] for x in INVALID])
@@ -152,10 +152,10 @@ def test_model_quote_fallback_only_uses_complete_source_pair():
     assert d["compiler"]["history"][0]["status"]=="rejected"
 
 def test_declared_large_list_is_not_clipped_to_worker_limit():
-    ir=make_ir([[ints(length=10000)]])
-    with pytest.raises(CompileError) as e:compile_ir("Read 10000 integers.",ir)
+    ir=make_ir([[ints(length=150001)]])
+    with pytest.raises(CompileError) as e:compile_ir("Read 150001 integers.",ir)
     assert e.value.code=="execution_capacity_or_domain"
-    assert ir["rows"][0][0]["length"]==10000
+    assert ir["rows"][0][0]["length"]==150001
 
 
 ORDERED_SOURCE=("Input\nThe first line of the input contains two integers n and k "
@@ -547,3 +547,49 @@ def test_exact_large_decimal_integer_domain():
     bad=copy.deepcopy(ir);bad["rows"][0][0].pop("decimal_max");bad["rows"][0][0].pop("decimal_min")
     bad["evidence"]=[e for e in bad["evidence"] if not e["attribute"].startswith("decimal_")]
     with pytest.raises(CompileError,match="precision loss"):compile_ir(statement,bad)
+
+
+def test_large_counted_array_exact_capacity():
+    from algoxray.v4_contracts import validate_manifest,generate,parse_stdin,serialize
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_guidance import hypothesis_cases
+    statement=("Input\nThe first line contains integer n (1 <= n <= 10^(5)).\n"
+               "The second line contains n integers a1, a2, ..., an (1 <= ai <= 10^(9)).\n"
+               "Output\nPrint the answer.\nExamples\nInput\n2\n1 2\nOutput\n2")
+    ir=source_candidate(statement);assert ir
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
+    m=d["manifest"];assert m["fields"][0]["max"]==100000 and m["fields"][1]["max"]==10**9
+    largest=construct(m,9,"maximum");raw=serialize(m,largest)
+    assert largest["n"]==len(largest["a"])==100000 and len(raw.encode())>1000000
+    assert parse_stdin(m,raw)==largest
+    assert parse_stdin(m,raw[:-1])==largest
+    for bad in ("100001\n"+"1 "*100001,"100000\n"+"1 "*99999,"2\n1 1000000001"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for c in [*generate(m,19,3),*hypothesis_cases(m,19,3)]:
+        assert parse_stdin(m,serialize(m,c))==c
+    # Same infrastructure supports 150,000 elements within its byte budget.
+    m=copy.deepcopy(m);m["fields"][0]["max"]=150000;m["fields"][1]["max"]=100
+    c=construct(m,19,"maximum");assert len(c["a"])==150000
+    assert parse_stdin(m,serialize(m,c))==c
+    too_many=copy.deepcopy(m);too_many["fields"].append({**m["fields"][1],"name":"b"})
+    too_many["lines"].append(["b"])
+    with pytest.raises(ValueError,match="item count"):validate_manifest(too_many)
+    too_big=copy.deepcopy(m);too_big["fields"][1]["max"]=10**15
+    with pytest.raises(ValueError,match="input size"):validate_manifest(too_big)
+
+
+def test_large_short_token_rows_preserve_leading_zero():
+    from algoxray.v4_contracts import validate_manifest,generate,parse_stdin,serialize
+    from algoxray.v4_test_plan import construct
+    statement=('Input\nThe first line of the input contains an integer n (1 <= n <= 100000) - the number of magnets. Then n lines follow. The i-th line (1 <= i <= n) contains either characters "01", if Mike put the i-th magnet in the "plus-minus" position, or characters "10", if Mike put the magnet in the "minus-plus" position.\n'
+               'Output\nPrint the answer.\nExamples\nInput\n2\n01\n10\nOutput\n2')
+    ir=source_candidate(statement);assert ir
+    draft=compile_ir(statement,ir);assert draft["compiler"]["status"]=="draft_validated"
+    m=draft["manifest"];assert m["repeat"]=={"min":1,"max":100000}
+    c=construct(m,2,"maximum");assert c["t"]==len(c["cases"])==100000
+    assert parse_stdin(m,serialize(m,c))==c
+    assert parse_stdin(m,"2\n01\n10")=={"t":2,"cases":[{"magnet":"01"},{"magnet":"10"}]}
+    for raw in ("1\n1","1\n00","2\n01","100001\n01"):
+        with pytest.raises(ValueError):parse_stdin(m,raw)
+    bad=copy.deepcopy(m);bad["fields"][0].update(min=3,max=3,choices=["001","100"])
+    with pytest.raises(ValueError,match="repeat"):validate_manifest(bad)

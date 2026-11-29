@@ -56,23 +56,31 @@ const text = (id, value) => { by(id).textContent = value ?? ""; };
 const localModel = model => model.startsWith("qwen2.5-coder:");
 const searchKey = value => value.normalize("NFC").trim().toLowerCase();
 
-function filterProblems(preferred = by("problem").value) {
+let displayedProblemId = null;
+
+function filterProblems(preferred = by("problem").value, chooseFirst = true) {
   const term = searchKey(by("problem-search").value);
-  const tag = by("problem-tag").value;
+  const tag = searchKey(by("problem-tag").value);
   const select = by("problem");
-  const previous = select.value;
   const matches = problems.filter(problem =>
     (!tag || problem.tags.some(label => searchKey(label) === tag)) &&
     [problem.code, problem.title, problem.id, ...problem.tags].some(value => value && searchKey(value).includes(term))
   );
-  select.replaceChildren(...matches.map(problem => {
+  const placeholder = new Option("\u0627\u062e\u062a\u0631 \u0645\u0633\u0623\u0644\u0629", "");
+  placeholder.disabled = true;
+  placeholder.hidden = matches.length > 0;
+  select.replaceChildren(placeholder, ...matches.map(problem => {
     const title = problem.code && !searchKey(problem.title).includes(searchKey(problem.code)) ?
-      problem.code + " · " + problem.title : problem.title;
+      problem.code + " - " + problem.title : problem.title;
     return new Option(title, problem.id);
   }));
-  if (matches.some(problem => problem.id === preferred)) select.value = preferred;
-  text("problem-count", matches.length + " من " + problems.length + " مسائل");
-  if (select.value !== previous || !select.value) showProblem();
+  // Set the selected ID explicitly; never rely on the browser's implicit
+  // selection after replacing options, or on a hard-coded catalog problem.
+  const selected = matches.some(problem => problem.id === preferred) ? preferred :
+    (chooseFirst && matches.length ? matches[0].id : "");
+  select.value = selected;
+  text("problem-count", matches.length + " \u0645\u0646 " + problems.length + " \u0645\u0633\u0623\u0644\u0629");
+  if (selected !== displayedProblemId || !selected) showProblem();
   setBusy(false);
 }
 
@@ -85,6 +93,7 @@ function clearResult() {
 }
 
 function showProblem() {
+  displayedProblemId = by("problem").value;
   clearResult();
   const problem = problems.find(item => item.id === by("problem").value);
   by("graph-example").hidden = problem?.id !== "graph_bfs_demo";
@@ -94,7 +103,7 @@ function showProblem() {
   by("problem-link").hidden = !problem?.url;
   by("problem-format").hidden = true;
   text("trust", "");
-  text("statement", problem?.statement ?? (problems.length ? "ما في مسائل مطابقة للبحث." : "ما في مسائل منشورة حاليًا."));
+  text("statement", problem?.statement ?? (problems.length ? (by("problem").options.length > 1 ? "\u0627\u062e\u062a\u0631 \u0645\u0633\u0623\u0644\u0629 \u0645\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629." : "\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u0626\u0644 \u0645\u0637\u0627\u0628\u0642\u0629.") : "\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u0626\u0644 \u0645\u062a\u0627\u062d\u0629."));
   if (!problem) return;
   for (const tag of problem.tags) {
     const item = document.createElement("li");
@@ -832,7 +841,7 @@ request("").then(result => {
   for (const [key, tag] of [...tags].sort((a, b) => a[1].localeCompare(b[1]))) {
     by("problem-tag").append(new Option(tag, key));
   }
-  filterProblems("cf492b");
+  filterProblems("", false);
 }).catch(error => {
   text("statement", "تعذّر تحميل المسائل.");
   text("status", error.message);

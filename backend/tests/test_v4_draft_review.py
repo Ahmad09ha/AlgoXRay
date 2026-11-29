@@ -141,7 +141,7 @@ def test_binary_repeated_rows_preserve_duplicates_and_full_count():
     other,_=repeated_binary_rows_draft(generic,bad)
     validate_manifest(other)
     assert serialize(other,parse_stdin(other,"2\n0 0 0 0\n1 1 1 1"))=="2\n0 0 0 0\n1 1 1 1\n"
-    oversized={**m,"fields":[{"name":"word","kind":"word","min":1,"max":100,"alphabet":"ab"}],"lines":[["word"]]}
+    oversized={**m,"fields":[{"name":name,"kind":"word","min":1,"max":1000,"alphabet":"ab"} for name in ("word","other","third")],"lines":[["word","other","third"]]}
     with pytest.raises(ValueError,match="input size"):validate_manifest(oversized)
 
 

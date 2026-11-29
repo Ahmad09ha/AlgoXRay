@@ -16,9 +16,9 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
-from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,explicit_unsupported
+from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,large_counted_candidate,short_token_rows_candidate,explicit_unsupported
 
-REVISION="v3-compiler-preview-8"
+REVISION="v3-compiler-preview-9"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
 SUPPORTED_KINDS={"int","word","ints","matrix"}
@@ -80,7 +80,7 @@ def repeat_evidence(statement,bounds):
 
 def source_candidate(statement):
     base={**source_identity(statement),"schema_version":2,"fields":[],"lines":[],"output":"tokens"}
-    for recognize in (exact_decimal_candidate,balanced_flow_candidate,positive_steps_candidate,repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate):
+    for recognize in (short_token_rows_candidate,large_counted_candidate,exact_decimal_candidate,balanced_flow_candidate,positive_steps_candidate,repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate):
         try:found=recognize(statement,base)
         except (ValueError,OverflowError):continue
         if found:

@@ -103,7 +103,7 @@ class CatalogRun(BaseModel):
     analysis_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     seed: int = Field(default=2026, ge=0, le=2**32-1)
     mode: Literal["search", "trace"] = "search"
-    stdin: str | None = Field(default=None, max_length=16384)
+    stdin: str | None = Field(default=None, max_length=2*1024*1024)
 
 class CatalogAnalysis(CatalogRun):
     model: str = Field(default=DEFAULT_LOCAL_MODEL, min_length=1, max_length=100)
@@ -117,7 +117,7 @@ class CatalogExplanation(BaseModel):
 
 class CatalogRepair(CatalogRun):
     candidate: str = Field(min_length=1, max_length=32768)
-    original_stdin: str | None = Field(default=None, max_length=16384)
+    original_stdin: str | None = Field(default=None, max_length=2*1024*1024)
     prepared_artifact_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 class CatalogPerformance(CatalogRun):
@@ -177,8 +177,8 @@ class PreparationKnowledgeRevoke(BaseModel):
 class Observation(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     source:str=Field(min_length=1,max_length=32768)
-    stdin:str=Field(default="",max_length=16384)
-    expected:str|None=Field(default=None,max_length=8192)
+    stdin:str=Field(default="",max_length=2*1024*1024)
+    expected:str|None=Field(default=None,max_length=1024*1024)
     expected_reviewed:bool=False
     comparison:str="tokens"
     mode:str="trace_profile"
@@ -190,7 +190,7 @@ class Benchmark(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     source:str=Field(min_length=1,max_length=32768)
     trusted_local_source:bool=False
-    stdin:str|None=Field(default=None,max_length=16384)
+    stdin:str|None=Field(default=None,max_length=2*1024*1024)
     package_key:str|None=None
     case:dict|None=None
     size_field:str|None=Field(default=None,max_length=31)

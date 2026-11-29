@@ -210,6 +210,7 @@ def run_case(path,out,image,source_review=False):
         if id=="116A":assert [f["flow_role"] for f in fields]==["out","in"] and draft["manifest"]["repeat"]=={"min":2,"max":1000}
         if id=="977A":assert fields[1]["positive_steps_from"]==fields[0]["name"]
         if id in ("112A","266A"):assert fields[1]["length_from"]==fields[0]["name"]
+        if id=="344A":assert m["repeat"]=={"min":1,"max":100000} and set(fields[0]["choices"])=={"01","10"}
         if id=="282A":assert set(fields[0]["choices"])=={"++X","--X","X++","X--"}
         assert all(domain(id,serialize(m,c)) for c in generate(m,2026,12))
         assert all(domain(id,serialize(m,construct(m,17,l))) for l in ("minimum","maximum","near_limits","middle","varied"))

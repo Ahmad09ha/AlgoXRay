@@ -88,3 +88,58 @@ Reproduction: tools/verify_v3_corpus40.py, tools/stage_v3_corpus40.py, tools/ver
 - Under delegated operator review, published 112A (18 tests, 3 confirmed mutants, 54/54 pairs), 266A (18 tests, 4 confirmed mutants, 72/72 pairs) and 271A (12 tests, 4 confirmed mutants, 48/48 pairs) on the existing site. Each passed separate expected-output checks and correct/wrong student replay. 118A prepared 19 legal tests, but 19/38 resolved pairs and only one confirmed mutant; retained unpublished under the strict publication gate, as are earlier blocked 158A and 791A. Three new source-derived candidate drafts (110A,116A,977A) staged locally, not published. No user data or source captures committed.
 - Cumulative development execution evidence: 32/40 across rounds (30 automated-authoring successes and 2 explicit source-review smoke successes), not a controlled 40-problem evaluation. Catalog has 13 total entries, 11 of the 40 IDs, and 21 additional passing domains staged. Eight domains still lack end-to-end support: 230A, 344A, 363B, 427A, 455A, 474B, 580A, 706B. Larger input/output capacity must be designed and verified with worker/trace budgets; do not raise sandbox caps or clamp source domains as a shortcut. Mixed header/repeat grammar, disjoint element domains, sum/query dependencies and nonunique output checking remain open. Tutoring and model review are not complete.
 - Reproduction: tools/verify_v3_corpus20.py --only 110A --retry-budget; --only 116A 977A --retry-budget --source-review-test (distinct scope); tools/verify_v3_exact_decimal_browser.py; node tools/verify_v3_stateful_browser_parser.cjs; tools/stage_v3_corpus40.py --corpus first. Private evidence in results/decimal-live/report.json, results/stateful-exact-source-live/report.json, results/decimal-stateful-recheck/report.json, results/decimal-browser-retry-live/report.json, results/decimal-stateful-full.log and operator results/corpus40-publication/*-seed2026.json.
+
+
+## Large input transport and catalog filter checkpoint (2026-11-29)
+
+The previous 16 KiB input transport limit and 1000-element list limit were
+insufficient for real source domains. V2 now supports up to 150000 elements
+per list, 250000 aggregate list/matrix/repeated-body items, and 2 MiB UTF-8
+stdin. General repeated bodies retain the 1000-row cap; a single short
+finite-choice word field can repeat up to 100000 times. V1 retains its
+original manifest/input limits. Worst-case byte and item counts must fit;
+no source bounds are clipped. Exact 344A short tokens preserve leading zero.
+The large-input worker permits bounded 1 MiB stdout and 8 MiB protocol pipes;
+small inputs retain 8192-byte stdout and 512 KiB pipes. Guest stderr,
+memory (128 MiB), CPU, wall time, PID, network and isolation restrictions
+are unchanged. Large correctness-only runs use uninstrumented execution.
+Large Hypothesis domains draw deterministic PRNG seeds rather than enormous
+individual draw buffers; structured exact boundaries remain independent.
+Shrink windows and large repeated row edits are bounded. This is not a
+security proof or a guarantee that every large program fits the existing
+runtime/memory limits. Trace requests can still be too expensive on large
+witnesses. Multi-query/aggregate grammars, disjoint values and semantic
+nonunique-output checkers are not solved solely by transport expansion.
+
+Real pinned Docker regression: 455A at n=100000 with 700007 input bytes;
+580A at n=100000 with 1100007 input bytes; 344A 100000 alternating short
+tokens with 300007 input bytes; 150000 integers with 600007 input bytes;
+100000 output lines (700000 bytes). All expected results matched and cleanup
+was confirmed. Both the large and legacy-small output limits rejected
+oversized outputs, and an input above 2 MiB was rejected. A test-script
+escaping error in the initial 344A run was fixed and the rerun succeeded.
+Source grammar roundtrips and independent domain checks pass for the three
+newly representable inputs; final full regression 458 passed (one existing
+Starlette warning), focused 64 passed, wheel build and JavaScript checks
+passed. Review-form parse/format tests passed 150000 integers and 100000
+short tokens after fixing its stale 16 KiB front-end guard. Existing 165
+archived tests in ten published prepared packages replayed successfully
+with the new worker; backup originals preserved.
+
+Catalog filter: existing live browser did not reproduce a tag membership
+leak (Vanya has math, sorting, binary search), but startup forced its ID.
+Removed the hard-coded default, explicitly select only a filtered candidate
+or no selection, and synchronize statement/link/results with selected ID.
+Candidate browser test passed 100 filter/search transitions across all
+nine tags, including empty matches and Vanya queries. All 13 existing catalog
+entries retained. No new problem automatically published on transport
+test evidence alone. Test references are independently authored development
+references, not verified Codeforces Accepted submissions.
+
+Reproduce with tools/verify_v3_large_capacity_live.py, node
+tools/verify_v3_large_browser_parser.cjs, tools/verify_v3_catalog_filter.py,
+and tools/verify_v3_corpus40.py --only 344A 455A 580A. Private evidence
+in results/large-capacity-final-live/report.json,
+results/large-capacity-final-full.log, results/large-capacity-compat.log,
+and results/large-corpus-live. Full Qwen/preparation results are distinct
+from transport tests; the latter do not count as full corpus successes.

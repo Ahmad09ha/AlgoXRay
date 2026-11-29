@@ -8,6 +8,14 @@ from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_va
 
 VERSION=2
 MAX_CASES=1000
+MAX_SHORT_TOKEN_ROWS=100000
+
+def repeat_capacity(m):
+    fields=m.get('fields',[])
+    if len(fields)==1 and fields[0].get('kind')=='word' and fields[0].get('choices') and fields[0].get('max',101)<=2:
+        return MAX_SHORT_TOKEN_ROWS
+    return MAX_CASES
+
 FLAGS=("sorted","descending","unique")
 ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 OPS={"le","lt","ge","gt","eq"}
@@ -59,7 +67,7 @@ def validate_manifest(m):
         raise ValueError("Unsupported schema_version; use legacy or 2")
     if type(m.get("fields")) is not list or any(type(f) is not dict for f in m["fields"]):
         raise ValueError("Invalid fields")
-    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000)
+    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000, input_limit=MAX_INPUT)
     prior={}
     for f in m["fields"]:
         if any(k in f for k in FLAGS) and (f["kind"] != "ints" or any(type(f[k]) is not bool for k in FLAGS if k in f)):
@@ -145,8 +153,8 @@ def validate_manifest(m):
         prior[f["name"]]=f
     repeat=m.get("repeat")
     if "repeat" in m:
-        if type(repeat) is not dict or set(repeat)!={"min","max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=MAX_CASES:
-            raise ValueError(f"repeat requires min/max within 1..{MAX_CASES}")
+        if type(repeat) is not dict or set(repeat)!={"min","max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m):
+            raise ValueError(f"repeat requires min/max within 1..{repeat_capacity(m)}")
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":
             raise ValueError("Repeated cases require order-preserving output policy")
@@ -187,16 +195,21 @@ def validate_manifest(m):
             if r["op"] in ("ge","gt","eq"):high=min(high,source["min"]-(r["op"]=="gt"))
         if low>high:raise ValueError("Relations do not guarantee a constructible interval; revise bounds")
     # Conservative serialized bytes including empty list lines and separators.
-    total=len(m["lines"])+len(m["fields"])
+    total=len(m["lines"])+len(m["fields"]);cells=0
     for f in m["fields"]:
         width=max(len(str(f["min"])),len(str(f["max"])))+1
         if f["kind"]=="int":total+=width
         elif f["kind"]=="word":total+=f["max"]
-        elif f["kind"]=="ints":total+=width*(f["length"] if "length" in f else prior[f["length_from"]]["max"])
+        elif f["kind"]=="ints":
+            length=f["length"] if "length" in f else prior[f["length_from"]]["max"]
+            total+=width*length;cells+=length
         else:
             dims=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
-            total+=width*dims[0]*dims[1]+dims[0]
-    if repeat is not None:total=total*repeat["max"]+len(str(repeat["max"]))+1
+            total+=width*dims[0]*dims[1]+dims[0];cells+=dims[0]*dims[1]
+    if repeat is not None:
+        total=total*repeat["max"]+len(str(repeat["max"]))+1
+        cells=(cells+len(m["fields"]))*repeat["max"]
+    if cells>250000:raise ValueError("Maximum input item count exceeds worker budget")
     if total>MAX_INPUT:raise ValueError("Maximum input size exceeds worker budget")
     return m
 
@@ -243,7 +256,7 @@ def serialize(m,c):
     if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")
     return s
 
-def generate(m,seed,count):
+def generate(m,seed,count,*,random_only=False):
     from .v4_contracts import dimension
     rng=random.Random(seed)
     def number(lo,hi,i):
@@ -268,7 +281,7 @@ def generate(m,seed,count):
                 if f.get("sorted") or f.get("descending"):v.sort(reverse=bool(f.get("descending")))
             c[f["name"]]=v
         return c
-    for i in range(count):
+    for i in range(2 if random_only else 0,count+(2 if random_only else 0)):
         if "repeat" in m:
             t=number(m["repeat"]["min"],m["repeat"]["max"],i)
             c={"t":t,"cases":flow_rows(m,t,rng.randint,"minimum" if i==0 else "maximum" if i==1 else None) if flow_fields(m) else [one(i) for _ in range(t)]}
@@ -278,6 +291,9 @@ def generate(m,seed,count):
 def strategy(m):
     from hypothesis import strategies as st
     from .v4_contracts import dimension
+    maxima={f["name"]:f["max"] for f in m["fields"]}
+    if m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
+        return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     @st.composite
     def one(draw):
         c={}
@@ -336,7 +352,9 @@ def smaller(m,c):
         if flow_fields(m):
             for rows in flow_reductions(m,c["cases"]):yield {"t":c["t"],"cases":rows}
             return
-        for i,item in enumerate(c["cases"]):
+        indices=range(c["t"]) if c["t"]<=1000 else sorted({0,c["t"]//4,c["t"]//2,c["t"]-1})
+        for i in indices:
+            item=c["cases"][i]
             for x in candidates({k: v for k, v in m.items() if k != "repeat"},item):
                 yield {"t":c["t"],"cases":c["cases"][:i]+[x]+c["cases"][i+1:]}
     seen=set();original=complexity(m,c)
@@ -362,8 +380,8 @@ def case_schema(m):
 def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
-            "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"max_word_length":1000,"scalar_relation_ops":sorted(OPS),
+            "v2":{"repeat":{"min":1,"max":MAX_CASES,"max_short_token_rows":MAX_SHORT_TOKEN_ROWS,"shape":{"t":"integer","cases":"array of body cases"}},
+                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":150000,"max_word_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],
