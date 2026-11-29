@@ -100,3 +100,40 @@ Additive V2 field constraints: fixed binary matrix with exact ones count, and al
 Real Qwen/Docker limited-budget smoke: 263A completed with 7 prepared tests and 339A with 8; zero invalid, six coverage levels in each, correct-solution replay and intentionally wrong solution detection, independent oracle comparisons, trace, tutoring and timing. Matrix mutation resolution was 0/7 for 263A and no confirmed pairs for 339A in this small-budget run; do not interpret smoke success as full mutation coverage. Neither had a verified witness fix; 339A reached the injected line, 263A did not. Live browser checks on both isolated stores: imported samples, legal boundary save, rejection of malformed input, reference approval 200, zero browser errors. Backend regression: 448 passed, existing Starlette deprecation warning. The cumulative corpus evidence is 17/20 across rounds, not a fresh 20-problem benchmark. Existing 71 archived tests in all three production packages revalidated twice using the pinned image; backup 29 files. Evidence in results/structured-domains-live/report.json, results/matrix-browser-live/report.json, results/expression-browser-live/report.json, results/structured-domains-full.log and results/structured-domains-compat.log. Reproduction: tools/verify_v3_corpus20.py and tools/verify_v3_structured_browser.py.
 
 Remaining source families: 110A exact integer bounds up to 10^18 (lossless browser JSON and numeric representation required), 116A row-count up to 1000 with cumulative occupancy and terminal balance, 977A positive final result after a bounded transition sequence. Keep these unsupported until exact declarative validation and construction are implemented. Diagnose complex algorithm/expression edits, matrix mutation coverage, complexity confidence, approved cross-problem knowledge and deferred UX-RECHECK separately. No publication or regeneration of existing user packages.
+
+## Catalog growth policy  operator request (2026-11-29)
+
+When testing real problems during engine development, retain successful candidates
+for the existing local catalog on port 8014 rather than discarding their packages.
+The operator requested publication only when the generated tests and other
+requirements are satisfactory. Never duplicate a source problem (normalize
+Codeforces ID, not just internal manifest ID), replace an existing published
+edition without explicit intent, or publish unsupported/partially prepared
+problems. Continue to use the existing owner-review and prepared-suite
+publication gates; do not treat this instruction as a claim that a manual review
+of any particular package already happened. Test-only review, knowledge/reuse
+rights and production publication are separate. Locally authored references must
+not be labeled accepted Codeforces submissions.
+
+Before publication, retain an immutable package and current-engine complete
+prepared suite; validate source constraints, sample and independent controls,
+generated input legality and independent expected outputs; require the standard
+publication readiness checks, all required coverage levels, no invalid saved
+inputs, a resolved mutation matrix with confirmed logic faults, and correct/
+deliberately wrong student replay. Record weaknesses (e.g. incomplete tutoring
+or complexity estimates) without claiming they are fixed. Keep source captures,
+references and test artifacts local. Do not publish them to GitHub. Use the
+existing review and publication flow, never the legacy bare-package publication
+shortcut as a substitute for a prepared suite.
+
+Current inventory: 6 visible problems, including four from the development
+corpus (4A, 71A, 231A, 282A). Thirteen additional corpus candidates have been
+staged locally in results/pilot-candidates, with unique IDs, original source
+provenance, independently authored references, checked controls, 35 legal-domain
+probes per candidate and invalid-input probes. The candidates are NOT approved,
+deep-prepared for publication, or published. Prior smoke artifacts were not
+retained as publishable bundles. Batch publication was not completed; no catalog
+entries were changed. The remaining unsupported problems (110A, 116A, 977A)
+stay excluded. The next catalog task is review and complete deep preparation of
+the staged candidates followed by ordinary prepared-suite publication, preserving
+the existing catalog.
