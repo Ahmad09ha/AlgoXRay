@@ -331,3 +331,50 @@ Verification design:
   browser projection, full feature migration, publication authority and
   semantic checker work remain open. A private completed artifact is not
   a catalog-ready problem.
+
+
+### CE-02c.1 verified release (2026-11-29)
+
+Real source fixture results, full private preparation with local Qwen and
+pinned Docker followed by persisted package/artifact reload and extended
+suite replay:
+
+| Source | Tests independently matched | Productive model steps | Model errors | Confirmed mutants | Unknown matrix pairs | Correct / faulty replay |
+|---|---:|---:|---:|---:|---:|---|
+| 230A | 12 | 3 | 0 | 1 | 0 | passed / mismatch |
+| 427A | 12 | 3 | 0 | 1 | 0 | passed / mismatch |
+| 474B | 12 | 3 | 0 | 1 | 0 | passed / mismatch |
+| 706B | 12 | 3 | 0 | 1 | 0 | passed / mismatch |
+
+All four completed with all six coverage levels. 48 independently matched
+materialized cases; 12 productive model steps. Mutation resolution is
+limited to the selected candidates and budget, not general correctness.
+The 706B archive occupied 31,959,364 bytes; checkpoint rewrites were costly.
+End-to-end elapsed times including saved replay were 62.7, 155.16, 118.22
+and 309.76 seconds. Retain all evidence, but investigate incremental
+content-addressed checkpoints and bounded serialization overhead in the
+preparation engine. The full suite initially had one timing-sensitive
+failure in test_benchmark_host_deadline_starts_after_guest_ready (startup_ms
+and elapsed_ms equal under concurrent workload); isolated rerun passed,
+and a subsequent complete run passed 495/495 without changing the test
+or isolation code. One existing Starlette warning. Wheel build passed.
+537/537 historical differential fingerprints matched; 165 archived tests
+in ten prepared packages replayed twice and 151 backup originals remained
+unchanged. Candidate 10b41b0 merged as be86364 after preserving both
+documentation histories in a documentation-only conflict. Engine revision
+12befbba333c7e98cf3de31b0d5e708d5a802af0da81f2eb1b9fe907f472515b.
+Original port 8014 restarted; both operator/student pages HTTP 200. Initial
+browser filter wait timed out; retry passed 100 transitions across nine
+tags, 13 catalog entries preserved. Live Bit++ correct/wrong smoke on
+saved extended suite passed. No native package was published, nor were
+reference rights/Accepted provenance or owner approval inferred.
+
+Private evidence: results/composed-lifecycle-live/report.json,
+composed-lifecycle-rerun.log, composed-lifecycle-differential.json,
+composed-lifecycle-compat.log and the saved artifact/replay files in the
+staging worktree. Next CE-02c.2: source-evidence review and browser
+projection before any public schema admission; then extend the unified
+grammar to remaining shape/constraint families. Private preparation
+and replay now work, but Constraint Engine and the overall ordered
+hardening roadmap remain partially delivered. No public catalog count
+increase or revised full public corpus count claimed.
