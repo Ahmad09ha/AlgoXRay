@@ -106,3 +106,40 @@ def test_sample_feedback_retry_and_draft_save_does_not_approve(monkeypatch,tmp_p
     # Arbitrary pending requirements remain blocked even with an owner confirmation.
     p["provenance"]["unresolved"].append("Unresolved cross-case semantics")
     assert c.post("/api/v4/packages/approve",headers=headers,json={"package":p,"owner_reviewed":True}).status_code==422
+
+
+def test_binary_repeated_rows_preserve_duplicates_and_full_count():
+    from algoxray.v4_draft_review import repeated_binary_rows_draft,sample_issues,resolve_semantic_review
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate
+    from algoxray.v4_intake import prepare_problem
+    statement=("Input\nThe first input line contains a single integer n (1\u2009\u2264\u2009n\u2009\u2264\u20091000) "
+               "\u2014 the number of problems in the contest. Then n lines contain three integers each, "
+               "each integer is either 0 or 1. If the first number in the line equals 1, then Petya is sure about the problem's solution, otherwise he isn't sure. "
+               "The second number shows Vasya's view on the solution, the third number shows Tonya's view. "
+               "The numbers on the lines are separated by spaces.\nOutput\nPrint a single integer.")
+    bad={**M,"schema_version":2,"statement":statement,"fields":[{"name":"flags","kind":"ints","min":0,"max":1,"length":3,"unique":True}],"lines":[["flags"]],"repeat":{"min":1,"max":100}}
+    with pytest.raises(ValueError,match="Unique list"):validate_manifest(bad)
+    m,evidence=repeated_binary_rows_draft(statement,bad)
+    assert m["repeat"]=={"min":1,"max":1000}
+    validate_manifest(m)
+    samples=[{"stdin":"3\n1 1 0\n1 1 1\n1 0 0","stdout":"2"},{"stdin":"2\n1 0 0\n0 1 1","stdout":"1"}]
+    intake=prepare_problem("text",text=statement,samples=samples)["intake"]
+    assert not sample_issues(m,intake)
+    large="1000\n"+"1 1 1\n"*1000
+    assert serialize(m,parse_stdin(m,large))==large
+    for invalid in ("1001\n"+"1 1 1\n"*1001,"1\n1 2 1","1\n1 1","1\n1 1 1 0"):
+        with pytest.raises(ValueError):parse_stdin(m,invalid)
+    assert any(c["t"]==1000 for c in generate(m,2026,3))
+    review=review_draft(statement,m,evidence,[])
+    assert not review["uncited_attributes"]
+    p={"manifest":m,"intake":intake,"provenance":review["provenance"],"reference":"print(0)",
+       "controls":[{"case":parse_stdin(m,x["stdin"]),"expected":x["stdout"]} for x in samples]}
+    assert validate_package(resolve_semantic_review(p))
+    # Never erase an explicitly stated distinctness/cross-row restriction.
+    assert repeated_binary_rows_draft(statement.replace("\nOutput", " No two rows may be equal.\nOutput"),bad) is None
+    generic="Input The first line contains an integer q (1 <= q <= 100). Then q lines contain four integers each, each integer is either 0 or 1. Output Print a single integer."
+    other,_=repeated_binary_rows_draft(generic,bad)
+    validate_manifest(other)
+    assert serialize(other,parse_stdin(other,"2\n0 0 0 0\n1 1 1 1"))=="2\n0 0 0 0\n1 1 1 1\n"
+    oversized={**m,"fields":[{"name":"word","kind":"word","min":1,"max":100,"alphabet":"ab"}],"lines":[["word"]]}
+    with pytest.raises(ValueError,match="input size"):validate_manifest(oversized)

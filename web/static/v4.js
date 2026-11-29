@@ -8,7 +8,10 @@ async function api(path,body){
   if(detail.startsWith("Resolve unmatched constraint quotations"))detail="تعذر مطابقة القيود مع النص الأصلي. أعد تجهيز القيود أو راجع مصدرها: "+detail.split(": ").slice(1).join(": ");
   else if(detail.startsWith("Resolve draft constraints"))detail="توجد قيود غير محسومة. راجع تفاصيل المسودة وأعد تجهيز القيود قبل النشر.";
   else if(detail.startsWith("Draft does not match supplied input examples"))detail="القيود لا تطابق أمثلة المسألة: "+detail.split(": ").slice(1).join(": ");
-  else if(data.detail?.message==="Unsupported or invalid draft; review and edit manually")detail="تعذر تجهيز قيود صحيحة بعد إعادة المحاولة: "+(data.detail.reason||"راجع نص المسألة.");
+  else if(data.detail?.message==="Unsupported or invalid draft; review and edit manually"){
+    const reason=data.detail.reason||"راجع نص المسألة.";
+    detail="تعذر تجهيز قيود صحيحة بعد إعادة المحاولة: "+(reason.includes("Unique list length exceeds available values")?"قيد عدم تكرار عناصر القائمة يتعارض مع مجال القيم. راجع صيغة المسألة.":reason);
+  }
   const error=Error(detail);error.payload=data.detail;throw error}return data;
 }
 function msg(id,value){$(id).textContent=value}

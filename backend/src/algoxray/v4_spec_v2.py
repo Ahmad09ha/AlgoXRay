@@ -6,7 +6,7 @@ and arbitrary predicates are unsupported, not silently approximated.
 import random
 
 VERSION=2
-MAX_CASES=100
+MAX_CASES=1000
 FLAGS=("sorted","unique")
 ELEMENT_BOUNDS=("min_from","max_from")
 OPS={"le","lt","ge","gt","eq"}

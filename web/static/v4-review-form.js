@@ -27,7 +27,7 @@ window.AlgoXRayReviewForm=(()=>{
   }
   let c;
   if(m.repeat){
-   const t=integer();if(t<m.repeat.min||t>m.repeat.max||t>100)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
+   const t=integer();if(t<m.repeat.min||t>m.repeat.max||t>1000)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
    c={t,cases:Array.from({length:t},body)};
   }else c=body();
   if(i!==tokens.length)throw Error("توجد "+(tokens.length-i)+" قيمة إضافية بعد قراءة المدخل. راجع عدد الحالات وترتيب الحقول.");

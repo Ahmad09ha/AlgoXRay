@@ -33,6 +33,49 @@ def repeated_word_draft(statement, manifest):
     evidence.append({"field":"word","attribute":"alphabet","quote":alphabet_quote})
     return m,evidence
 
+def repeated_binary_rows_draft(statement, manifest):
+    """Recognize an explicit count of identical binary rows with a fixed arity.
+
+    No sample-only inference. Do not recognize additional input restrictions;
+    the ordinary model/owner review remains responsible for other grammars.
+    """
+    if manifest.get("schema_version") != 2:
+        return None
+    pattern = (r"\bInput\s+The first (?:input )?line contains (?:a single|an) integer "
+               r"([a-z][a-z0-9_]*)\s*\(\s*(\d+)\s*(?:<=|\u2264)\s*\1\s*(?:<=|\u2264)\s*(\d+)\s*\)"
+               r"(?:\s*[\u2014\u2013-]\s*the number of [^.\n]{1,100})?\.\s*"
+               r"Then \1 lines contain (two|three|four|five|six|seven|eight|[2-8]) integers each,\s*"
+               r"each integer is either (0) or (1)\.")
+    match = re.search(pattern, statement, re.I)
+    if not match:
+        return None
+    count, lo, hi, width, _, _ = match.groups()
+    # Permit only explicitly descriptive row semantics/spacing, never discard
+    # cross-row conditions or extra inputs. The supplied Team wording is one
+    # recognized prose form; the grammar also works for any fixed binary row.
+    end = re.search(r"\bOutput\b", statement[match.end():])
+    if end is None:
+        return None
+    tail = " ".join(statement[match.end():match.end()+end.start()].split())
+    spacing = "The numbers on the lines are separated by spaces."
+    description = re.fullmatch(
+        r"If the first number in the line equals 1, then [A-Za-z]+ is sure about the problem's solution, otherwise he isn't sure\. "
+        r"The second number shows [A-Za-z]+'s view on the solution, the third number shows [A-Za-z]+'s view\. "
+        + re.escape(spacing), tail)
+    if tail not in ("",spacing) and not description:
+        return None
+    words = {k:i for i,k in enumerate(("zero","one","two","three","four","five","six","seven","eight"))}
+    width = words[width.lower()] if width.lower() in words else int(width)
+    if description and width != 3:
+        return None
+    names = [f"value_{i+1}" for i in range(width)]
+    m = {**manifest,"fields":[{"name":name,"kind":"int","min":0,"max":1} for name in names],
+         "lines":[names],"repeat":{"min":int(lo),"max":int(hi)}}
+    m.pop("relations",None)
+    quote=statement[match.start(5):match.end(6)]
+    evidence=[{"field":name,"attribute":attr,"quote":quote} for name in names for attr in ("min","max")]
+    return m,evidence
+
 def sample_issues(manifest,intake):
     from .v4_contracts import parse_stdin
     issues=[]
