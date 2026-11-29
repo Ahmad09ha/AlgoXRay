@@ -70,7 +70,8 @@ run journeys, fix generic gaps, report.
 
 - [x] DE-01..DE-05 dynamic path (4/10 held-out journeys vs 1/10 drafts at baseline)
 - [x] G1 edges kind · [x] G2 consumers + probe · [~] G4 diagram (browser check pending)
-- [ ] 1.1 · [ ] 1.2 · [ ] 1.3 · [ ] 1.4 · [ ] 1.5
+- [~] 1.1 code done (`436c5cd`: schema, instructions, derived endpoint range, graph citations + review reminder, implied size guarantees); held-out graph statements measured in 1.5
+- [ ] 1.2 · [ ] 1.3 · [ ] 1.4 · [ ] 1.5
 - [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5
 - [ ] 3.1 · [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
 - [ ] 4.1 · [ ] 4.2
