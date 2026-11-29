@@ -38,6 +38,28 @@ async function request(path, body) {
 }
 
 const text = (id, value) => { by(id).textContent = value ?? ""; };
+const localModel = model => model.startsWith("qwen2.5-coder:");
+const searchKey = value => value.normalize("NFC").trim().toLowerCase();
+
+function filterProblems(preferred = by("problem").value) {
+  const term = searchKey(by("problem-search").value);
+  const tag = by("problem-tag").value;
+  const select = by("problem");
+  const previous = select.value;
+  const matches = problems.filter(problem =>
+    (!tag || problem.tags.some(label => searchKey(label) === tag)) &&
+    [problem.code, problem.title, problem.id, ...problem.tags].some(value => value && searchKey(value).includes(term))
+  );
+  select.replaceChildren(...matches.map(problem => {
+    const title = problem.code && !searchKey(problem.title).includes(searchKey(problem.code)) ?
+      problem.code + " · " + problem.title : problem.title;
+    return new Option(title, problem.id);
+  }));
+  if (matches.some(problem => problem.id === preferred)) select.value = preferred;
+  text("problem-count", matches.length + " من " + problems.length + " مسائل");
+  if (select.value !== previous || !select.value) showProblem();
+  setBusy(false);
+}
 
 function clearResult() {
   current = repair = selectedWitness = judgmentWitness = null;
@@ -50,15 +72,26 @@ function clearResult() {
 function showProblem() {
   clearResult();
   const problem = problems.find(item => item.id === by("problem").value);
+  const tags = by("selected-tags");
+  tags.replaceChildren();
+  tags.hidden = !problem?.tags.length;
+  by("problem-link").hidden = !problem?.url;
+  by("problem-format").hidden = true;
+  text("trust", "");
+  text("statement", problem?.statement ?? (problems.length ? "ما في مسائل مطابقة للبحث." : "ما في مسائل منشورة حاليًا."));
   if (!problem) return;
-  text("statement", problem.statement);
+  for (const tag of problem.tags) {
+    const item = document.createElement("li");
+    item.textContent = tag;
+    item.dir = "auto";
+    tags.append(item);
+  }
   const input = (problem.input_layout ?? []).map(row => row.join(" ")).join(" / ");
   const output = {float_tokens: "قيم عددية", tokens: "قيم مفصولة بمسافات",
     exact: "نص مطابق", unordered_tokens: "قيم بأي ترتيب"}[problem.output?.output];
   by("problem-format").hidden = !(input && output);
   text("format-input", input);
   text("format-output", output);
-  by("problem-link").hidden = !problem.url;
   if (problem.url) by("problem-link").href = problem.url;
   const trust = {
     development_reference: "مرجع تطويري مع عينات وضوابط معلومة",
@@ -69,11 +102,10 @@ function showProblem() {
 }
 
 function setBusy(busy) {
-  for (const id of ["problem", "student-source", "manual-input", "analyze", "source-upload", "trace-run", "candidate", "recheck"]) {
+  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "candidate", "recheck"]) {
     by(id).disabled = busy;
   }
-  by("analyze").disabled = busy || problems.length === 0;
-  by("problem").disabled = busy || problems.length === 0;
+  for (const id of ["problem", "analyze", "trace-run"]) by(id).disabled = busy || !by("problem").value;
   by("cancel").hidden = !busy;
   by("cancel").disabled = false;
 }
@@ -161,6 +193,7 @@ function render(data, mode) {
   showEvidenceLinks(data);
   shownHints = 0;
   showHints();
+  showModelHints(data.ai);
   by("repair-form").hidden = data.status !== "observed_mismatch";
   by("candidate").value = data.student_source || "";
   by("results").hidden = false;
@@ -325,6 +358,37 @@ function showHints() {
   by("next-hint").hidden = shownHints >= hints.length;
 }
 
+function showModelHints(ai) {
+  by("ai-hints").hidden = current?.status !== "observed_mismatch" || !ai;
+  const list = by("ai-hint-list");
+  list.replaceChildren();
+  if (!ai) return;
+  const status = ai.status === "ok" ? (ai.suggestions.length ? "" : "ما قدّم الموديل فرضية مرتبطة بالتتبّع.") :
+    "تعذّر الحصول على اقتراح من الموديل. التلميحات المبنية على الاختبار متاحة أعلاه.";
+  text("ai-hint-status", status);
+  for (const suggestion of ai.suggestions) {
+    const item = document.createElement("li");
+    item.append(suggestion.text + " ");
+    const events = selectedWitness?.trace?.events ?? [];
+    const position = events.findIndex(event => event.line === suggestion.line && suggestion.event_ids.includes(event.event_id));
+    const fallback = events.findIndex(event => suggestion.event_ids.includes(event.event_id));
+    if (position >= 0 || fallback >= 0) {
+      const eventPosition = position >= 0 ? position : fallback;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "شاهد التتبّع عند السطر " + events[eventPosition].line;
+      button.addEventListener("click", () => {
+        selectTab("trace");
+        by("step").value = eventPosition + 1;
+        showEvent();
+        by("step").focus();
+      });
+      item.append(button);
+    }
+    list.append(item);
+  }
+}
+
 async function start(mode, rechecking = false) {
   if (run) return;
   const problem = problems.find(item => item.id === by("problem").value);
@@ -344,6 +408,13 @@ async function start(mode, rechecking = false) {
     }
     body.original_stdin = current.original_witness?.stdin || null;
   } else {
+    body.model = by("hint-model").value;
+    body.cloud_consent = !localModel(body.model) && by("hint-cloud-consent").checked;
+    if (!localModel(body.model) && !body.cloud_consent) {
+      text("status", "وافق على الإرسال للموديل السحابي أو اختر موديلًا محليًا.");
+      by("hint-cloud-consent").focus();
+      return;
+    }
     clearResult();
   }
   run = body.analysis_id;
@@ -385,6 +456,13 @@ by("editor").addEventListener("submit", event => { event.preventDefault(); start
 by("repair-form").addEventListener("submit", event => { event.preventDefault(); start("trace", true); });
 by("trace-run").addEventListener("click", () => start("trace"));
 by("problem").addEventListener("change", showProblem);
+by("problem-search").addEventListener("input", () => filterProblems());
+by("problem-tag").addEventListener("change", () => filterProblems());
+by("hint-model").addEventListener("change", () => {
+  by("hint-cloud-consent").checked = false;
+  by("hint-cloud-label").hidden = localModel(by("hint-model").value);
+  if (!current) text("status", "");
+});
 const sourceEditor = by("student-source");
 function syncLineNumbers() {
   const lineCount = sourceEditor.value.split("\n").length;
@@ -473,11 +551,11 @@ window.addEventListener("resize", () => {
 
 request("").then(result => {
   problems = result;
-  for (const problem of problems) by("problem").append(new Option(problem.title, problem.id));
-  if (problems.some(problem => problem.id === "cf492b")) by("problem").value = "cf492b";
-  setBusy(false);
-  if (problems.length) showProblem();
-  else text("statement", "ما في مسائل منشورة حاليًا.");
+  const tags = new Map(problems.flatMap(problem => problem.tags.map(tag => [searchKey(tag), tag])));
+  for (const [key, tag] of [...tags].sort((a, b) => a[1].localeCompare(b[1]))) {
+    by("problem-tag").append(new Option(tag, key));
+  }
+  filterProblems("cf492b");
 }).catch(error => {
   text("statement", "تعذّر تحميل المسائل.");
   text("status", error.message);

@@ -6,8 +6,8 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css">
-  <script src="/static/v4-catalog.js" defer></script>
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=2">
+  <script src="/static/v4-catalog.js?rev=2" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -29,8 +29,14 @@
   </div>
   <section class="catalog-input" aria-label="تحليل حل">
     <aside class="panel problem">
+      <label for="problem-search">ابحث عن مسألة</label>
+      <input id="problem-search" type="search" dir="auto" placeholder="مثل 4A أو Watermelon" autocomplete="off" disabled>
+      <label for="problem-tag">التصنيف</label>
+      <select id="problem-tag" dir="auto" disabled><option value="">كل التاغات</option></select>
       <label for="problem">المسألة</label>
-      <select id="problem" dir="auto" aria-describedby="statement" disabled></select>
+      <select id="problem" dir="auto" aria-describedby="problem-count statement" disabled></select>
+      <small id="problem-count" role="status"></small>
+      <ul id="selected-tags" aria-label="تاغات المسألة" hidden></ul>
       <div class="problem-body">
         <p id="statement" aria-live="polite">عم نحمّل المسائل…</p>
         <dl id="problem-format" hidden>
@@ -56,6 +62,20 @@
           <textarea id="student-source" dir="ltr" rows="9" spellcheck="false" autocomplete="off" autocapitalize="off"
                     placeholder="# Paste your Python solution here"></textarea>
         </div>
+      </div>
+      <div class="catalog-model">
+        <label for="hint-model">موديل التلميحات</label>
+        <select id="hint-model" dir="auto" aria-describedby="hint-model-help">
+          <option value="qwen2.5-coder:7b">Qwen Coder 7B (محلي)</option>
+          <option value="qwen2.5-coder:3b">Qwen Coder 3B (محلي)</option>
+          <option value="qwen-cloud">Qwen Cloud (Alibaba)</option>
+          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Google)</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash (Google)</option>
+          <option value="inclusionai/ling-3.2-flash:free">Ling 3.2 Flash (OpenRouter)</option>
+          <option value="openai/gpt-oss-120b">GPT-OSS 120B (Groq)</option>
+        </select>
+        <small id="hint-model-help">يحلّل الموديل التتبّع عند وجود حالة فشل مؤكدة.</small>
+        <label id="hint-cloud-label" hidden><input id="hint-cloud-consent" type="checkbox"> أوافق على إرسال نص المسألة ومقتطفات الكود والأدلة اللازمة للمزود المختار.</label>
       </div>
       <details id="specific-input">
         <summary>تتبّع مدخل محدد</summary>
@@ -145,6 +165,11 @@
       <ol id="hint-list"></ol>
       <p id="no-hints">التلميحات تظهر عندما يتأكد شاهد فشل.</p>
       <button type="button" class="primary" id="next-hint">أظهر التلميح التالي</button>
+      <section id="ai-hints" hidden>
+        <h3>فرضيات الموديل للمراجعة</h3>
+        <p id="ai-hint-status"></p>
+        <ol id="ai-hint-list"></ol>
+      </section>
     </div>
     <div id="repair" role="tabpanel" aria-labelledby="tab-repair" hidden>
       <p id="repair-help">بعد اكتشاف حالة فشل، الصق الحل المعدّل لاختباره على الشاهد وحالات إضافية.</p>

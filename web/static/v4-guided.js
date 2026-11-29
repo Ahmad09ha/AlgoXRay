@@ -215,7 +215,8 @@
   desc("يتطلب مسألة معتمدة. اختر حقل الحجم وأحجاماً متعددة."),field("size-field"),field("size-values"),by("scaling-benchmark")
  ]);
  const taskHint=desc("");taskHint.id="ux-task-hint";
- const aiLabel=label("ai");for(const child of aiLabel.childNodes){if(child.nodeType===3)child.textContent=" مساعدة الذكاء الاصطناعي (اختياري)";}const diagnoseControls=append(node("div","ux-task-controls"),aiLabel);
+ const aiLabel=label("ai");
+ const modelControls=append(node("div","ux-model-controls"),label("model"),aiLabel,label("cloud-consent"));
  const independentControls=append(node("div","ux-task-controls"),stdin,sample);
  const performanceControls=append(node("div","ux-task-controls"),scale,profile);
  const fullButton=node("button","ux-primary");fullButton.id="ux-run-full";fullButton.type="button";
@@ -225,27 +226,30 @@
  const actionRow=append(node("div","ux-actions"),importButton,fullButton,run,observe,benchmark,cancel);
  const friendly=node("p","ux-status-message","");friendly.hidden=true;friendly.id="ux-friendly-status";friendly.setAttribute("role","status");
  const ch=codePanel.querySelector("h2"),editor=append(node("div","ux-editor-title"),node("span","","solution.py"),fileButton,sourceFile);
- trusted.classList.add("ux-field");aiLabel.classList.add("ux-field");
+ trusted.classList.add("ux-field");
  run.textContent="ابحث عن الخطأ";observe.textContent="ابدأ التتبع";benchmark.textContent="قس زمن التنفيذ";cancel.textContent="إلغاء";
- codePanel.replaceChildren(ch,taskHint,editor,source,trusted,diagnoseControls,independentControls,autoNote,fullConsent,actionRow,advanced,timing,performanceControls,friendly,status);
+ codePanel.replaceChildren(ch,taskHint,editor,source,trusted,modelControls,independentControls,autoNote,fullConsent,actionRow,advanced,timing,performanceControls,friendly,status);
  heading(codePanel,"الكود والتنفيذ");
  // Settings are available without presenting provider internals on the normal path.
  const settingItems=Array.from(settings.childNodes);
- const settingsWarning=node("p","ux-status-message");settingsWarning.hidden=true;settingsWarning.setAttribute("role","status");settingsWarning.dataset.tone="warning";
- const settingsDetails=disclosure("إعدادات الذكاء الاصطناعي والاتصال","ux-model-settings",[settingsWarning,...settingItems]);
+ const settingsDetails=disclosure("إعدادات الذكاء الاصطناعي والاتصال","ux-model-settings",settingItems);
  settings.classList.add("ux-settings");settings.replaceChildren(settingsDetails);
- for(const id of ["model","cloud-consent","ai"])by(id).addEventListener("change",()=>{settingsWarning.hidden=true});
- const tools=disclosure("إعدادات وأدوات إضافية","ux-tools",[diagnoseControls,advanced,timing,settings,modes]);
+ const tools=disclosure("إعدادات وأدوات إضافية","ux-tools",[advanced,timing,settings,modes]);
  const toolsPanel=append(node("section","panel ux-compact-tools"),tools);
  workspace.after(toolsPanel);
  // In the default view there is no separate task picker above the editor.
  intro.classList.add("ux-compact-intro");
- by("ai").addEventListener("change",()=>{if(by("ai").checked&&!by("model").value.startsWith("qwen2.5-coder:"))settingsDetails.open=true});
+ function allowSelectedModel(options){
+  if(!by("ai").checked||options.model.startsWith("qwen2.5-coder:")||options.cloud_consent)return true;
+  msg("status","وافق على الإرسال للموديل السحابي أو اختر موديلًا محليًا.");
+  by("cloud-consent").focus();
+  return false;
+ }
  function setMode(id){
   if(busy)return;
   mode=id;for(const b of modeButtons)b.setAttribute("aria-pressed",String(b.dataset.mode===id));
   const full=id==="full",diagnose=id==="diagnose",performance=id==="performance";
-  diagnoseControls.hidden=!(full||diagnose);advanced.hidden=!(full||diagnose);independentControls.hidden=full||diagnose;performanceControls.hidden=!performance;
+  modelControls.hidden=!(full||diagnose);advanced.hidden=!(full||diagnose);independentControls.hidden=full||diagnose;performanceControls.hidden=!performance;
   modes.classList.toggle("ux-show-full",!full);
   if(!full)tools.open=true;
   timing.hidden=diagnose;sample.hidden=performance;run.hidden=!diagnose;observe.hidden=id!=="understand";benchmark.hidden=!performance;
@@ -456,13 +460,12 @@
   const url=problemUrl.value.trim(),code=source.value;
   if(!url){msg("status","ألصق رابط مسألة Codeforces.");problemUrl.focus();return}
   if(!code.trim()){msg("status","ألصق كود Python أو حمّل ملفه.");source.focus();return}
+  const modelOptions=aiOptions();
+  if(!allowSelectedModel(modelOptions))return;
   beginFull("نتيجة اختبارات Codeforces","جارٍ استيراد المسألة وتشغيل حالات الاختبار المدعومة…");
-  const settings=aiOptions(),local=settings.model.startsWith("qwen2.5-coder:");
-  const allowCloud=by("ai").checked&&settings.cloud_consent;
-  const modelOptions=local||allowCloud?settings:{model:"qwen2.5-coder:7b",cloud_consent:false,use_cache:false};
   try{
    const data=await phase("codeforces_samples","/api/v4/codeforces/run",{url,source:code,trusted_local_source:true,
-    use_ai:true,...modelOptions,seconds:Number(by("timing-seconds").value)});
+    use_ai:by("ai").checked,...modelOptions,seconds:Number(by("timing-seconds").value)});
    if(!data)return;
    fullTitle.textContent=data.problem.statement.split("\n")[0];
    showRunReport(data);
@@ -529,7 +532,7 @@
    msg("status","تغيّر نص المسألة. اضغط «جهّز المسألة» لإنشاء مسودة مطابقة، ثم راجعها.");return
   }
   const modelOptions=aiOptions(),useAI=by("ai").checked;
-  if(useAI&&!modelOptions.model.startsWith("qwen2.5-coder:")&&!modelOptions.cloud_consent){settingsDetails.open=true;tools.open=true;settingsWarning.textContent="راجع موافقة إرسال البيانات إلى المزود السحابي أو اختر نموذجاً محلياً، ثم ارجع إلى الإدخال للتحليل.";settingsWarning.hidden=false;tabs?.select("advanced",true);msg("status",settingsWarning.textContent);return}
+  if(!allowSelectedModel(modelOptions))return;
   beginFull("نتيجة التحليل الشامل","جارٍ فحص المسألة…");
   try{
    if(fromDraft){

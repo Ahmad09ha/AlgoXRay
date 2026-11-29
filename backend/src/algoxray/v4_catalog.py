@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from .paths import ROOT
@@ -10,11 +11,24 @@ from .v4_contracts import digest, validate_package
 from .v4_run_report import sha
 
 
+# Keep the original package digests used by the development inventory.
+BUILTIN_TAGS = {"cf4a": ("math",), "cf492b": ("math", "sorting", "binary search")}
+CODEFORCES_PROBLEM = re.compile(r"/(?:problemset/problem/(\d+)/(\w+)|contest/(\d+)/problem/(\w+))/?", re.ASCII)
+
+
 def validate_catalog_metadata(package):
     value = package["catalog"]
     keys = {"version", "url", "reference_language", "reference_origin", "trust_basis", "visualization"}
-    if type(value) is not dict or set(value) != keys or type(value["version"]) is not int or value["version"] < 1:
+    if type(value) is not dict or not keys <= value.keys() <= keys | {"tags"} or type(value["version"]) is not int or value["version"] < 1:
         raise ValueError("Invalid catalog metadata or version")
+    tags = value.get("tags", [])
+    if type(tags) is not list or len(tags) > 16 or any(
+        type(tag) is not str or not 1 <= len(tag) <= 40 or tag != tag.strip() or not tag.isprintable()
+        for tag in tags
+    ):
+        raise ValueError("Tags must be a list of up to 16 trimmed labels, 1 to 40 characters each")
+    if len({normalize("NFC", tag).casefold() for tag in tags}) != len(tags):
+        raise ValueError("Tags must be unique")
     if value["reference_language"] != "python":
         raise ValueError("Only Python catalog references are supported")
     if value["trust_basis"] not in ("development_reference", "curator_supplied_reference", "accepted_reported_by_curator"):
@@ -43,7 +57,12 @@ def validate_catalog_metadata(package):
 
 def public_problem(package):
     manifest, meta = package["manifest"], package["catalog"]
-    return {"id": manifest["id"], "version": meta["version"], "key": digest(package),
+    url = urlsplit(meta["url"])
+    parts = CODEFORCES_PROBLEM.fullmatch(url.path) if url.hostname in ("codeforces.com", "www.codeforces.com") else None
+    code = "".join(part for part in parts.groups() if part).upper() if parts else None
+    builtin_tags = BUILTIN_TAGS.get(manifest["id"], ()) if meta["trust_basis"] == "development_reference" else ()
+    return {"id": manifest["id"], "code": code, "tags": list(meta.get("tags", builtin_tags)),
+            "version": meta["version"], "key": digest(package),
             "title": manifest["title"], "statement": manifest["statement"], "url": meta["url"],
             "trust_basis": meta["trust_basis"], "language": "python", "input_layout": manifest["lines"],
             "limits": manifest["fields"], "output": {key: manifest[key] for key in
@@ -177,6 +196,14 @@ def student_analysis(package, result):
         public["localization"] = result["evidence_localization"]
     if raw and result["status"] == "observed_mismatch":
         public["hints"] = _hints(package, public["witness"])
+    if report["parameters"].get("ai_requested"):
+        suggestions = [
+            _fields(item, ("text", "line", "event_ids"))
+            for item in result.get("hypotheses", [])
+            if item["status"] == "hypothesis" and not item.get("conflicting_claims")
+        ]
+        public["ai"] = {"model": report["parameters"]["model"],
+                        "status": result.get("ai_status", "not_needed"), "suggestions": suggestions}
     if raw or public.get("partial_observation") or public.get("detail"):
         public["visualization"] = package["catalog"]["visualization"]
     return public

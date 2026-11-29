@@ -8,9 +8,10 @@ from fastapi.testclient import TestClient
 
 from algoxray.v4_catalog import Catalog, student_analysis
 from algoxray.v4_checker import judge_output
-from algoxray.v4_contracts import PackageStore, digest, parse_stdin, serialize, smaller
+from algoxray.v4_contracts import PackageStore, digest, parse_stdin, serialize, smaller, validate_package
 from algoxray.v4_engine import analyze_package, review
 from algoxray.v4_isolation import GUEST
+from algoxray.v4_provider import DEFAULT_LOCAL_MODEL, ProviderError
 from algoxray.v4_test_plan import plan
 
 
@@ -109,7 +110,11 @@ def test_catalog_publish_disable_and_legacy_routes_keep_reference_private(monkey
     app.include_router(router_for(lambda request: None, "operator"))
     client = TestClient(app)
     headers = {"x-algoxray-token": "operator"}
-    package = {**lanterns, "catalog": {**lanterns["catalog"], "version": lanterns["catalog"]["version"] + 1}}
+    initial = client.get("/api/v4/catalog").json()
+    watermelon = next(row for row in initial if row["code"] == "4A")
+    assert watermelon["id"] == "cf4a" and watermelon["tags"] == ["math"]
+    package = {**lanterns, "catalog": {**lanterns["catalog"], "version": lanterns["catalog"]["version"] + 1,
+                                      "url": "https://codeforces.com/contest/492/problem/B", "tags": ["sorting", "حساب"]}}
     approval = client.post("/api/v4/packages/approve", headers=headers, json={"package": package, "owner_reviewed": True})
     assert approval.status_code == 200 and approval.json()["review"]["passed"]
     key = approval.json()["key"]
@@ -120,11 +125,60 @@ def test_catalog_publish_disable_and_legacy_routes_keep_reference_private(monkey
     assert client.post("/api/v4/analyze", headers=headers, json=legacy).status_code == 422
     assert client.post("/api/v4/profile", headers=headers, json=legacy).status_code == 422
     assert client.get("/api/v4/packages").json() == []
-    assert key in client.get("/api/v4/catalog").text
+    published = next(row for row in client.get("/api/v4/catalog").json() if row["key"] == key)
+    assert published["code"] == "492B" and published["tags"] == ["sorting", "حساب"]
     payload = {"package_key": key, "enabled": False}
     assert client.post("/api/v4/catalog/publish", headers=headers, json=payload).json()["status"] == "disabled"
     assert "cf492b" not in client.get("/api/v4/catalog").text
     assert (tmp_path / "packages" / f"{key}.json").is_file()
+
+
+@pytest.mark.parametrize("tags", ["math", [" math"], ["math", "MATH"], ["a\nb"], ["t" * 41]])
+def test_invalid_catalog_tags_are_rejected(lanterns, tags):
+    with pytest.raises(ValueError, match="Tags"):
+        validate_package({**lanterns, "catalog": {**lanterns["catalog"], "tags": tags}})
+
+
+def test_catalog_requests_local_model_and_preserves_witness_when_inference_fails(monkeypatch, tmp_path, lanterns):
+    from fastapi import FastAPI
+    from algoxray.v4_api import router_for
+    from algoxray.v4_gemini import provider_for
+
+    class LocalDiagnosis:
+        model = DEFAULT_LOCAL_MODEL
+        fail = False
+
+        def propose(self, task, context, schema):
+            assert task == "diagnosis"
+            assert json.dumps(lanterns["reference"]) not in json.dumps(context)
+            if self.fail:
+                raise ProviderError("local_model_unavailable")
+            event = context["events"][-1]
+            return {"hypotheses": [
+                {"text": "افحص القيم قبل الطباعة", "line": event["line"], "event_ids": [event["event_id"]]},
+                {"text": "unsupported", "line": 999, "event_ids": ["invented"]},
+            ]}
+
+    diagnosis = LocalDiagnosis()
+    monkeypatch.setenv("ALGOXRAY_V4_PACKAGE_STORE", str(tmp_path / "packages"))
+    monkeypatch.setattr("algoxray.v4_api.analyze_package", lambda *args, **kwargs: analyze_package(*args, run=local_guest, **kwargs))
+    monkeypatch.setattr("algoxray.v4_api.provider_for", lambda model, consent: diagnosis if model == DEFAULT_LOCAL_MODEL else provider_for(model, consent))
+    app = FastAPI()
+    app.include_router(router_for(lambda request: None, "operator"))
+    client = TestClient(app)
+    request = {"problem_id": "cf492b", "package_key": digest(lanterns), "source": DEFECT, "analysis_id": "a" * 32,
+               "mode": "trace", "stdin": "2 10\n1 3\n"}
+    path = "/api/v4/catalog/analyze"
+    assert client.post(path, json={**request, "model": "qwen-cloud"}).status_code == 403
+    result = client.post(path, json=request).json()
+    assert result["status"] == "observed_mismatch"
+    assert result["ai"]["model"] == DEFAULT_LOCAL_MODEL and result["ai"]["status"] == "ok"
+    assert [item["text"] for item in result["ai"]["suggestions"]] == ["افحص القيم قبل الطباعة"]
+    assert "ai_context" not in result
+    diagnosis.fail = True
+    fallback = client.post(path, json=request).json()
+    assert fallback["status"] == "observed_mismatch" and fallback["hints"] == result["hints"]
+    assert fallback["ai"]["status"] == "unavailable_or_invalid" and fallback["ai"]["suggestions"] == []
 
 
 def test_catalog_cancellation_keeps_worker_counts(lanterns):

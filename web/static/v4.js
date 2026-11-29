@@ -10,7 +10,7 @@ function msg(id,value){$(id).textContent=value}
 function aiOptions(){return {model:$("model").value,cloud_consent:$("cloud-consent").checked,use_cache:$("use-cache").checked&&$("model").value.startsWith("qwen2.5-coder:")}}
 async function refreshModels(){const h=await api("/api/v4/health");msg("health","Ollama: "+h.model.status+" · "+h.model.models.join(", ")+" | Gemini: "+(h.gemini.configured?"key configured":"key missing")+" | OpenRouter: "+(h.openrouter.configured?"key configured":"key missing")+" | Groq: "+(h.groq.configured?"key configured":"key missing"));msg("cache-state","Cache: "+h.cache.entries+"/"+h.cache.max_entries+" · "+h.cache.bytes+" bytes | Qwen Cloud: "+h.qwen_cloud.configuration_state);const q=({...h.gemini.budget,...h.openrouter.budget,...h.groq.budget,...h.qwen_cloud.budget})[$("model").value];msg("quota",q?"طلبات الموقع خلال آخر 24 ساعة: "+q.local_attempts_24h+"/"+q.local_cap_24h+" · آخر دقيقة: "+q.local_attempts_60s+"/"+q.local_cap_60s+" (ليست الحصة المتبقية لدى المزود)":"النموذج المحلي لا يستهلك حصة سحابية");}
 $("refresh-models").onclick=()=>refreshModels().catch(e=>msg("health",e.message));
-$("model").onchange=()=>{$("cloud-consent").checked=false;refreshModels().catch(e=>msg("health",e.message))};
+$("model").onchange=()=>{$("cloud-consent").checked=false;$("cloud-consent-label").hidden=$("model").value.startsWith("qwen2.5-coder:");refreshModels().catch(e=>msg("health",e.message))};
 
 function setBusy(value){busy=value;if(value){lastRunReport=null;$("run-report-panel").hidden=true}for(const id of ["session-seconds","analysis-case","run-report-import","prepare-replay","run-report-export","candidate","patch-reviewed","package","reviewed","trusted","packages","demo","generator","guided","spectrum","count","reduce-count","observe-run","plain-benchmark","scaling-benchmark","manual-stdin","manual-expected","sample-reviewed","sample-comparison","size-field","size-values","timing-repetitions","timing-seconds","prepare-statement","statement","statement-kind","manual-samples","draft-schema","problem-url","approve","run","draft","load","correct","mutant","propose","verify-patch","model","cloud-consent","import-problem","draft-reference","profile-run","source","profile-case","ai","clear-cache","use-cache","audit-reference"])$(id).disabled=value}
 async function packages(selected){const p=await api("/api/v4/packages");$("packages").replaceChildren();for(const x of p){const opt=document.createElement("option");opt.value=x.key;opt.textContent=x.manifest.title+" · "+x.key.slice(0,8);$("packages").append(opt)}if(selected)$("packages").value=selected;}
@@ -615,10 +615,13 @@ async function catalogMutation(enabled) {
    const p = JSON.parse($("package").value);
    const origin = $("catalog-origin").value.trim();
    if (!origin) throw Error("اكتب مصدر المرجع قبل النشر.");
+   const labels = $("catalog-tags").value.split(/[,،]/).map(value => value.trim()).filter(Boolean);
+   const tags = [...new Map(labels.map(tag => [tag.normalize("NFC").toLowerCase(), tag])).values()];
    p.catalog = {
     version: $("catalog-version").valueAsNumber, reference_language: "python", reference_origin: origin,
     trust_basis: $("catalog-accepted").checked ? "accepted_reported_by_curator" : "curator_supplied_reference",
-    url: $("catalog-url").value || $("problem-url").value || "", visualization: p.catalog?.visualization || "execution"
+    url: $("catalog-url").value || $("problem-url").value || "", visualization: p.catalog?.visualization || "execution",
+    tags
    };
    p.test_plan ??= {version: 1, patterns: {}};
    p.controls = p.controls.map(control => ({...control, origin: control.origin || "owner_reviewed"}));

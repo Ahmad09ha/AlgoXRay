@@ -7,7 +7,7 @@ from .paths import ROOT
 from .v4_contracts import PackageStore, parse_stdin, validate_package, validate_manifest
 from .v4_engine import review,analyze_package
 from .v4_catalog import Catalog, student_analysis
-from .v4_provider import OllamaProvider,model_health,ProviderError
+from .v4_provider import DEFAULT_LOCAL_MODEL,OllamaProvider,model_health,ProviderError
 from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
 from .v4_openrouter import status as openrouter_status
@@ -97,6 +97,11 @@ class CatalogRun(BaseModel):
     seed: int = Field(default=2026, ge=0, le=2**32-1)
     mode: Literal["search", "trace"] = "search"
     stdin: str | None = Field(default=None, max_length=16384)
+
+class CatalogAnalysis(CatalogRun):
+    model: str = Field(default=DEFAULT_LOCAL_MODEL, min_length=1, max_length=100)
+    cloud_consent: bool = False
+    use_ai: bool = True
 
 class CatalogRepair(CatalogRun):
     candidate: str = Field(min_length=1, max_length=32768)
@@ -197,14 +202,15 @@ def router_for(require_loopback,token):
             lock.release()
 
     @router.post("/catalog/analyze")
-    def analyze_catalog(body: CatalogRun, request: Request):
+    def analyze_catalog(body: CatalogAnalysis, request: Request):
         def analyze(package, cancel):
             if (body.stdin is None) != (body.mode == "search"):
                 raise ValueError("Search takes only source; trace requires an input")
             case = parse_stdin(package["manifest"], body.stdin) if body.stdin is not None else None
+            provider = select_provider(body.model, body.cloud_consent) if body.use_ai else None
             result = analyze_package(package, body.source, seed=body.seed, count=12, reduce_calls=16 if case is None else 0,
                                      case=case, generator="catalog", capture_example=True, cancel=cancel,
-                                     session_seconds=180, run_id=body.analysis_id)
+                                     provider=provider, session_seconds=180, run_id=body.analysis_id)
             return student_analysis(package, result)
         return catalog_operation(body, request, analyze)
 

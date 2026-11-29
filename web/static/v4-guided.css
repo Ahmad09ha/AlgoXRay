@@ -39,6 +39,8 @@ body.guided-workspace{background:var(--ux-bg);color:var(--ux-ink);font:15px/1.75
 .ux-description{font-size:13px;color:var(--ux-muted);line-height:1.7;margin:0 0 14px}
 .ux-field{display:block;margin:10px 0}
 .ux-field select,.ux-field input:not([type=checkbox]):not([type=range]){width:100%;margin-top:5px}
+.ux-model-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-block:10px}
+.ux-model-controls>#cloud-consent-label{flex-basis:100%}
 .guided-workspace label{font-size:13px;color:var(--ux-ink);max-width:100%}
 .guided-workspace input[type=checkbox]{accent-color:var(--ux-primary);width:16px;height:16px;vertical-align:middle;margin-inline-end:5px;flex:none}
 .guided-workspace input:not([type=checkbox]):not([type=range]):not([type=file]),.guided-workspace select,.guided-workspace textarea{border:1px solid #cbd6e5;border-radius:9px;background:#fff;color:var(--ux-ink);max-width:100%;padding:9px 11px;min-height:39px}
