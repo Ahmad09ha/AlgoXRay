@@ -57,3 +57,20 @@ This is a constraint/runtime smoke, not a strict publication pass. Record
 the 136A mutation limitation for the later mutation engine work. Neither
 problem was republished. Reference fixtures remain development-authored,
 not Codeforces Accepted submissions.
+
+### CE-01 release and post-deployment evidence
+
+Candidate a2653cd was merged into the canonical feature/deep-problem-preparation
+worktree. Current engine revision a5ebbb021b5af1722b22ad73a383288e0c7d45a71ea66f4642e64ac8e0cf29db.
+All 165 archived cases in ten prepared packages reproduced twice through the
+pinned Docker oracle; compatibility certificates are replay-only. 121 original
+backup files verified unchanged both before and after deployment. Operator
+and student pages HTTP 200 on original port 8014, all 13 catalog entries
+preserved with tags, actual Playwright filter regression 100/100 across nine
+tags, and live Bit++ deliberately wrong/correct submissions returned
+observed_mismatch/no_witness_found on the saved extended suite. No new
+publication or changes to existing package identity. The CE-01 release is
+deployed and observed; CE-02 remains open. No claim that the first engine,
+all 40 problems, or the research benchmark is complete. Next work begins
+with a compositional domain compiler and integration contract, not with
+a new problem-specific recognition rule.

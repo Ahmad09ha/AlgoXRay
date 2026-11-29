@@ -216,3 +216,8 @@ not assigned invented labels. Corpus staging requires nonempty source labels.
 24 local draft copies backfilled with original backups. Focused 26 tests,
 full backend 456 tests and wheel build passed. Source snapshot metadata only
 (no reference solutions, statements, or user data committed).
+
+
+## Ordered engine hardening
+
+See [engine hardening roadmap](AlgoXRay_Engine_Hardening_Roadmap.md). CE-01 common constraint runtime and prefix proof deployed on 8014 after 462 backend tests, 537 matching differential fingerprints and 165 archived oracle replays. Native compositional grammar CE-02 remains open; subsequent engine work must follow verified closure gates.
