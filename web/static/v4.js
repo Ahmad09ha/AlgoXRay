@@ -636,13 +636,7 @@ function catalogVisualSettings(existing) {
  return {visualization: kind, visual_config};
 }
 
-async function catalogMutation(enabled) {
- if (busy) return;
- setBusy(true);
- $("catalog-publish").disabled = $("catalog-disable").disabled = true;
- try {
-  let key = $("catalog-published").value;
-  if (enabled) {
+async function approveCatalogDraft() {
    const p = JSON.parse($("package").value);
    const origin = $("catalog-origin").value.trim();
    if (!origin) throw Error("اكتب مصدر المرجع قبل النشر.");
@@ -662,7 +656,17 @@ async function catalogMutation(enabled) {
     msg("approval", JSON.stringify(result.review, null, 2));
     throw Error("فشلت مراجعة المرجع على بعض الاختبارات المعلومة.");
    }
-   key = result.key;
+   return result.key;
+}
+
+async function catalogMutation(enabled) {
+ if (busy) return;
+ setBusy(true);
+ $("catalog-publish").disabled = $("catalog-disable").disabled = true;
+ try {
+  let key = $("catalog-published").value;
+  if (enabled) {
+   key = await approveCatalogDraft();
   }
   if (!key) throw Error("اختر النسخة التي تريد تعطيلها.");
   const result = await api("/api/v4/catalog/publish", {package_key: key, enabled});
@@ -677,3 +681,114 @@ async function catalogMutation(enabled) {
 }
 $("catalog-publish").addEventListener("click", () => catalogMutation(true));
 $("catalog-disable").addEventListener("click", () => catalogMutation(false));
+
+
+// Private preparation workspace. It never sends student source to the model,
+// and a finished job does not publish until the operator explicitly reviews it.
+(() => {
+ const panel = document.createElement("section");
+ panel.id = "catalog-preparation";
+ panel.className = "panel";
+ panel.innerHTML = `<h3>التحضير العميق للمسألة</h3>
+ <p>حل مرجعي مراجع، اختبارات موجهة للأخطاء، ونتائج محفوظة للطلاب. افتراضياً 10 دقائق كميزانية، وليست ضماناً للجاهزية.</p>
+ <div class="toolbar">
+ <button type="button" id="deep-prepare-start" class="ux-primary">جهّز المسألة الحالية</button>
+ <button type="button" id="deep-prepare-existing">جهّز المسألة المنشورة المحددة</button>
+ </div>
+ <details><summary>ميزانية التحضير (إعدادات متقدمة)</summary>
+ <label>الوقت بالثواني <input type="number" id="deep-seconds" value="600" min="1" max="3600"></label>
+ <label>أقصى تشغيلات <input type="number" id="deep-workers" value="256" min="1" max="2000"></label>
+ <label>أقصى اختبارات <input type="number" id="deep-cases" value="40" min="1" max="500"></label>
+ <label>نسخ معيبة محتملة <input type="number" id="deep-mutants" value="6" min="1" max="32"></label>
+ <label>خطوات الموديل <input type="number" id="deep-model-steps" value="8" min="1" max="100"></label>
+ </details>
+ <p id="deep-prepare-status" role="status" aria-live="polite">لم يبدأ التحضير.</p>
+ <p id="deep-prepare-revision" dir="ltr"></p>
+ <pre id="deep-prepare-quality" dir="ltr" hidden></pre>
+ <div class="toolbar"><button type="button" id="deep-prepare-cancel" disabled>إلغاء</button>
+ <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
+ <label><input type="checkbox" id="deep-prepare-reviewed"> راجعت جودة الحزمة وحدودها؛ النشر التجريبي لا يثبت صحة جميع الحلول.</label>
+ <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>`;
+ $("catalog-authoring").append(panel);
+ const memoryKey = "algoxray-preparation-job";
+ let job = null, timer = null, inFlight = false;
+ const active = () => job && ["queued", "running", "cancelling"].includes(job.status);
+ function options() {
+  for (const id of ["deep-seconds","deep-workers","deep-cases","deep-mutants","deep-model-steps"])
+   if (!$(id).checkValidity()) throw Error("راجع حدود ميزانية التحضير");
+  return {wall_seconds: $("deep-seconds").valueAsNumber, worker_calls: $("deep-workers").valueAsNumber,
+   cases: $("deep-cases").valueAsNumber, mutants: $("deep-mutants").valueAsNumber, model_steps: $("deep-model-steps").valueAsNumber};
+ }
+ function render(data) {
+  const changed = !job || job.job_id !== data.job_id || job.status !== data.status;
+  job = data;
+  if (changed) $("deep-prepare-reviewed").checked = false;
+  try { sessionStorage.setItem(memoryKey, job.job_id); } catch (_) {}
+  const labels = {queued:"بانتظار التنفيذ", running:"عم يتحضر", cancelling:"جاري الإلغاء", partial:"حزمة جزئية", completed:"انتهت خطوات التحضير؛ راجع الجودة", failed:"تعذر التحضير"};
+  msg("deep-prepare-status", (labels[job.status] || job.status) + " | اختبارات: " + job.tests +
+    " | تشغيلات: " + job.workers + " | خطوات AI: " + job.model_steps + (job.stop_reason ? " | " + job.stop_reason : ""));
+  msg("deep-prepare-revision", job.problem_id + " / " + job.package_key.slice(0,16));
+  $("deep-prepare-quality").hidden = !job.quality;
+  msg("deep-prepare-quality", job.quality ? JSON.stringify(job.quality,null,2) : "");
+  $("deep-prepare-start").disabled = !!active() || inFlight;
+  $("deep-prepare-existing").disabled = !!active() || inFlight;
+  $("deep-prepare-cancel").disabled = !active() || job.status === "cancelling";
+  $("deep-prepare-resume").disabled = !!active() || !job.resumable || inFlight;
+  $("deep-prepare-publish").disabled = job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight;
+ }
+ async function poll(id) {
+  clearTimeout(timer);
+  try {
+   if (!token) { timer = setTimeout(() => poll(id),1000); return; }
+   const data = await api("/api/v4/preparation/status", {job_id:id});
+   if (job && job.job_id !== id) return;
+   render(data);
+   if (active()) timer = setTimeout(() => poll(id),2000);
+  } catch(error) {
+   msg("deep-prepare-status", error.message);
+   // A lost network response is not evidence that the job failed.
+   if (active()) timer = setTimeout(() => poll(id),3000);
+  }
+ }
+ async function start(kind) {
+  if (inFlight || active() || busy) return;
+  inFlight = true;
+  if(job) render(job);
+  $("deep-prepare-start").disabled = $("deep-prepare-existing").disabled = true;
+  try {
+   let key, resume = null, seed = 2026;
+   if (kind === "resume") { key = job.package_key; resume = job.job_id; seed = job.seed; }
+   else if (kind === "existing") key = $("catalog-published").value;
+   else {
+    setBusy(true);
+    try { key = await approveCatalogDraft(); } finally { setBusy(false); }
+   }
+   if (!key) throw Error("اختر أو راجع مسألة أولاً");
+   const data = await api("/api/v4/preparation/start", {package_key:key,seed,...options(),...(resume?{resume_job:resume}:{})});
+   render(data);
+   poll(data.job_id);
+  } catch(error) { msg("deep-prepare-status", error.message); }
+  finally { inFlight = false; if(job) render(job); else $("deep-prepare-start").disabled = $("deep-prepare-existing").disabled = false; }
+ }
+ $("deep-prepare-start").addEventListener("click", () => start("draft"));
+ $("deep-prepare-existing").addEventListener("click", () => start("existing"));
+ $("deep-prepare-resume").addEventListener("click", () => start("resume"));
+ $("deep-prepare-cancel").addEventListener("click", async () => {
+  if (!active()) return;
+  try { render(await api("/api/v4/preparation/cancel",{job_id:job.job_id})); poll(job.job_id); }
+  catch(error) { msg("deep-prepare-status",error.message); }
+ });
+ $("deep-prepare-reviewed").addEventListener("change", () => {if(job) render(job);});
+ $("deep-prepare-publish").addEventListener("click", async () => {
+  if (!job || job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight) return;
+  inFlight = true;
+  $("deep-prepare-publish").disabled = true;
+  try {
+   const r = await api("/api/v4/preparation/publish",{job_id:job.job_id,owner_reviewed:true});
+   await publishedCatalog();
+   msg("deep-prepare-status","تم نشر حزمة بإصدار محدد: "+r.prepared_tests+" اختبار محفوظ.");
+  } catch(error) { msg("deep-prepare-status",error.message); }
+  finally { inFlight = false; $("deep-prepare-reviewed").checked=false; $("deep-prepare-publish").disabled=true; }
+ });
+ try { const id=sessionStorage.getItem(memoryKey); if(id && /^[a-f0-9]{32}$/.test(id)) poll(id); } catch(_) {}
+})();

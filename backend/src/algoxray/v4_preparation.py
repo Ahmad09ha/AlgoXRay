@@ -1,0 +1,705 @@
+"""Private, bounded preparation of reusable suites for reviewed V4 packages.
+
+Artifacts are local observations, never a grant of approval or a public verdict.
+Only the existing isolated executor and reviewed oracle may judge a case.
+"""
+import ast
+import copy
+import json
+import importlib.metadata
+import random
+import re
+import threading
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .v4_checker import judge_output
+from .v4_contracts import digest, parse_stdin, serialize, validate_package
+from .v4_engine import oracle
+from .v4_guidance import hypothesis_cases, case_schema
+from .v4_isolation import MAX_SOURCE, configured_image, execute_stdio
+from .v4_provider import OllamaProvider, ProviderError, bounded_propose, validated_result
+from .v4_run_report import sha
+from .v4_test_plan import LEVELS, construct, plan
+from . import v4_preparation_symbolic as symbolic
+
+VERSION = 1
+TOOLS = ("targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries", "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe")
+GENERATED_LEVELS = LEVELS[1:]
+SCOPE = "Finite prepared observations under the reviewed package; not proof of correctness or permission to publish."
+
+
+@dataclass(frozen=True)
+class PreparationLimits:
+    wall_seconds: int = 600
+    worker_calls: int = 256
+    cases: int = 40
+    mutants: int = 6
+    model_steps: int = 8
+    worker_seconds: float = 1.0
+
+    def validate(self):
+        for name, lo, hi in (("wall_seconds", 1, 3600), ("worker_calls", 1, 2000),
+                             ("cases", 1, 500), ("mutants", 1, 32), ("model_steps", 1, 100)):
+            value = getattr(self, name)
+            if type(value) is not int or not lo <= value <= hi:
+                raise ValueError("Invalid preparation limit: " + name)
+        if type(self.worker_seconds) not in (int, float) or not .05 <= self.worker_seconds <= 3:
+            raise ValueError("Invalid worker seconds")
+        return self
+
+
+class StopPreparation(RuntimeError):
+    pass
+
+
+def engine_revision():
+    base = Path(__file__).parent
+    # Bind cached judgments to the actual source of the execution, comparison,
+    # contracts, and preparation policy. Deliberately conservative invalidation.
+    return digest({p.name: sha(p.read_text(encoding="utf-8"))
+                   for p in sorted(base.glob("v4_*.py"))})
+
+
+def _image_id(image):
+    value = image if image is not None else configured_image()
+    if type(value) is not str or not re.fullmatch(r"sha256:[a-f0-9]{64}", value):
+        raise ValueError("Preparation requires a pinned worker image")
+    return value
+
+
+def _canonical(manifest, case):
+    stdin = serialize(manifest, case)
+    if parse_stdin(manifest, stdin) != case:
+        raise ValueError("Case does not round trip")
+    return stdin
+
+
+def mutation_candidates(source, limit):
+    """Single AST edits; candidates are not bugs until a legal witness is confirmed."""
+    tree = ast.parse(source)
+    replacements = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
+                    ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.And: ast.Or, ast.Or: ast.And,
+                    ast.Add: ast.Sub, ast.Sub: ast.Add}
+    nodes = list(ast.walk(tree))
+    output = []
+    seen = {sha(ast.unparse(tree))}
+    for index, node in enumerate(nodes):
+        if isinstance(node, ast.Compare):
+            edits = [("ops", i, op) for i, op in enumerate(node.ops)]
+        elif isinstance(node, (ast.BoolOp, ast.BinOp)):
+            edits = [("op", None, node.op)]
+        else:
+            continue
+        for attr, slot, old in edits:
+            new = replacements.get(type(old))
+            if new is None:
+                continue
+            altered = copy.deepcopy(tree)
+            target = list(ast.walk(altered))[index]
+            if slot is None:
+                setattr(target, attr, new())
+            else:
+                getattr(target, attr)[slot] = new()
+            try:
+                text = ast.unparse(altered) + "\n"
+                # Parse/compile only; never execute a generated program on the host.
+                compile(text, "<mutation-candidate>", "exec")
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+            identity = sha(text)
+            if identity in seen or len(text.encode("utf-8")) > MAX_SOURCE:
+                continue
+            seen.add(identity)
+            output.append({"id": identity, "source": text, "line": node.lineno,
+                           "change": type(old).__name__ + "_to_" + new.__name__,
+                           "status": "UNRESOLVED", "witness": None})
+            if len(output) >= limit:
+                return output
+    return output
+
+
+class Session:
+    def __init__(self, limits, image, run, cancel):
+        self.limits = limits.validate()
+        self.image = _image_id(image)
+        self.run = run
+        self.cancel = cancel if cancel is not None else threading.Event()
+        self.started = time.monotonic()
+        self.calls = []
+        self.revision = engine_revision()
+
+    def check(self, worker=False):
+        if self.cancel.is_set():
+            raise StopPreparation("cancelled")
+        if self.remaining() <= 0:
+            raise StopPreparation("wall_budget")
+        if worker and len(self.calls) >= self.limits.worker_calls:
+            raise StopPreparation("worker_budget")
+
+    def remaining(self):
+        return self.limits.wall_seconds - (time.monotonic() - self.started)
+
+    def execute(self, source, stdin, trace_limit=0):
+        self.check(worker=True)
+        started = time.monotonic()
+        row = {"source_sha256": sha(source), "input_sha256": sha(stdin)}
+        self.calls.append(row)
+        try:
+            result = self.run(source, stdin, trace_limit=0, mode="benchmark_uninstrumented",
+                              seconds=self.limits.worker_seconds, image=self.image, cancel=self.cancel)
+            row.update(status=result.get("status"), image_id=result.get("image_id"),
+                       cleanup_confirmed=result.get("cleanup_confirmed"),
+                       output_sha256=sha(result["stdout"]) if isinstance(result.get("stdout"), str) else None)
+            if result.get("status") == "cancelled":
+                raise StopPreparation("cancelled")
+            if result.get("image_id") != self.image or result.get("cleanup_confirmed") is not True:
+                raise StopPreparation("worker_evidence_unavailable")
+            if result.get("source_sha256") != row["source_sha256"] or result.get("input_sha256") != row["input_sha256"]:
+                raise StopPreparation("worker_identity_mismatch")
+            if result.get("status") == "infrastructure_error":
+                raise StopPreparation("worker_infrastructure_error")
+            return result
+        except StopPreparation:
+            raise
+        except Exception:
+            row["status"] = "worker_call_failed"
+            raise StopPreparation("worker_call_failed") from None
+        finally:
+            row["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
+
+
+def _case_summary(row):
+    # The actual materialized input remains in the evidence store; long lists
+    # should not consume the local model context or invite copying a prefix as a full input.
+    if len(row["stdin"].encode("utf-8")) <= 320:
+        return {"case": row["case"], "level": row["level"]}
+    def summarize(value):
+        if isinstance(value, list):
+            return {"length": len(value), "prefix": [summarize(x) for x in value[:3]]}
+        if isinstance(value, dict):
+            return {k: summarize(v) for k, v in value.items()}
+        if isinstance(value, str) and len(value) > 64:
+            return {"length": len(value), "prefix": value[:32]}
+        return value
+    return {"case_summary_not_a_valid_input": summarize(row["case"]), "level": row["level"],
+            "input_sha256": row["id"]}
+
+
+def _decision_schema(targets, tools=TOOLS):
+    return {"type": "object", "additionalProperties": False,
+            "properties": {"tool": {"type": "string", "enum": list(tools)},
+                           "target": {"type": "string", "enum": targets},
+                           "reason": {"type": "string", "minLength": 1, "maxLength": 240},
+                           "level": {"type": "string", "enum": list(GENERATED_LEVELS)},
+                           "case": {"type": "object"}},
+            "required": ["tool", "target", "reason"]}
+
+
+def _model_candidates(package, decision, rng):
+    manifest = package["manifest"]
+    tool = decision["tool"]
+    seed = rng.getrandbits(32)
+    if tool == "targeted_case":
+        if "case" not in decision or "level" in decision:
+            raise ValueError("targeted_case requires only case")
+        _canonical(manifest, decision["case"])
+        yield decision["case"], "varied", seed
+    elif tool == "boundary":
+        if "case" in decision or "level" not in decision:
+            raise ValueError("boundary requires only level")
+        level = decision["level"]
+        yield construct(manifest, seed, level), level, seed
+    elif tool == "hypothesis":
+        if "case" in decision or "level" in decision:
+            raise ValueError("hypothesis has no case/level arguments")
+        for case in hypothesis_cases(manifest, seed, 3):
+            yield case, "varied", seed
+    elif tool == "literal_boundaries":
+        if "case" in decision or "level" in decision:
+            raise ValueError("literal_boundaries has no case/level arguments")
+        fields = manifest["fields"]
+        if "repeat" in manifest or len(fields) != 1 or fields[0]["kind"] != "int":
+            raise ValueError("Literal boundary strategy supports one scalar integer")
+        field = fields[0]
+        values = []
+        for node in ast.walk(ast.parse(package["reference"])):
+            if isinstance(node, ast.Constant) and type(node.value) is int:
+                for value in (node.value - 1, node.value, node.value + 1):
+                    if field["min"] <= value <= field["max"] and value not in values:
+                        values.append(value)
+        for value in values[:8]:
+            yield {field["name"]: value}, "near_limits", seed
+    elif tool == "pattern":
+        if "case" in decision or "level" in decision:
+            raise ValueError("pattern has no case/level arguments")
+        patterns = package["test_plan"]["patterns"]
+        if not patterns:
+            raise ValueError("No reviewed list patterns")
+        yield construct(manifest, seed, "varied", patterns), "varied", seed
+
+
+def _ask(provider, task, data, schema, session):
+    session.check()
+    response = bounded_propose(provider, task, data, schema, cancel=session.cancel,
+                               deadline=min(105, session.remaining()))
+    session.check()
+    return validated_result(response, schema)
+
+
+def _fill_decision(provider, decision, data, manifest, session):
+    # Tool choice and typed arguments are separate calls when the model omits
+    # them. A valid tool choice is never an executable host command.
+    if decision["tool"] == "targeted_case" and "case" not in decision:
+        schema = {"type": "object", "additionalProperties": False,
+                  "properties": {"case": case_schema(manifest)}, "required": ["case"]}
+        response = _ask(provider, "preparation_case", {**data, "decision": decision,
+                        "instruction": "Return one concrete legal case matching the schema. Do not return a tool or an expected output."}, schema, session)
+        decision = {**decision, "case": response["case"]}
+    if decision["tool"] == "boundary" and "level" not in decision:
+        schema = {"type": "object", "properties": {"level": {"type": "string", "enum": list(GENERATED_LEVELS)}},
+                  "required": ["level"], "additionalProperties": False}
+        response = _ask(provider, "preparation_case", {**data, "decision": decision}, schema, session)
+        decision = {**decision, "level": response["level"]}
+    return decision
+
+
+def _semantic_mutant(provider, data, decision, source, candidates, session):
+    lines = source.splitlines(keepends=True)
+    schema = {"type": "object", "additionalProperties": False,
+              "properties": {"line": {"type": "integer", "minimum": 1, "maximum": len(lines)},
+                             "replacement": {"type": "string", "minLength": 1, "maxLength": 512},
+                             "reason": {"type": "string", "minLength": 1, "maxLength": 240}},
+              "required": ["line", "replacement", "reason"]}
+    proposal = _ask(provider, "preparation_mutant",
+                    {**data, "decision": decision, "numbered_reference": [f"{i+1}: {line.rstrip()}" for i, line in enumerate(lines)],
+                     "instruction": "Propose one plausible wrong logical edit to one reference line, with its original indentation; no new import or extra lines."}, schema, session)
+    replacement = proposal["replacement"]
+    if "\n" in replacement or "\r" in replacement:
+        raise ValueError("Mutation must replace exactly one line")
+    index = proposal["line"] - 1
+    altered = lines[:]
+    altered[index] = replacement + ("\n" if lines[index].endswith("\n") else "")
+    text = "".join(altered)
+    if len(text.encode("utf-8")) > MAX_SOURCE or text == source:
+        raise ValueError("Mutation unchanged or too large")
+    old_ast, new_ast = ast.parse(source), ast.parse(text)
+    imports = lambda tree: [ast.dump(n, include_attributes=False) for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    if imports(old_ast) != imports(new_ast) or ast.dump(old_ast) == ast.dump(new_ast):
+        raise ValueError("Mutation must change logic without changing imports")
+    compile(text, "<semantic-mutation>", "exec")
+    identity = sha(text)
+    if identity in {m["id"] for m in candidates}:
+        raise ValueError("Duplicate mutation")
+    return {"id": identity, "source": text, "line": proposal["line"], "change": "model_single_line",
+            "hypothesis": proposal["reason"], "status": "UNRESOLVED", "witness": None}
+
+
+def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
+            run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None):
+    """Build a private archive. Model actions are proposals with observed outcomes."""
+    validate_package(package)
+    if "catalog" not in package or "test_plan" not in package:
+        raise ValueError("Preparation requires a reviewed catalog package")
+    if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+        raise ValueError("Invalid seed")
+    session = Session(limits, image, run, cancel)
+    rng = random.Random(seed)
+    manifest = package["manifest"]
+    reference = package["reference"]
+    rows, decisions, matrix, relations = [], [], [], []
+    seen = set()
+    stats = {"invalid": 0, "duplicate": 0}
+    candidates = mutation_candidates(reference, max(1, limits.mutants - 2))
+    mandatory = {sha(_canonical(manifest, row["case"]))
+                 for row in [*package["controls"], *package["test_plan"].get("fixed", [])]}
+    if limits.cases < len(mandatory):
+        raise ValueError("Case budget smaller than mandatory saved tests")
+    stop = "planned_steps_finished"
+    model_errors = 0
+    model_successes = 0
+    prior_workers = []
+    if resume is not None:
+        validate_artifact(package, resume, session.image, allow_partial=True)
+        if resume["stop_reason"] in ("oracle_unavailable", "reference_not_stable", "environment_changed"):
+            raise ValueError("Resolve the oracle or environment conflict before restarting")
+        if len(resume["tests"]) > limits.cases or len(resume["mutants"]) > limits.mutants:
+            raise ValueError("New limits are smaller than the checkpoint")
+        if resume["seed"] != seed:
+            raise ValueError("Resume must retain the same seed")
+        rows = copy.deepcopy(resume["tests"])
+        decisions = copy.deepcopy(resume["decisions"])
+        matrix = copy.deepcopy(resume["observations"])
+        relations = copy.deepcopy(resume.get("relations", []))
+        candidates = copy.deepcopy(resume["mutants"])
+        prior_workers = copy.deepcopy(resume["workers"])
+        seen = {r["id"] for r in rows}
+        stats = {k: resume["quality"][k] for k in stats}
+        model_successes = resume["quality"]["model_successes"]
+        model_errors = resume["quality"]["model_errors"]
+        rng = random.Random(seed ^ len(decisions) ^ len(prior_workers))
+
+    def snapshot(reason, finished=False):
+        core = {r["id"] for r in rows if r["mandatory"]}
+        for level in LEVELS:
+            first = next((r for r in rows if r["level"] == level), None)
+            if first:
+                core.add(first["id"])
+        core.update(m["witness"] for m in candidates if m["witness"] is not None)
+        core.update(test for rel in relations for test in (rel["source_test"], rel["followup_test"]))
+        return {
+            "version": VERSION, "package_sha256": digest(package), "problem_id": manifest["id"],
+            "engine_revision": session.revision, "image_id": session.image, "seed": seed,
+            "limits": asdict(limits), "model": getattr(provider, "model", None),
+            "tool_versions": {"hypothesis": importlib.metadata.version("hypothesis"),
+                              "z3": __import__("z3").get_version_string() if symbolic.available() else None},
+            "status": "completed" if finished and reason == "planned_steps_finished" and model_successes and mandatory <= seen else "partial",
+            "stop_reason": reason, "scope": SCOPE, "tests": rows,
+            "core": [r["id"] for r in rows if r["id"] in core], "extended": [r["id"] for r in rows],
+            "mutants": candidates, "observations": matrix, "decisions": decisions,
+            "relations": relations,
+            "workers": prior_workers + session.calls,
+            "quality": {**stats, "mandatory_complete": mandatory <= seen,
+                        "levels": {level: sum(r["level"] == level for r in rows) for level in LEVELS},
+                        "model_successes": model_successes, "model_errors": model_errors,
+                        "confirmed_wrong_answer_mutants": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
+                        "unresolved_mutants": sum(m["status"] == "UNRESOLVED" for m in candidates),
+                        "relation_candidates": len(relations),
+                        "matrix_scope": "sparse; unobserved pairs are unknown",
+                        "publication": "not_evaluated"},
+        }
+
+    def save_checkpoint():
+        if checkpoint is not None:
+            checkpoint(snapshot("running_checkpoint"))
+
+    def probe(row, mutant):
+        session.check()
+        if mutant["status"] != "UNRESOLVED":
+            return
+        if any(o["test_id"] == row["id"] and o["mutant_id"] == mutant["id"] and o["outcome"] == "match" for o in matrix):
+            return
+        actual = session.execute(mutant["source"], row["stdin"])
+        status = actual.get("status")
+        if status == "ok":
+            status = {"accepted": "match", "rejected": "wrong_answer",
+                      "unavailable": "inconclusive"}[judge_output(package, row["case"], actual.get("stdout"), row["expected"])["status"]]
+        obs = {"test_id": row["id"], "mutant_id": mutant["id"], "outcome": status}
+        matrix.append(obs)
+        if status == "wrong_answer":
+            confirmation = session.execute(mutant["source"], row["stdin"])
+            confirmed = confirmation.get("status") == "ok" and confirmation.get("stdout") == actual.get("stdout")
+            obs["reproduced"] = confirmed
+            if confirmed:
+                mutant.update(status="KILLED_WRONG_ANSWER", witness=row["id"])
+                obs["actual"] = actual["stdout"]
+
+    def add(case, origin, level, strategy, seed=None, preferred_target=None):
+        session.check()
+        try:
+            stdin = _canonical(manifest, case)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            stats["invalid"] += 1
+            return "invalid"
+        key = sha(stdin)
+        if key in seen:
+            stats["duplicate"] += 1
+            return "duplicate"
+        if len(rows) >= limits.cases:
+            raise StopPreparation("case_budget")
+        # Repeat complete oracle (including known controls and alternative reference).
+        first = oracle(package, stdin, session.execute, case=case)
+        if first.get("status") != "ok":
+            raise StopPreparation("oracle_unavailable")
+        second = oracle(package, stdin, session.execute, case=case)
+        if second.get("status") != "ok":
+            raise StopPreparation("oracle_unavailable")
+        expected = first.get("stdout")
+        if not isinstance(expected, str) or expected != second.get("stdout"):
+            raise StopPreparation("reference_not_stable")
+        if judge_output(package, case, expected, expected)["status"] != "accepted":
+            raise StopPreparation("oracle_unavailable")
+        row = {"id": key, "case": case, "stdin": stdin, "expected": expected,
+               "origin": origin, "level": level, "strategy": strategy, "seed": seed,
+               "mandatory": key in mandatory, "reference_repetitions": 2}
+        rows.append(row)
+        seen.add(key)
+        save_checkpoint()
+        # Already killed candidates are skipped. Missing matrix entries are unknown.
+        survivors = sorted((m for m in candidates if m["status"] == "UNRESOLVED"),
+                           key=lambda m: m["id"] != preferred_target)
+        for mutant in survivors:
+            probe(row, mutant)
+        save_checkpoint()
+        return "accepted"
+
+    try:
+        save_checkpoint()
+        # A checkpoint may have stopped between validating a test and probing
+        # all candidates. Resume only the missing/undecided pairs.
+        if resume is not None:
+            for row in rows:
+                for mutant in candidates:
+                    probe(row, mutant)
+            save_checkpoint()
+        # Mandatory controls and fixed tests, then one round of each boundary level.
+        for proposal in plan(package, seed, len(GENERATED_LEVELS), "catalog"):
+            add(proposal["case"], proposal["origin"], proposal["level"], proposal["strategy"], proposal.get("seed"))
+        # Real tool selection is driven by the local model, not a fixed sequence
+        # of all tools. The deterministic warm-up protects known controls.
+        if provider is None:
+            stop = "local_model_not_requested"
+        else:
+            for index in range(limits.model_steps):
+                session.check()
+                alive = [m for m in candidates if m["status"] == "UNRESOLVED"]
+                targets = ["general", *[m["id"] for m in alive]]
+                available = ["targeted_case", "boundary", "hypothesis"]
+                if package["test_plan"]["patterns"]:
+                    available.append("pattern")
+                if symbolic.scalar_field(package):
+                    available.append("literal_boundaries")
+                    if symbolic.available():
+                        available.append("symbolic_predicate")
+                if len(candidates) < limits.mutants:
+                    available.append("semantic_mutation")
+                if alive and manifest.get("schema_version") == 2:
+                    available.append("hypothesis_target")
+                if "repeat" not in manifest and "checker" not in package and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]):
+                    available.append("metamorphic_probe")
+                # Keep the model in control, but avoid repeatedly choosing an
+                # exhausted strategy for the same target if alternatives exist.
+                recent = [r for r in decisions[-3:] if r.get("status") == "rejected_or_unavailable" or
+                          (r.get("status") == "executed" and not r.get("new_tests") and not r.get("new_kills"))]
+                discouraged = {r.get("decision", {}).get("tool") for r in recent}
+                alternatives = [tool for tool in available if tool not in discouraged]
+                available = alternatives or available
+                schema = _decision_schema(targets, available)
+                record = {"step": len(decisions) + 1, "before_tests": len(rows),
+                          "before_killed": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
+                          "available_targets": targets, "available_tools": available}
+                decisions.append(record)
+                data = {"manifest": manifest, "reference": reference,
+                        "survivors": [{k: m[k] for k in ("id", "line", "change")} for m in alive],
+                        "observed_cases": [_case_summary(r) for r in rows[-8:]],
+                        "patterns_available": bool(package["test_plan"]["patterns"]),
+                        "mutant_slots": limits.mutants - len(candidates), "allowed_tools": available,
+                        "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
+                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar branch predicates. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
+                started = time.monotonic()
+                try:
+                    proposal = _ask(provider, "preparation_plan", data, schema, session)
+                    record["decision"] = proposal
+                    proposal = _fill_decision(provider, proposal, data, manifest, session)
+                    record["decision"] = proposal
+                    record["outcomes"] = []
+                    if proposal["tool"] == "semantic_mutation":
+                        if len(candidates) >= limits.mutants:
+                            raise ValueError("Mutation candidate budget exhausted")
+                        mutant = _semantic_mutant(provider, data, proposal, reference, candidates, session)
+                        candidates.append(mutant)
+                        record["mutant_id"] = mutant["id"]
+                        save_checkpoint()
+                        for row in rows:
+                            probe(row, mutant)
+                            if mutant["status"] != "UNRESOLVED":
+                                break
+                        record["outcomes"].append(mutant["status"])
+                    elif proposal["tool"] == "hypothesis_target":
+                        from hypothesis import find, settings, Phase
+                        from hypothesis.errors import NoSuchExample, Unsatisfiable
+                        from .v4_spec_v2 import strategy
+                        target = next((m for m in alive if m["id"] == proposal["target"]), None)
+                        if target is None:
+                            raise ValueError("A surviving mutation target is required")
+                        def violates(case):
+                            add(case, "model_guided", "varied", "hypothesis_target", preferred_target=target["id"])
+                            return target["witness"] == sha(_canonical(manifest, case))
+                        try:
+                            found = find(strategy(manifest), violates, settings=settings(max_examples=12,
+                                         database=None, deadline=None, phases=(Phase.generate,)), random=rng)
+                            record["outcomes"].append({"witness": sha(_canonical(manifest, found))})
+                        except (NoSuchExample, Unsatisfiable):
+                            record["outcomes"].append("no_witness_in_budget")
+                    elif proposal["tool"] == "symbolic_predicate":
+                        generated = symbolic.proposals(package, [r["case"] for r in rows])
+                        for target in generated:
+                            outcome = add(target["case"], "model_guided", "near_limits",
+                                          "symbolic_predicate", preferred_target=proposal["target"])
+                            record["outcomes"].append({**target, "outcome": outcome})
+                    elif proposal["tool"] == "metamorphic_probe":
+                        # Reordering is a hypothesis only. Both inputs receive
+                        # independent verified oracle results; only the normal
+                        # reviewed oracle may judge a student's output.
+                        fields = [f for f in manifest["fields"] if f["kind"] == "ints" and not f.get("sorted")]
+                        selected = None
+                        for row in reversed(rows):
+                            for field in fields:
+                                name = field["name"]
+                                values = row["case"][name]
+                                transformed = {**row["case"], name: list(reversed(values))}
+                                if transformed == row["case"]:
+                                    continue
+                                try:
+                                    follow = sha(_canonical(manifest, transformed))
+                                except ValueError:
+                                    continue
+                                if any(rel["source_test"] == row["id"] and rel["followup_test"] == follow for rel in relations):
+                                    continue
+                                selected = row, transformed, follow, name
+                                break
+                            if selected:
+                                break
+                        if selected is None:
+                            raise ValueError("No new legal list reordering")
+                        row, transformed, follow, field = selected
+                        outcome = add(transformed, "model_guided", "varied", "metamorphic_probe", preferred_target=proposal["target"])
+                        target_row = next((r for r in rows if r["id"] == follow), None)
+                        if target_row is None:
+                            raise ValueError("Follow-up not validated")
+                        observed = judge_output(package, transformed, target_row["expected"], row["expected"])["status"]
+                        relation = {"kind": "reverse_list_output_invariant", "field": field, "source_test": row["id"],
+                                    "followup_test": follow, "reference_observation": observed,
+                                    "authority": "unreviewed_candidate", "student_verdict_allowed": False}
+                        relations.append(relation)
+                        record["outcomes"].append({**relation, "outcome": outcome})
+                    else:
+                        generated = list(_model_candidates(package, proposal, rng))
+                        for case, level, case_seed in generated:
+                            outcome = add(case, "model_guided", level, proposal["tool"], case_seed, proposal["target"])
+                            record["outcomes"].append(outcome)
+                    model_successes += 1
+                    record["status"] = "executed"
+                except (ProviderError, ValueError, TypeError, KeyError, SyntaxError, RecursionError) as exc:
+                    model_errors += 1
+                    record.update(status="rejected_or_unavailable", detail=(str(exc) or type(exc).__name__)[:120])
+                    # Avoid repeatedly calling a demonstrably unavailable provider.
+                    if isinstance(exc, ProviderError) and str(exc) in ("local_model_unavailable", "model_busy", "inference_deadline", "inference_cancelled"):
+                        stop = "local_model_unavailable"
+                        break
+                finally:
+                    record.update(elapsed_ms=round((time.monotonic() - started) * 1000, 3),
+                                  new_tests=len(rows) - record["before_tests"],
+                                  new_kills=sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates) - record["before_killed"])
+                    save_checkpoint()
+    except StopPreparation as exc:
+        stop = str(exc)
+
+    if stop == "planned_steps_finished" and not model_successes:
+        stop = "model_no_valid_actions"
+    if engine_revision() != session.revision:
+        stop = "environment_changed"
+    return snapshot(stop, finished=True)
+
+
+def validate_artifact(package, artifact, image, *, allow_partial=False):
+    validate_package(package)
+    if artifact.get("version") != VERSION or artifact.get("package_sha256") != digest(package):
+        raise ValueError("Prepared artifact does not match package")
+    if artifact.get("engine_revision") != engine_revision() or artifact.get("image_id") != _image_id(image):
+        raise ValueError("Prepared artifact environment changed")
+    if not allow_partial and (artifact.get("status") != "completed" or artifact.get("quality", {}).get("mandatory_complete") is not True):
+        raise ValueError("Partial preparation cannot be replayed as a completed suite")
+    rows = artifact["tests"]
+    seen = set()
+    if (not rows and not allow_partial) or len(rows) > 500:
+        raise ValueError("Invalid saved suite size")
+    for row in rows:
+        stdin = _canonical(package["manifest"], row["case"])
+        if stdin != row["stdin"] or sha(stdin) != row["id"] or row["id"] in seen:
+            raise ValueError("Invalid saved test identity")
+        if row.get("reference_repetitions") != 2 or judge_output(package, row["case"], row["expected"], row["expected"])["status"] != "accepted":
+            raise ValueError("Invalid saved oracle observation")
+        seen.add(row["id"])
+    mandatory = {sha(_canonical(package["manifest"], c["case"])) for c in [*package["controls"], *package["test_plan"].get("fixed", [])]}
+    for c in package["controls"]:
+        key = sha(_canonical(package["manifest"], c["case"]))
+        row = next((r for r in rows if r["id"] == key), None)
+        if row is None and allow_partial:
+            continue
+        if row is None or judge_output(package, c["case"], row["expected"], c["expected"])["status"] != "accepted":
+            raise ValueError("Saved control disagrees")
+    required = mandatory & seen if allow_partial else mandatory
+    if artifact["extended"] != [r["id"] for r in rows] or not required <= set(artifact["core"]) <= seen or len(set(artifact["core"])) != len(artifact["core"]):
+        raise ValueError("Invalid saved suite membership")
+    for relation in artifact.get("relations", []):
+        if (relation["source_test"] not in seen or relation["followup_test"] not in seen
+                or relation.get("authority") != "unreviewed_candidate" or relation.get("student_verdict_allowed") is not False):
+            raise ValueError("Invalid relation observation")
+    for mutant in artifact["mutants"]:
+        if mutant["id"] != sha(mutant["source"]):
+            raise ValueError("Mutation identity mismatch")
+        if mutant["status"] == "KILLED_WRONG_ANSWER":
+            if mutant["witness"] not in artifact["core"] or not any(
+                o["test_id"] == mutant["witness"] and o["mutant_id"] == mutant["id"]
+                and o["outcome"] == "wrong_answer" and o.get("reproduced") is True
+                for o in artifact["observations"]):
+                raise ValueError("Missing confirmed mutation evidence")
+    return artifact
+
+
+class PreparationStore:
+    """Private content-addressed local store. Hashes detect changes, not authenticity."""
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def save(self, artifact):
+        key = digest(artifact)
+        self.root.mkdir(parents=True, exist_ok=True)
+        destination = self.root / (key + ".json")
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root, delete=False) as file:
+            temporary = Path(file.name)
+            try:
+                json.dump(artifact, file, ensure_ascii=True, allow_nan=False)
+                file.close()
+                temporary.replace(destination)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return key
+
+    def load(self, key):
+        if type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}", key):
+            raise ValueError("Invalid preparation key")
+        artifact = json.loads((self.root / (key + ".json")).read_text(encoding="utf-8"))
+        if digest(artifact) != key:
+            raise ValueError("Preparation hash mismatch")
+        return artifact
+
+
+def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(),
+           run=execute_stdio, image=None, cancel=None):
+    """Run saved materialized tests on a new source, without invoking the reference."""
+    session = Session(limits, image, run, cancel)
+    validate_artifact(package, artifact, session.image)
+    if suite not in ("core", "extended"):
+        raise ValueError("Unknown suite")
+    if type(source) is not str or not 0 < len(source.encode("utf-8")) <= MAX_SOURCE:
+        raise ValueError("Invalid student source")
+    selected = set(artifact[suite])
+    results = []
+    stop = "suite_finished"
+    try:
+        for row in artifact["tests"]:
+            if row["id"] not in selected:
+                continue
+            actual = session.execute(source, row["stdin"])
+            status = actual.get("status")
+            if status == "ok":
+                status = {"accepted": "match", "rejected": "wrong_answer",
+                          "unavailable": "inconclusive"}[judge_output(package, row["case"], actual.get("stdout"), row["expected"])["status"]]
+            if status == "wrong_answer":
+                repeated = session.execute(source, row["stdin"])
+                if repeated.get("status") != "ok" or repeated.get("stdout") != actual.get("stdout"):
+                    status = "unstable"
+            results.append({"test_id": row["id"], "outcome": status})
+    except StopPreparation as exc:
+        stop = str(exc)
+    outcomes = [r["outcome"] for r in results]
+    status = ("observed_mismatch" if "wrong_answer" in outcomes else
+              "passed_selected_suite" if stop == "suite_finished" and len(results) == len(selected) and all(x == "match" for x in outcomes)
+              else "inconclusive")
+    return {"status": status, "stop_reason": stop, "scope": SCOPE, "suite": suite,
+            "planned": len(selected), "executed": len(results), "results": results,
+            "artifact_sha256": digest(artifact), "source_sha256": sha(source), "workers": session.calls}

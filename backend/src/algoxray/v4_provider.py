@@ -45,7 +45,7 @@ class Provider(Protocol):
 LOCK=threading.Lock()
 MAX_REQUEST=48000
 MAX_RESPONSE=65536
-TASKS={"contract_draft","diagnosis","repair","reference_draft","case_suggestions"}
+TASKS={"contract_draft","diagnosis","repair","reference_draft","case_suggestions","preparation_plan","preparation_case","preparation_mutant"}
 DEFAULT_LOCAL_MODEL = "qwen2.5-coder:7b"
 
 @dataclass(frozen=True)

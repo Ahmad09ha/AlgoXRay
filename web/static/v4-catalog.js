@@ -169,11 +169,14 @@ function render(data, mode) {
   const accepted = witness?.judgment?.reference_output_is_example ? "مدقّق المسألة قبل الخرج لهذا المدخل" :
     "خرج الحل يطابق المتوقع لهذا المدخل";
   const verdict = mode === "trace" && witness?.judgment?.status === "accepted" ? accepted : statusLabels[data.status] ?? data.status;
+  const preparedScope = data.search?.prepared_suite ?
+    " | اختبارات محفوظة: " + data.search.unique_executed + "/" + data.search.prepared_planned +
+    (data.search.prepared_complete ? " (اكتملت المجموعة)" : " (لم تكتمل المجموعة)") : "";
   const failures = {timeout: "انتهت مهلة العامل", output_limit: "تجاوز الخرج الحد المسموح",
     infrastructure_error: "تعذّر تشغيل العامل", exception: "استثناء أثناء تنفيذ حلّك"};
   const execution = witness?.student;
   const problemDetail = execution?.detail === "SyntaxError" ? "خطأ في صياغة Python" : failures[execution?.status];
-  text("verdict", problemDetail ? verdict + " · " + problemDetail : verdict);
+  text("verdict", (problemDetail ? verdict + " · " + problemDetail : verdict) + preparedScope);
   by("results").dataset.tone = data.status === "observed_mismatch" ? "warning" :
     data.status === "no_witness_found" ? "positive" : "neutral";
   const reason = report.stop_reason.includes("budget") ? " · توقّف عند حد الميزانية" : "";

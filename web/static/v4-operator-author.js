@@ -127,14 +127,16 @@ window.AlgoXRayAuthorWorkspace = (() => {
       }
     }
 
-    publish.addEventListener("click", event => {
+    const guardDraftAction = event => {
       if (!active || (!form.isDirty() && !draftIsStale())) return;
       event.stopImmediatePropagation();
       const unsaved = form.isDirty();
       select(unsaved ? 1 : 0);
       reviewAlert.hidden = false;
       reviewAlert.textContent = unsaved ? "احفظ المرجع والاختبارات قبل النشر." : "جهّز القيود للنص الحالي قبل النشر.";
-    }, true);
+    };
+    publish.addEventListener("click", guardDraftAction, true);
+    by("deep-prepare-start")?.addEventListener("click", guardDraftAction, true);
 
     return {panel, select, enter() {
       active = true;

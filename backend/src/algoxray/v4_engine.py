@@ -60,11 +60,18 @@ def observed_example(p,source,witness):
             **diagnose_execution(p,source,witness),
             "scope":"One example already observed during bounded search, not a failure witness or proof of general correctness. Instrumented timing is not normal runtime."}
 
-def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False,max_worker_calls=None,worker_seconds=None):
+def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False,max_worker_calls=None,worker_seconds=None,prepared=None):
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32:
         raise ValueError("Invalid analysis budget")
     if type(session_seconds) not in (int,float) or not 1<=session_seconds<=300:raise ValueError("Invalid session budget")
-    default_worker_calls = 3 * (8 + len(p.get("test_plan", {}).get("fixed", ())) + count + reduce_calls + 3 + 6 + 4)
+    if prepared is not None:
+        from .v4_preparation import validate_artifact
+        from .v4_isolation import configured_image
+        validate_artifact(p, prepared, configured_image())
+        if case is not None or generator != "catalog":
+            raise ValueError("Prepared suites are only for catalog search")
+    prepared_count = len(prepared["extended"]) if prepared is not None else 0
+    default_worker_calls = 3 * (8 + len(p.get("test_plan", {}).get("fixed", ())) + max(count, prepared_count) + reduce_calls + 3 + 6 + 4)
     if max_worker_calls is not None and (type(max_worker_calls) is not int or not 1 <= max_worker_calls <= default_worker_calls):
         raise ValueError("Invalid worker call budget")
     if worker_seconds is not None and (type(worker_seconds) not in (int, float) or not .05 <= worker_seconds <= 3):
@@ -73,18 +80,19 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
         max_executions=default_worker_calls if max_worker_calls is None else max_worker_calls,
         parameters={"seed":seed,"count":count,"reduce_calls":reduce_calls,"case":case,"generator":generator,
                     "spectrum":spectrum,"guided":guided,"ai_requested":provider is not None,
-                    "model":getattr(provider,"model",None),"trace_limit":128,"replays":3,"capture_example":capture_example})
+                    "model":getattr(provider,"model",None),"trace_limit":128,"replays":3,"capture_example":capture_example,
+                    **({"prepared_artifact_sha256":digest(prepared),"prepared_tests":prepared_count} if prepared is not None else {})})
     for stage,enabled in (("guided_search",guided and provider is not None),("guided_confirmation",guided and provider is not None),
                           ("diagnosis",provider is not None),("spectrum",spectrum)):
         if not enabled:ledger.skip(stage,"not_requested")
     try:
-        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds)
+        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared)
         return ledger.finish(result)
     except BudgetExhausted as exc:
         return ledger.finish({"status":"inconclusive","stop_reason":str(exc),
                               "scope":"Analysis stopped at a declared session budget checkpoint. Partial observations are not a new verified verdict."},stop_reason=str(exc))
 
-def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds):
+def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared=None):
     ledger.enter("validation")
     validate_package(p);m=p["manifest"]
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32: raise ValueError("Invalid analysis budget")
@@ -94,6 +102,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     catalog_search = generator in ("catalog", "uniform_random")
     if catalog_search and "test_plan" not in p:
         raise ValueError("Catalog generator requires a test plan")
+    saved = {row["stdin"]: row for row in prepared["tests"]} if prepared is not None else {}
     start=time.monotonic(); attempts=0; executions=0
     guidance={"status":"disabled","rejected":0,"probes":[]};suggested=False
     def invoke(src,stdin,trace_limit,role="reference"):
@@ -104,13 +113,25 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             options["seconds"] = worker_seconds
         if catalog_search and trace_limit == 0:
             options["mode"] = "benchmark_uninstrumented"
-        return ledger.execute(run, role, src, stdin, trace_limit=trace_limit, **options)
+        if prepared is not None:
+            options["image"] = prepared["image_id"]
+        result = ledger.execute(run, role, src, stdin, trace_limit=trace_limit, **options)
+        if prepared is not None and (result.get("image_id") != prepared["image_id"] or result.get("cleanup_confirmed") is not True
+                                     or result.get("source_sha256") != sha(src) or result.get("input_sha256") != sha(stdin)):
+            return {"status": "infrastructure_error", "detail": "prepared_worker_identity_unavailable"}
+        return result
     def pair(c,trace_limit=0):
         nonlocal attempts
         attempts+=1;ledger.pair_attempts+=1
         stdin=serialize(m,c)
         if cancel is not None and cancel.is_set():return {"kind":"cancelled","case":c,"stdin":stdin}
-        ref=oracle(p,stdin,invoke,trace_limit,case=c)
+        cached = saved.get(stdin)
+        if cached is not None and trace_limit == 0:
+            ref = {"status": "ok", "stdout": cached["expected"], "events": [], "prepared_oracle": True}
+        else:
+            ref=oracle(p,stdin,invoke,trace_limit,case=c)
+            if cached is not None and ref.get("status") == "ok" and ref.get("stdout") != cached["expected"]:
+                ref = {"status": "oracle_disagreement", "detail": "prepared_reference_changed"}
         if ref["status"]=="cancelled":return {"kind":"cancelled","case":c,"stdin":stdin}
         if ref["status"]!="ok": return {"kind":"oracle_unavailable","case":c,"stdin":stdin,"reference":ref}
         actual=invoke(source,stdin,trace_limit,role="student")
@@ -134,6 +155,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         if case is not None:
             serialize(m, case)
             proposals = ({"case": case, "level": None, "origin": "specific_input", "strategy": "manual"},)
+        elif prepared is not None:
+            search.update(prepared_artifact_sha256=digest(prepared), prepared_suite="extended",
+                          prepared_planned=len(prepared["extended"]), generated_budget=0,
+                          saved_generated=len(prepared["tests"]) - len(p["controls"]))
+            proposals = ({"case": r["case"], "level": r["level"], "origin": "reference_derived",
+                          "strategy": "prepared_saved", "prepared_test_id": r["id"]} for r in prepared["tests"])
         else:
             proposals = plan(p, seed, count, generator)
         cases = ((row["case"], row) for row, _ in unique_proposals(m, proposals, search))
@@ -197,6 +224,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         found=run_suggestions()
         if found and found["kind"]=="oracle_unavailable":return {"status":"oracle_unavailable","attempts":attempts,"detail":found,"guidance":guidance}
         if cancel is not None and cancel.is_set():return {"status":"cancelled","attempts":attempts}
+    if search is not None and prepared is not None:
+        search["prepared_complete"] = search["unique_executed"] == search["prepared_planned"]
     if not found:
         response={"status":"inconclusive" if inconclusive or any(x["status"]=="inconclusive" for x in guidance["probes"]) else "no_witness_found",
                 "attempts":attempts,"generator":generator,"guidance":guidance,"scope":"Bounded tests only; correctness not proven.",

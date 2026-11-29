@@ -118,7 +118,17 @@ class Catalog:
                     return package
         raise ValueError("Catalog version unavailable. Refresh the catalog.")
 
-    def publish(self, key, enabled):
+    def package_for_key(self, key):
+        builtin = next((p for p in self._builtins() if digest(p) == key), None)
+        return builtin or self.store.load(key)
+
+    def prepared_key(self, problem_id, key):
+        entry = self._entries().get(problem_id, {})
+        if entry.get("enabled") and entry.get("key") == key:
+            return entry.get("prepared_key")
+        return None
+
+    def publish(self, key, enabled, *, prepared_key=None):
         entries = self._entries()
         builtin = next((p for p in self._builtins() if digest(p) == key), None)
         package = builtin or self.store.load(key)
@@ -135,15 +145,23 @@ class Catalog:
             raise ValueError("Publish a newer version or disable the currently published version")
         if not old and not enabled:
             raise ValueError("Catalog version is not published")
-        if builtin:
+        # Legacy callers retain the current prepared pointer on the same
+        # immutable package. A new revision never inherits stale oracle results.
+        if prepared_key is None and old and old["key"] == key:
+            prepared_key = old.get("prepared_key")
+        if builtin and not prepared_key:
             if enabled:
                 entries.pop(identity, None)
             else:
                 entries[identity] = {"key": key, "version": version, "enabled": False}
         else:
+            if builtin:
+                self.store.save(package)
             entries[identity] = {"key": key, "version": version, "enabled": enabled}
+            if prepared_key:
+                entries[identity]["prepared_key"] = prepared_key
         self._write(entries)
-        return {"status": "published" if enabled else "disabled", "problem": public_problem(package)}
+        return {"status": "published" if enabled else "disabled", "problem": public_problem(package), **({"prepared_key": prepared_key} if prepared_key else {})}
 
 
 def _fields(data, keys):

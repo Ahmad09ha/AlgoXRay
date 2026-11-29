@@ -30,6 +30,8 @@ from .v4_package_audit import audit_package
 from .v4_loop_observations import with_loops
 from .v4_diagnostic_context import diagnose_execution
 from .v4_execution_diagnostics import execution_diagnostics
+from .v4_preparation import PreparationLimits
+from .v4_preparation_jobs import PreparationJobs
 
 class Draft(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -126,6 +128,27 @@ class CatalogPublish(BaseModel):
     package_key: str = Field(pattern=r"^[a-f0-9]{64}$")
     enabled: bool = True
 
+class PreparationStart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    package_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    seed: int = Field(default=2026, ge=0, le=2**32-1)
+    wall_seconds: int = Field(default=600, ge=1, le=3600)
+    worker_calls: int = Field(default=256, ge=1, le=2000)
+    cases: int = Field(default=40, ge=1, le=500)
+    mutants: int = Field(default=6, ge=1, le=32)
+    model_steps: int = Field(default=8, ge=1, le=100)
+    resume_job: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+
+
+class PreparationJobRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class PreparationPublish(PreparationJobRef):
+    owner_reviewed: bool = False
+
+
 class Observation(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     source:str=Field(min_length=1,max_length=32768)
@@ -168,6 +191,7 @@ def router_for(require_loopback,token):
     router=APIRouter(prefix="/api/v4");lock=threading.Lock();active={};active_lock=threading.Lock()
     store=PackageStore(os.getenv("ALGOXRAY_V4_PACKAGE_STORE") or ROOT/"results"/"v4-packages")
     catalog = Catalog(store)
+    preparation = PreparationJobs(os.getenv("ALGOXRAY_V4_PREPARATION_STORE") or store.root.parent/(store.root.name+"-preparation"))
     catalog_active: dict[str, threading.Event] = {}
     pending_explanations = {}
     repairs=RepairStore(os.getenv("ALGOXRAY_V4_REPAIR_STORE") or (store.root.parent/(store.root.name+"-repairs")))
@@ -197,6 +221,57 @@ def router_for(require_loopback,token):
         finally:
             lock.release()
 
+    @router.post("/preparation/start")
+    def prepare_start(body: PreparationStart, request: Request):
+        guard(request)
+        try:
+            package = catalog.package_for_key(body.package_key)
+            if "catalog" not in package:
+                raise ValueError("Approve a catalog package before preparation")
+            limits = PreparationLimits(wall_seconds=body.wall_seconds, worker_calls=body.worker_calls,
+                                       cases=body.cases, mutants=body.mutants, model_steps=body.model_steps)
+            return preparation.start(package, limits, body.seed, resume_job=body.resume_job)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)[:180]) from None
+
+    @router.post("/preparation/status")
+    def prepare_status(body: PreparationJobRef, request: Request):
+        guard(request)
+        try:
+            return preparation.status(body.job_id)
+        except (ValueError, OSError):
+            raise HTTPException(404, "Unknown preparation job") from None
+
+    @router.post("/preparation/cancel")
+    def prepare_cancel(body: PreparationJobRef, request: Request):
+        guard(request)
+        try:
+            return preparation.cancel(body.job_id)
+        except (ValueError, OSError):
+            raise HTTPException(404, "Unknown preparation job") from None
+
+    @router.post("/preparation/publish")
+    def prepare_publish(body: PreparationPublish, request: Request):
+        guard(request)
+        if not body.owner_reviewed:
+            raise HTTPException(403, "Review prepared suite quality before publication")
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "V4 busy")
+        try:
+            job = preparation.status(body.job_id)
+            if job["status"] != "completed":
+                raise ValueError("Only completed preparation may be published")
+            package = catalog.package_for_key(job["package_key"])
+            artifact = preparation.artifact_for(package, job["artifact_key"])
+            # Experimental operator publication, not a claim of general
+            # correctness or completion of research quality gates.
+            result = catalog.publish(job["package_key"], True, prepared_key=job["artifact_key"])
+            return {**result, "prepared_tests": len(artifact["extended"]), "scope": artifact["scope"]}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)[:180]) from None
+        finally:
+            lock.release()
+
     def catalog_operation(body, request, action):
         require_loopback(request)
         if not lock.acquire(blocking=False):
@@ -223,9 +298,17 @@ def router_for(require_loopback,token):
                 raise ValueError("Search takes only source; trace requires an input")
             case = parse_stdin(package["manifest"], body.stdin) if body.stdin is not None else None
             provider = select_provider(body.model, body.cloud_consent) if body.use_ai and not body.defer_ai else None
+            prepared = None
+            prepared_key = catalog.prepared_key(body.problem_id, body.package_key) if case is None else None
+            if prepared_key:
+                try:
+                    prepared = preparation.artifact_for(package, prepared_key)
+                except (ValueError, OSError):
+                    raise ValueError("Prepared suite unavailable or stale; operator must prepare a new revision") from None
             result = analyze_package(package, body.source, seed=body.seed, count=12, reduce_calls=16 if case is None else 0,
                                      case=case, generator="catalog", capture_example=True, cancel=cancel,
-                                     provider=provider, session_seconds=180, run_id=body.analysis_id)
+                                     provider=provider, session_seconds=300 if prepared is not None else 180,
+                                     run_id=body.analysis_id, **({"prepared": prepared} if prepared is not None else {}))
             public = student_analysis(package, result)
             if result["status"] != "cancelled":
                 public["complexity"] = analyze_blocks(body.source, package["manifest"])

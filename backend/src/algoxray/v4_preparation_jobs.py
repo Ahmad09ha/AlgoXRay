@@ -1,0 +1,131 @@
+"""Single-process local operator jobs, private checkpoints and explicit publication."""
+import copy
+import json
+import re
+import threading
+import uuid
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .v4_contracts import digest
+from .v4_preparation import PreparationStore, prepare, validate_artifact
+from .v4_provider import OllamaProvider
+from .v4_isolation import configured_image
+
+
+def atomic_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            json.dump(value, file, ensure_ascii=True, allow_nan=False)
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+class PreparationJobs:
+    def __init__(self, root, *, runner=prepare, provider_factory=OllamaProvider, image_factory=configured_image):
+        self.root = Path(root)
+        self.store = PreparationStore(self.root / "artifacts")
+        self.runner = runner
+        self.provider_factory = provider_factory
+        self.image_factory = image_factory
+        self.lock = threading.RLock()
+        self.active = {}
+
+    def _path(self, job_id, checkpoint=False):
+        if type(job_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", job_id):
+            raise ValueError("Invalid preparation job")
+        return self.root / "jobs" / (job_id + (".checkpoint.json" if checkpoint else ".json"))
+
+    def _read(self, job_id):
+        path = self._path(job_id)
+        if not path.is_file():
+            raise ValueError("Unknown preparation job")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def status(self, job_id):
+        with self.lock:
+            row = self._read(job_id)
+            if row["status"] in ("queued", "running", "cancelling") and job_id not in self.active:
+                row.update(status="partial", stop_reason="process_interrupted", resumable=self._path(job_id, True).is_file())
+                atomic_json(self._path(job_id), row)
+            return row
+
+    def start(self, package, limits, seed, *, resume_job=None):
+        limits.validate()
+        key = digest(package)
+        image = self.image_factory()
+        prior = None
+        with self.lock:
+            if self.active:
+                active_id = next(iter(self.active))
+                active = self._read(active_id)
+                if active["package_key"] == key and active["seed"] == seed and resume_job is None:
+                    return active
+                raise ValueError("Another preparation job is active")
+            if resume_job:
+                old = self.status(resume_job)
+                if old["package_key"] != key or old["seed"] != seed or not old.get("resumable"):
+                    raise ValueError("Job cannot resume with this package or seed")
+                prior = json.loads(self._path(resume_job, True).read_text(encoding="utf-8"))
+                validate_artifact(package, prior, image, allow_partial=True)
+            job_id = uuid.uuid4().hex
+            cancel = threading.Event()
+            row = {"job_id": job_id, "package_key": key, "problem_id": package["manifest"]["id"],
+                   "seed": seed, "status": "queued", "resumable": False, "resume_job": resume_job,
+                   "tests": 0, "core": 0, "workers": 0, "model_steps": 0}
+            atomic_json(self._path(job_id), row)
+            self.active[job_id] = cancel
+
+        def progress(artifact):
+            with self.lock:
+                atomic_json(self._path(job_id, True), artifact)
+                row.update(tests=len(artifact["tests"]), core=len(artifact["core"]),
+                           workers=len(artifact["workers"]), model_steps=len(artifact["decisions"]),
+                           quality=artifact["quality"], resumable=True)
+                atomic_json(self._path(job_id), row)
+
+        def work():
+            try:
+                with self.lock:
+                    row["status"] = "running"
+                    atomic_json(self._path(job_id), row)
+                artifact = self.runner(copy.deepcopy(package), limits=limits, seed=seed, image=image,
+                                       provider=self.provider_factory(), cancel=cancel, resume=prior,
+                                       checkpoint=progress)
+                artifact_key = self.store.save(artifact)
+                progress(artifact)
+                with self.lock:
+                    row.update(status=artifact["status"], stop_reason=artifact["stop_reason"],
+                               artifact_key=artifact_key,
+                               resumable=artifact["stop_reason"] not in ("oracle_unavailable", "reference_not_stable", "environment_changed"))
+                    atomic_json(self._path(job_id), row)
+            except Exception as exc:
+                with self.lock:
+                    row.update(status="failed", stop_reason=type(exc).__name__,
+                               resumable=self._path(job_id, True).is_file())
+                    atomic_json(self._path(job_id), row)
+            finally:
+                with self.lock:
+                    self.active.pop(job_id, None)
+        thread = threading.Thread(target=work, name="algoxray-preparation", daemon=True)
+        thread.start()
+        return dict(row)
+
+    def cancel(self, job_id):
+        with self.lock:
+            row = self._read(job_id)
+            event = self.active.get(job_id)
+            if event is None:
+                return self.status(job_id)
+            event.set()
+            row["status"] = "cancelling"
+            atomic_json(self._path(job_id), row)
+            return row
+
+    def artifact_for(self, package, key):
+        artifact = self.store.load(key)
+        return validate_artifact(package, artifact, self.image_factory())
