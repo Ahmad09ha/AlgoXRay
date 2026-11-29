@@ -58,3 +58,25 @@ Rule:
 Gate check before adoption: on the 48 historical manifests the rule must not
 block any that is approved today unless it names a clause that really is
 missing; on DE-05 and the graph set, 938D must stay blocked on «vi ≠ ui».
+
+## Rerun after the per-provider call time (`a4d76c3`, frozen copy)
+
+The attempt ledger lives under the frozen copy; the earlier copy's records were
+merged in before the rerun so the owner's 20/day cap counted every attempt.
+Used today: Groq 15/20, Gemini 16/20.
+
+| Problem | Qwen 7B (local, run 5) | gpt-oss-120b (Groq, 65 s pacing) | gemini-3.8-flash |
+|---|---|---|---|
+| 938D | wrong_domain (no `simple`; 11/19 generated inputs illegal) | **understanding passed**: `simple`, weights, cap 200000 → 51149; 19 generated, 0 illegal; 4/4 probes rejected | server error |
+| 601A | needs review (model note) | invalid relation (rejected by the compiler) | timeout > 90 s |
+| 825E | needs review (model note) | — (cap) | timeout > 90 s |
+| 977E | needs review (model note) | — (cap) | timeout > 90 s |
+
+gpt-oss-120b answered each call in 3–6 s once paced. Two problems are too few
+to conclude; the one difference observed is the flag the 7B model forgot and
+the independent checker caught. Gemini 3.8 Flash is not usable at the
+adapters' 90 s timeout for this request size.
+
+Next: rerun the full graph set and DE-05 on gpt-oss-120b when the daily cap
+allows (about 4 calls per problem, 20/day: five problems a day), then decide
+3.4 on numbers.
