@@ -154,3 +154,13 @@ Full backend regression: 370 passed, with the existing deprecation warning. Both
 - tool_actions: 9
 
 Audit reports 21 unique defect code pairs across the two defect streams. All records are development-only; training and retrieval are not automatically approved. No hidden evaluation, production release, or model fine-tuning occurred. The remaining gaps include broader/adaptive visualizations, true isolated CrossHair/Pynguin function-level integration, full B0-B5 independent evaluation with reviewer-approved data, and model training after rights and leakage reviews.
+
+## Phase 3 follow-up — competing graph routes
+
+The first disclosed development replay caught five of six authored defects. Its graph suite did not expose the LIFO-for-FIFO shortest-path defect. All nine planning actions in the three original preparations selected Hypothesis; this is an observed limitation of tool diversity, not evidence that model planning is ineffective.
+
+Added two bounded, deterministic graph warm-up candidates with different-length routes to the same destination and reversed branch ordering. They are generated from the reviewed graph input contract, not from the authored witness, and independently evaluated by the existing oracle. The warm-up only applies to reviewed binary square graph diagrams with at least five vertices and leaves budget for model decisions. It also participates in structured-case generation. No new oracle authority is granted.
+
+Live retest on the same disclosed graph family: 10 saved inputs, 2 competing-route inputs, 46 preparation worker calls, 1 successful local model actions, 29.12 seconds. The separate correct solution passed, and both authored defects (edge reversal and LIFO instead of FIFO) produced a stable mismatch. This is a post-failure development fix, not a held-out accuracy result.
+
+Focused regression after this fix: 32 passed. The prior phase 3 corpus and audit remain historical evidence bound to commit 90677ea and its engine fingerprint. The new graph retest uses the updated engine and must not be merged into the previous audited dataset as if all records were produced by one revision.

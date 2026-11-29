@@ -3,7 +3,6 @@
 All outputs are legal-input candidates; none has an expected result until the
 existing reviewed oracle runs it. No algorithm classification is assumed.
 """
-from copy import deepcopy
 import random
 from .v4_contracts import parse_stdin, serialize
 from .v4_spec_v2 import element_bounds
@@ -12,6 +11,38 @@ from .v4_test_plan import construct
 def supported(package):
     m=package["manifest"]
     return "repeat" in m or any(f["kind"] in ("ints","matrix","word") for f in m["fields"])
+
+def competing_graph_cases(package, seed, *, max_cases=2):
+    """Reviewed graph-shaped packages: competing short and long routes.
+
+    These are general directed topologies, not a claim that the problem is
+    shortest path. The reviewed oracle alone determines expected results.
+    """
+    m=package["manifest"];meta=package.get("catalog",{})
+    if "repeat" in m or meta.get("visualization")!="graph":return []
+    name=meta.get("visual_config",{}).get("field")
+    field=next((f for f in m["fields"] if f["name"]==name),None)
+    if not field or field["kind"]!="matrix" or field["min"]!=0 or field["max"]!=1:return []
+    results=[];seen=set()
+    for level in ("maximum","middle"):
+        base=construct(m,seed,level)
+        n=len(base[name])
+        if n<5 or any(len(row)!=n for row in base[name]):continue
+        for high_short in (False,True):
+            intermediate=list(range(1,n-1))
+            if high_short:intermediate.reverse()
+            short=intermediate[0];long=intermediate[1:]
+            edges={(0,short),(short,n-1),(0,long[0]),(long[-1],n-1),*zip(long,long[1:])}
+            values=[[int((i,j) in edges) for j in range(n)] for i in range(n)]
+            case={**base,name:values}
+            try:
+                stdin=serialize(m,case)
+                if parse_stdin(m,stdin)!=case or stdin in seen:continue
+            except ValueError:continue
+            seen.add(stdin)
+            results.append({"case":case,"kind":"competing_short_and_long_routes","field":name})
+            if len(results)>=max_cases:return results
+    return results
 
 def proposals(package, seed, *, max_cases=8):
     m=package["manifest"]
@@ -24,6 +55,8 @@ def proposals(package, seed, *, max_cases=8):
             if parse_stdin(m,text)!=case or text in seen:return
         except (ValueError,TypeError,KeyError,OverflowError):return
         seen.add(text);results.append({"case":case,"kind":kind,"field":field})
+    for row in competing_graph_cases(package,seed):
+        add(row["case"],row["kind"],row["field"])
     # Use a legal template at each size. Repeat bodies are deliberately mixed
     # to reveal state leaking between test cases.
     if "repeat" in m:

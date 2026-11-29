@@ -145,3 +145,37 @@ def test_structured_repeated_bodies_mix_boundaries():
         case=row["case"]
         assert case["t"]>=2 and case["cases"][0]!=case["cases"][1]
         assert parse_stdin(p["manifest"],serialize(p["manifest"],case))==case
+
+def test_competing_graph_routes_are_prepared_even_if_model_chooses_hypothesis():
+    from algoxray.v4_preparation import prepare, PreparationLimits
+    from algoxray.v4_preparation_structured import competing_graph_cases
+    from algoxray.v4_run_report import sha
+    task=cases()[3];p=task["package"]
+    candidates=competing_graph_cases(p,2026)
+    assert len(candidates)==2
+    known=next(x["witness"] for x in task["programs"] if x["id"]=="lifo_instead_of_fifo")
+    assert all(x["case"]!=known for x in candidates)
+    image="sha256:"+"a"*64
+    def distance(case,lifo=False):
+        n,a=case["n"],case["a"];d=[-1]*n;d[0]=0;q=[0]
+        while q:
+            u=q.pop() if lifo else q.pop(0)
+            for v in range(n):
+                if a[u][v] and d[v]==-1:
+                    d[v]=d[u]+1;q.append(v)
+        return d[-1]
+    assert any(distance(x["case"])!=distance(x["case"],True) for x in candidates)
+    class Model:
+        model="test-double"
+        def propose(self,task,data,schema):
+            return {"tool":"hypothesis","target":"general","reason":"grammar tests"}
+    def worker(source,stdin,**kwargs):
+        case=parse_stdin(p["manifest"],stdin)
+        output=distance(case)
+        if source not in (p["reference"],p["reference_alt"]):output+=1
+        return {"status":"ok","stdout":str(output),"image_id":image,"cleanup_confirmed":True,
+                "source_sha256":sha(source),"input_sha256":sha(stdin)}
+    artifact=prepare(p,provider=Model(),run=worker,image=image,
+                     limits=PreparationLimits(wall_seconds=60,worker_calls=180,cases=40,mutants=4,model_steps=1))
+    assert artifact["status"]=="completed"
+    assert any(row["strategy"]=="competing_graph_routes" for row in artifact["tests"])

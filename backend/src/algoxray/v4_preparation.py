@@ -508,6 +508,14 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 count += 1
                 if count >= 2:
                     break
+        # A small deterministic graph safeguard complements, not replaces,
+        # the local planner. Reserve capacity for its subsequent decisions.
+        for proposal in structured.competing_graph_cases(package,seed):
+            alive_count=sum(m["status"]=="UNRESOLVED" for m in candidates)
+            needed=2*(1+int("reference_alt" in package))+2*alive_count+8
+            if len(rows)+1>=limits.cases or limits.worker_calls-len(session.calls)<needed or session.remaining()<5:
+                break
+            add(proposal["case"],"reference_derived","varied","competing_graph_routes",seed)
         # Real tool selection is driven by the local model, not a fixed sequence
         # of all tools. The deterministic warm-up protects known controls.
         if provider is None:
