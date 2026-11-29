@@ -1,10 +1,10 @@
-﻿---
+---
 title: "AlgoXRay — تسليم عمل المحركات الديناميكية"
 updated: "2026-11-29"
 branch: "feature/dynamic-engines"
 base_commit: "de52738 (feature/problem-engine-v3)"
-head_commit: "452efe2"
-status: "IN_PROGRESS — المرحلة 1 (الغراف) جارية"
+head_commit: "d007aeb"
+status: "IN_PROGRESS — المرحلة 1 خلصت، الجاية 2.1"
 ---
 
 # AlgoXRay — تسليم عمل المحركات الديناميكية
