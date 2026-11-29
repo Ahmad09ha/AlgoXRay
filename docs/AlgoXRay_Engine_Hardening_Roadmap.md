@@ -440,3 +440,10 @@ browser review journey, preserve explicit owner authority, then extend
 remaining typed shapes. No increase to the published problem count.
 
 Final isolated full suite: 508 passed (one existing Starlette deprecation warning); wheel built successfully. The earlier timing failure did not recur in the full rerun. CE-02c.2a remains a private development slice, pending browser integration and release compatibility revalidation. No restart or modification of the running 8014 deployment.
+
+
+### CE-02c.2b partial: private offline review projection
+
+Added a read-only responsive HTML renderer for a private package and its recomputed source-evidence report. It displays exact source sections, claim paths, values, quotations, missing-evidence links, sample-input-only status and immutable identities. All source text is escaped; a restrictive CSP disables scripts and network resources. The CLI refuses to overwrite existing reports. No approval, publication, reference execution or public application route is introduced.
+
+Verification on an isolated worktree based on ab443dc: 30 focused review/lifecycle tests passed; complete backend run 511 passed, 3 skipped, one existing Starlette warning. Edge desktop (1280px) and mobile (390px) browser smoke passed using a synthetic fixture with markup-like source text, missing-evidence navigation and no horizontal overflow or page errors. This is not a live operator workflow or a fresh real-source benchmark. Existing production deployment and catalog are unchanged. Next: integrate source-to-grammar candidates and a controlled operator browser workflow; revalidate release compatibility before deployment.
