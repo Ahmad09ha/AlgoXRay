@@ -7,7 +7,7 @@ Relation hypotheses are never new student-verdict authorities.
 from copy import deepcopy
 from itertools import product
 from math import prod
-from .v4_contracts import parse_stdin, serialize
+from .v4_contracts import parse_stdin, serialize, GrammarPlan
 from .v4_domain_runtime import DomainRuntime,bounds,element_bounds,word_bounds
 from .v4_domain_shapes import matrix_binary,flow_fields,flow_peak
 from .v4_run_report import sha
@@ -19,6 +19,7 @@ def identity(manifest, case):
 
 def extent_matches(manifest, case, side):
     """Whole input at conditional lower/upper bounds, not just one field."""
+    if type(manifest) is GrammarPlan:return manifest.extent_matches(case,side)
     minimum=side=="minimum"
     bodies=case["cases"] if "repeat" in manifest else [case]
     if "repeat" in manifest and case["t"]!=manifest["repeat"]["min" if minimum else "max"]:
@@ -88,6 +89,14 @@ def finite_bodies(manifest, cap=16):
     return out
 
 def finite_coverage(manifest,rows):
+    if type(manifest) is GrammarPlan:
+        cases=manifest.finite_cases()
+        if cases is None:return {"applicable":False}
+        seen={identity(manifest,row["case"]) for row in rows}
+        missing=[c for c in cases if identity(manifest,c) not in seen]
+        return {"applicable":True,"scope":"exact complete legal composed inputs; not independent body combinations",
+                "possible":len(cases),"covered":len(cases)-len(missing),"missing":missing,
+                "isolated":len(cases)-len(missing),"missing_isolated":missing}
     bodies=finite_bodies(manifest)
     if not bodies:return {"applicable":False}
     seen=set();isolated=set()
@@ -108,6 +117,8 @@ def finite_cases(manifest,rows):
     """Test each small-domain body in isolation, then ensure mixed coverage."""
     info=finite_coverage(manifest,rows)
     if not info["applicable"]:return
+    if type(manifest) is GrammarPlan:
+        yield from info["missing"];return
     if "repeat" not in manifest:
         yield from info["missing"]
         return
@@ -122,7 +133,8 @@ def finite_cases(manifest,rows):
 
 def relation_proposals(manifest,rows,existing):
     """Propose falsifiable transformations from small, already saved inputs."""
-    if "repeat" not in manifest:return
+    # A native repeat is not evidence of independent test-case semantics.
+    if type(manifest) is GrammarPlan or "repeat" not in manifest:return
     seen={(r["kind"],r["source_test"],r["followup_test"]) for r in existing}
     kinds={r["kind"] for r in existing}
     ordered=sorted(rows,key=lambda r:(r["case"]["t"],r["id"]))

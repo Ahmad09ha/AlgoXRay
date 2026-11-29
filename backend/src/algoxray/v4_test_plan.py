@@ -1,7 +1,7 @@
 """Versioned input strategies for catalog packages."""
 import random
 
-from .v4_contracts import parse_stdin, serialize
+from .v4_contracts import parse_stdin, serialize, GrammarPlan
 from .v4_run_report import sha
 from .v4_domain_runtime import DomainRuntime,construct as construct_domain
 
@@ -48,6 +48,9 @@ def validate_test_plan(package):
 
 def construct(manifest, seed, level, patterns=None):
     """Uniform conditional sampling when level is varied and patterns are empty."""
+    if type(manifest) is GrammarPlan:
+        if patterns:raise ValueError("Flat list patterns require an explicit native projection")
+        return manifest.construct(seed,level)
     return construct_domain(DomainRuntime(manifest),random.Random(seed),level,patterns)
 
 

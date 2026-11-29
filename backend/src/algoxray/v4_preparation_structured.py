@@ -5,13 +5,14 @@ existing reviewed oracle runs it. No algorithm classification is assumed.
 """
 import ast
 import random
-from .v4_contracts import parse_stdin, serialize, word_value
+from .v4_contracts import parse_stdin, serialize, word_value, GrammarPlan
 from .v4_domain_shapes import word_extents
 from .v4_spec_v2 import element_bounds, reflow_words
 from .v4_test_plan import construct
 
 def supported(package):
     m=package["manifest"]
+    if type(m) is GrammarPlan:return m.has_sequences()
     return "repeat" in m or any(f["kind"] in ("ints","matrix","word") for f in m["fields"])
 
 def competing_graph_cases(package, seed, *, max_cases=2):
@@ -21,6 +22,7 @@ def competing_graph_cases(package, seed, *, max_cases=2):
     shortest path. The reviewed oracle alone determines expected results.
     """
     m=package["manifest"];meta=package.get("catalog",{})
+    if type(m) is GrammarPlan:return []
     if "repeat" in m or meta.get("visualization")!="graph":return []
     name=meta.get("visual_config",{}).get("field")
     field=next((f for f in m["fields"] if f["name"]==name),None)
@@ -48,6 +50,7 @@ def competing_graph_cases(package, seed, *, max_cases=2):
 
 def proposals(package, seed, *, max_cases=8):
     m=package["manifest"]
+    if type(m) is GrammarPlan:return list(m.structured_cases(seed,max_cases))
     if not supported(package): return []
     rng=random.Random(seed)
     results=[];seen=set()
@@ -124,6 +127,7 @@ def word_boundary_cases(package, seed, *, max_cases=4):
     Constants are input hints, never correctness rules or expected outputs.
     """
     m=package["manifest"];rng=random.Random(seed)
+    if type(m) is GrammarPlan:return []
     fields=[f for f in m["fields"] if f["kind"]=="word"]
     if not fields:return []
     literals=set()

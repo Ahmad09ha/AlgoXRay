@@ -17,7 +17,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 
 from .v4_checker import judge_output
-from .v4_contracts import digest, parse_stdin, serialize, validate_package
+from .v4_contracts import digest, parse_stdin, serialize, validate_package, GrammarPlan
 from .v4_engine import oracle
 from .v4_guidance import hypothesis_cases, case_schema
 from .v4_isolation import MAX_SOURCE, configured_image, execute_stdio
@@ -220,20 +220,36 @@ class Session:
 
 
 def _case_summary(row):
-    # The actual materialized input remains in the evidence store; long lists
-    # should not consume the local model context or invite copying a prefix as a full input.
-    if len(row["stdin"].encode("utf-8")) <= 320:
+    # A materialized input remains in the evidence store. Limit the model
+    # projection globally, including branching nested records, not just the
+    # first three items of each list independently.
+    if len(row["stdin"].encode("utf-8")) <= 320 and len(json.dumps(row["case"],ensure_ascii=False).encode("utf-8")) <= 1024:
         return {"case": row["case"], "level": row["level"]}
+    remaining=64
     def summarize(value):
-        if isinstance(value, list):
-            return {"length": len(value), "prefix": [summarize(x) for x in value[:3]]}
-        if isinstance(value, dict):
-            return {k: summarize(v) for k, v in value.items()}
-        if isinstance(value, str) and len(value) > 64:
-            return {"length": len(value), "prefix": value[:32]}
+        nonlocal remaining
+        remaining-=1
+        if isinstance(value,list):
+            prefix=[]
+            for item in value[:3]:
+                if remaining<=0:break
+                prefix.append(summarize(item))
+            return {"length":len(value),"prefix":prefix}
+        if isinstance(value,dict):
+            result={}
+            for key,item in value.items():
+                if remaining<=0 or len(result)>=16:break
+                result[key]=summarize(item)
+            if len(result)<len(value):result["__omitted_fields"]=len(value)-len(result)
+            return result
+        if isinstance(value,str) and len(value)>64:
+            return {"length":len(value),"prefix":value[:32]}
         return value
-    return {"case_summary_not_a_valid_input": summarize(row["case"]), "level": row["level"],
-            "input_sha256": row["id"]}
+    projection=summarize(row["case"])
+    if len(json.dumps(projection,ensure_ascii=False).encode("utf-8"))>4096:
+        projection={"omitted":True,"reason":"summary_byte_budget"}
+    return {"case_summary_not_a_valid_input":projection,"level":row["level"],
+            "input_sha256":row["id"]}
 
 
 def _reference_sample(result):
@@ -286,6 +302,8 @@ def _model_candidates(package, decision, rng):
     elif tool == "literal_boundaries":
         if "case" in decision or "level" in decision:
             raise ValueError("literal_boundaries has no case/level arguments")
+        if type(manifest) is GrammarPlan:
+            raise ValueError("Literal source boundaries have no native projection yet")
         if any(f["kind"]=="word" for f in manifest["fields"]):
             for proposal in structured.word_boundary_cases(package,seed):
                 yield proposal["case"],"near_limits",seed
@@ -305,6 +323,8 @@ def _model_candidates(package, decision, rng):
     elif tool == "pattern":
         if "case" in decision or "level" in decision:
             raise ValueError("pattern has no case/level arguments")
+        if type(manifest) is GrammarPlan:
+            raise ValueError("Reviewed flat list patterns have no native projection yet")
         patterns = package["test_plan"]["patterns"]
         if not patterns:
             raise ValueError("No reviewed list patterns")
