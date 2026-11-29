@@ -90,6 +90,20 @@ def capacity(n, directed, simple):
     return n * (n - 1) // (1 if directed else 2) if simple else None
 
 
+def implied_predicates(f):
+    """Size conditions that the declared flags imply (connected: m >= n-1; simple: m <= pairs)."""
+    if "count_from" not in f:
+        return []
+    n, m = {"ref": f["vertices_from"]}, {"ref": f["count_from"]}
+    out = []
+    if f.get("connected"):
+        out.append({"ge": [m, {"sub": [n, 1]}]})
+    if f.get("simple") or f.get("acyclic"):
+        pairs = {"mul": [n, {"sub": [n, 1]}]}
+        out.append({"le": [m, pairs if f.get("directed") and not f.get("acyclic") else {"div": [pairs, 2]}]})
+    return out
+
+
 def check_edges(f, value, values):
     """Exact legality of a concrete edge list; raises ValueError naming the first violation."""
     n = values[f["vertices_from"]]; base = f.get("base", 1); lo, hi = base, base + n - 1

@@ -154,11 +154,14 @@ def test_edge_list_must_have_its_own_line():
 
 
 def test_impossible_requests_fail_explicitly():
-    dense = manifest([{"name": "n", "kind": "int", "min": 2, "max": 2}, {"name": "m", "kind": "int", "min": 3, "max": 3},
-                      {"name": "e", "kind": "edges", "min": 1, "max": 2, "vertices_from": "n", "count_from": "m", "simple": True}],
-                     [["n", "m"], ["e"]])
+    with pytest.raises(ValueError, match="impossible"):
+        manifest([{"name": "n", "kind": "int", "min": 2, "max": 2}, {"name": "m", "kind": "int", "min": 3, "max": 3},
+                  {"name": "e", "kind": "edges", "min": 1, "max": 2, "vertices_from": "n", "count_from": "m", "simple": True}],
+                 [["n", "m"], ["e"]])
+    fixed = manifest([{"name": "n", "kind": "int", "min": 2, "max": 2},
+                      {"name": "e", "kind": "edges", "min": 1, "max": 2, "vertices_from": "n", "count": 3, "simple": True}], [["n"], ["e"]])
     with pytest.raises(ValueError, match="exceed"):
-        construct(dense, 1, "varied")
+        construct(fixed, 1, "varied")
 
 
 @pytest.mark.parametrize("kind,make", [("tree", tree), ("connected", connected_weighted), ("dag", dag), ("multi", multigraph)])

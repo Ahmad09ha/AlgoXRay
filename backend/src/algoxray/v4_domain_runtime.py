@@ -81,6 +81,12 @@ class DomainRuntime:
         self.constraints=compile_constraints(self._manifest)
         self.edges=tuple(f for f in self.fields if f["kind"]=="edges")
         self._edge_names=frozenset(f["name"] for f in self.edges)
+        if self.edges:
+            from .v4_domain_graph import implied_predicates
+            from .v4_domain_constraints import field_env
+            from .v4_domain_expr import compile_pred
+            env=field_env(self.fields)
+            self.constraints=tuple(self.constraints)+tuple(compile_pred(p,env) for f in self.edges for p in implied_predicates(f))
         self._incoming={f["name"]:[] for f in self.fields}
         for r in self._manifest.get("relations",[]):self._incoming[r["right"]].append(r)
 

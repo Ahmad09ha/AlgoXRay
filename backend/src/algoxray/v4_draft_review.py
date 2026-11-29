@@ -1,8 +1,12 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
+       "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights")
+# Source wording that states each graph guarantee (checked case-insensitively).
+GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bappears? (?:at most )?(?:once|twice)\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
 
 MANUAL_REVIEWS=(
+    "Manual semantic review: graph edges, numbering and graph guarantees.",
     "Manual semantic review: declarative input guarantees and their source sentences.",
     "Manual semantic review: element bounds that refer to earlier fields.",
     "Manual semantic review: repeated cases and count bounds.",
@@ -222,7 +226,15 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
         value=fields[field][attr];found=quote_in_source(quote,statement)
-        if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.search(r"\bnon-?empty\b|\bnot empty\b",quote,re.I):
+        if attr in GRAPH_WORDS and type(value) is bool:
+            literal=(not value) or (found and re.search(GRAPH_WORDS[attr],quote,re.I) is not None)
+        elif attr in ("vertices_from","count_from") and found:
+            literal=re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
+        elif attr=="weights" and found and type(value) is dict:
+            numbers=literal_numbers(quote);literal=str(value.get("min")) in numbers and str(value.get("max")) in numbers
+        elif attr=="base" and found:
+            literal=str(value) in literal_numbers(quote)
+        elif attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.search(r"\bnon-?empty\b|\bnot empty\b",quote,re.I):
             literal=True
         elif attr=="exclude_repeated_token" and found:
             literal=(value=="WUB" and quote=="It is also guaranteed that initially the song had at least one word." and 'no word contained substring "WUB" in it' in statement)
@@ -289,13 +301,14 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
     missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
-             and not ("choices" in f and a in ("min","max"))]
+             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
     pending=element_bound_hints(manifest,evidence,covered)+pending
     if manifest.get("schema_version")==2:
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if manifest.get("constraints"):pending.append("Manual semantic review: declarative input guarantees and their source sentences.")
+        if any(f["kind"]=="edges" for f in manifest["fields"]):pending.append("Manual semantic review: graph edges, numbering and graph guarantees.")
         if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in manifest["fields"]):
             pending.append("Manual semantic review: element bounds that refer to earlier fields.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")

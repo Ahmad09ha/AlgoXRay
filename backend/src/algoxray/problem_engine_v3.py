@@ -21,7 +21,7 @@ from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,
 REVISION="v3-compiler-preview-9"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
-SUPPORTED_KINDS={"int","word","ints","matrix"}
+SUPPORTED_KINDS={"int","word","ints","matrix","edges"}
 
 class CompileError(ValueError):
     def __init__(self,code,message):
@@ -60,6 +60,10 @@ def core_field_schema():
         for cols in ("cols","cols_from"):
             variants.append(variant("matrix",{rows:label if rows.endswith("_from") else {"type":"integer","minimum":1},
                                                cols:label if cols.endswith("_from") else {"type":"integer","minimum":1}}))
+    graph={"base":{"enum":[0,1]},"directed":{"type":"boolean"},"simple":{"type":"boolean"},"connected":{"type":"boolean"},
+           "acyclic":{"type":"boolean"},"weights":{"type":"object","properties":{"min":number,"max":number},"required":["min","max"],"additionalProperties":False}}
+    variants.append(variant("edges",{"vertices_from":label,"count_from":label},graph))
+    variants.append(variant("edges",{"vertices_from":label,"tree":{"const":True}},{k:v for k,v in graph.items() if k not in ("directed","acyclic","connected")}))
     return {"oneOf":variants}
 
 def schema(core=False):
@@ -78,7 +82,8 @@ def schema(core=False):
         "output":obj({"policy":{"enum":["tokens","exact","unordered_tokens","float_tokens"]},
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
-        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max"]},"quote":text(600)}),48),
+        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
+                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights"]},"quote":text(600)}),48),
         # Guarantees between fields of one input body, in the closed data-only
         # expression language (v4_domain_expr). The compiler verifies them.
         "constraints":arr(obj({"predicate":{"type":"object"},"quote":text(600)}),16),
@@ -138,6 +143,12 @@ def compile_ir(statement,ir,intake=None):
         "fields":[deepcopy(f) for row in rows for f in row],
         "lines":[[f["name"] for f in row] for row in rows],
         "output":ir["output"]["policy"],**{k:deepcopy(v) for k,v in ir["output"].items() if k!="policy"}}
+    # An edge list's endpoint range follows from base and its vertex count.
+    by_name={f["name"]:f for f in manifest["fields"]}
+    for f in manifest["fields"]:
+        parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
+        if parent and parent.get("kind")=="int":
+            f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
     known_positive=positive_steps_candidate(statement,{})
     if known_positive is not None and (manifest["fields"]!=known_positive[0]["fields"] or manifest["lines"]!=known_positive[0]["lines"] or ir.get("repeat") or ir.get("relations")):
         raise CompileError("missing_state_constraint","Exact positive-result transition constraint must be preserved")
@@ -529,6 +540,9 @@ Field kinds:
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
   matrix {min,max per cell, rows or rows_from, cols or cols_from}.
+  edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
+    {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);
+     optional directed, simple (no self-loops or repeated edges), connected, acyclic, weights {min,max}}. Set only what the statement states.
 min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
 Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.

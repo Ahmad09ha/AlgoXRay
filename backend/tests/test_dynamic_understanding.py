@@ -62,6 +62,32 @@ def test_model_cannot_disguise_a_concern_as_a_manual_review_reminder():
     assert "Model note: the bound on n may be wrong." in result["compiler"]["blockers"]
 
 
+GRAPH = ("Input\nThe first line contains two integers n and m (2 ≤ n ≤ 100, 1 ≤ m ≤ 200) — the number of vertices and edges. "
+         "Each of the next m lines contains two integers u and v (1 ≤ u, v ≤ n). The graph is connected and has no multiple edges or self-loops.\n"
+         "Output\nPrint the answer.\n")
+
+
+def test_graph_statement_compiles_cites_and_can_be_approved():
+    graph_ir = {"rows": [[{"name": "n", "kind": "int", "min": 2, "max": 100}, {"name": "m", "kind": "int", "min": 1, "max": 200}],
+                         [{"name": "e", "kind": "edges", "min": 0, "max": 0, "vertices_from": "n", "count_from": "m", "simple": True, "connected": True}]],
+                "output": {"policy": "tokens"}, "unresolved": [],
+                "evidence": [{"field": "n", "attribute": "min", "quote": "2 ≤ n ≤ 100"}, {"field": "n", "attribute": "max", "quote": "2 ≤ n ≤ 100"},
+                             {"field": "m", "attribute": "min", "quote": "1 ≤ m ≤ 200"}, {"field": "m", "attribute": "max", "quote": "1 ≤ m ≤ 200"},
+                             {"field": "e", "attribute": "vertices_from", "quote": "1 ≤ u, v ≤ n"},
+                             {"field": "e", "attribute": "count_from", "quote": "Each of the next m lines"},
+                             {"field": "e", "attribute": "simple", "quote": "The graph is connected and has no multiple edges or self-loops."},
+                             {"field": "e", "attribute": "connected", "quote": "The graph is connected and has no multiple edges or self-loops."}]}
+    result = compile_ir(GRAPH, graph_ir)
+    e = result["manifest"]["fields"][2]
+    assert (e["min"], e["max"]) == (1, 100)          # derived from base and n, not from the model
+    assert result["compiler"]["blockers"] == []
+    assert "Manual semantic review: graph edges, numbering and graph guarantees." in result["provenance"]["unresolved"]
+    approved = resolve_semantic_review({"manifest": result["manifest"], "provenance": result["provenance"]})
+    validate_provenance(approved)
+    uncited = {**graph_ir, "evidence": graph_ir["evidence"][:6]}
+    assert any("e.simple" in b or "e.connected" in b for b in compile_ir(GRAPH, uncited)["compiler"]["blockers"])
+
+
 def test_guarantee_quote_must_come_from_the_statement():
     result = compile_ir(STATEMENT, ir(constraints=[{"predicate": PARITY, "quote": "Invented sentence."}]))
     assert any("Unverified guarantee evidence for constraint 1" in x for x in result["compiler"]["blockers"])

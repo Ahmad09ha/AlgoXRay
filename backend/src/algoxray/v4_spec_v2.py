@@ -47,6 +47,11 @@ def validate_manifest(m):
             from .v4_domain_graph import validate_edges_field
             validate_edges_field(f,prior)
             if [f["name"]] not in m["lines"]:raise ValueError("An edge list must occupy its own line group")
+            from .v4_domain_graph import implied_predicates
+            from .v4_domain_constraints import field_env
+            from .v4_domain_expr import compile_pred
+            if any(compile_pred(p,field_env(list(prior.values()))).decide()=="never" for p in implied_predicates(f)):
+                raise ValueError("The declared graph guarantees are impossible for every allowed n and m")
             prior[f["name"]]=f
             continue
         if any(k in f for k in FLAGS) and (f["kind"] != "ints" or any(type(f[k]) is not bool for k in FLAGS if k in f)):
