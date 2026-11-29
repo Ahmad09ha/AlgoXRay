@@ -161,6 +161,15 @@ def _witness(raw, *, show_trace=False):
     return out
 
 
+def public_explanation(model, result, *, default="not_needed"):
+    suggestions = [
+        _fields(item, ("text", "line", "event_ids"))
+        for item in result.get("hypotheses", [])
+        if item["status"] == "hypothesis" and not item.get("conflicting_claims")
+    ]
+    return {"model": model, "status": result.get("ai_status", default), "suggestions": suggestions}
+
+
 def student_analysis(package, result):
     """Build the wire response explicitly so future operator fields stay private."""
     report = result["run_report"]
@@ -197,13 +206,7 @@ def student_analysis(package, result):
     if raw and result["status"] == "observed_mismatch":
         public["hints"] = _hints(package, public["witness"])
     if report["parameters"].get("ai_requested"):
-        suggestions = [
-            _fields(item, ("text", "line", "event_ids"))
-            for item in result.get("hypotheses", [])
-            if item["status"] == "hypothesis" and not item.get("conflicting_claims")
-        ]
-        public["ai"] = {"model": report["parameters"]["model"],
-                        "status": result.get("ai_status", "not_needed"), "suggestions": suggestions}
+        public["ai"] = public_explanation(report["parameters"]["model"], result)
     if raw or public.get("partial_observation") or public.get("detail"):
         public["visualization"] = package["catalog"]["visualization"]
     return public

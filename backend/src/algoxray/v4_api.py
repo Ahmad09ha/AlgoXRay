@@ -1,12 +1,13 @@
 """Opt-in loopback author workbench; no public or automatic AI-code execution."""
-import os, secrets, threading
+import os, secrets, threading, time
+from functools import partial
 from typing import Literal
 from fastapi import APIRouter,HTTPException,Request
 from pydantic import BaseModel,ConfigDict,Field
 from .paths import ROOT
 from .v4_contracts import PackageStore, parse_stdin, validate_package, validate_manifest
 from .v4_engine import review,analyze_package
-from .v4_catalog import Catalog, student_analysis
+from .v4_catalog import Catalog, public_explanation, student_analysis
 from .v4_provider import DEFAULT_LOCAL_MODEL,OllamaProvider,model_health,ProviderError
 from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
@@ -102,6 +103,11 @@ class CatalogAnalysis(CatalogRun):
     model: str = Field(default=DEFAULT_LOCAL_MODEL, min_length=1, max_length=100)
     cloud_consent: bool = False
     use_ai: bool = True
+    defer_ai: bool = False
+
+class CatalogExplanation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 class CatalogRepair(CatalogRun):
     candidate: str = Field(min_length=1, max_length=32768)
@@ -155,6 +161,7 @@ def router_for(require_loopback,token):
     store=PackageStore(os.getenv("ALGOXRAY_V4_PACKAGE_STORE") or ROOT/"results"/"v4-packages")
     catalog = Catalog(store)
     catalog_active: dict[str, threading.Event] = {}
+    pending_explanations = {}
     repairs=RepairStore(os.getenv("ALGOXRAY_V4_REPAIR_STORE") or (store.root.parent/(store.root.name+"-repairs")))
     def guard(request):
         require_loopback(request)
@@ -207,12 +214,40 @@ def router_for(require_loopback,token):
             if (body.stdin is None) != (body.mode == "search"):
                 raise ValueError("Search takes only source; trace requires an input")
             case = parse_stdin(package["manifest"], body.stdin) if body.stdin is not None else None
-            provider = select_provider(body.model, body.cloud_consent) if body.use_ai else None
+            provider = select_provider(body.model, body.cloud_consent) if body.use_ai and not body.defer_ai else None
             result = analyze_package(package, body.source, seed=body.seed, count=12, reduce_calls=16 if case is None else 0,
                                      case=case, generator="catalog", capture_example=True, cancel=cancel,
                                      provider=provider, session_seconds=180, run_id=body.analysis_id)
-            return student_analysis(package, result)
+            public = student_analysis(package, result)
+            witness = result.get("witness")
+            if body.defer_ai and body.use_ai and result["status"] == "observed_mismatch" and witness["student"].get("events"):
+                explain = partial(diagnose_execution, package, body.source, witness,
+                                  localization=result.get("evidence_localization"), reduction=result.get("reduction"),
+                                  branches=result.get("student_graph", {}).get("branches"))
+                key = secrets.token_hex(16)
+                with active_lock:
+                    if len(pending_explanations) >= 8:
+                        pending_explanations.pop(next(iter(pending_explanations)))
+                    pending_explanations[key] = (time.monotonic() + 120, body.model, body.cloud_consent, explain)
+                public["explanation_key"] = key
+                public["ai"] = public_explanation(body.model, {}, default="pending")
+            return public
         return catalog_operation(body, request, analyze)
+
+    @router.post("/catalog/explain")
+    def explain_catalog(body: CatalogExplanation, request: Request):
+        require_loopback(request)
+        with active_lock:
+            job = pending_explanations.pop(body.key, None)
+        if job is None or time.monotonic() >= job[0]:
+            raise HTTPException(404, "Catalog explanation has expired")
+        _, model, consent, explain = job
+        try:
+            provider = provider_for(model, consent)
+        except ProviderError as exc:
+            status = "consent_required" if str(exc) == "cloud_consent_required" else "unavailable_or_invalid"
+            return public_explanation(model, {}, default=status)
+        return public_explanation(model, explain(provider=provider, cancel=threading.Event()))
 
     @router.post("/catalog/recheck")
     def recheck_catalog(body: CatalogRepair, request: Request):

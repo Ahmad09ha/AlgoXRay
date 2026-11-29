@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -179,6 +180,58 @@ def test_catalog_requests_local_model_and_preserves_witness_when_inference_fails
     fallback = client.post(path, json=request).json()
     assert fallback["status"] == "observed_mismatch" and fallback["hints"] == result["hints"]
     assert fallback["ai"]["status"] == "unavailable_or_invalid" and fallback["ai"]["suggestions"] == []
+
+
+def test_deferred_explanation_leaves_catalog_execution_available(monkeypatch, tmp_path, lanterns):
+    from fastapi import FastAPI
+    from algoxray.v4_api import router_for
+    from algoxray.v4_gemini import provider_for
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowDiagnosis:
+        model = DEFAULT_LOCAL_MODEL
+
+        def propose(self, task, context, schema):
+            started.set()
+            assert release.wait(10)
+            event = context["events"][-1]
+            return {"hypotheses": [{"text": "افحص حساب المسافة", "line": event["line"], "event_ids": [event["event_id"]]}]}
+
+    monkeypatch.setenv("ALGOXRAY_V4_PACKAGE_STORE", str(tmp_path / "packages"))
+    monkeypatch.setattr("algoxray.v4_api.analyze_package", lambda *args, **kwargs: analyze_package(*args, run=local_guest, **kwargs))
+    monkeypatch.setattr("algoxray.v4_api.provider_for", lambda model, consent: SlowDiagnosis() if model == DEFAULT_LOCAL_MODEL else provider_for(model, consent))
+    app = FastAPI()
+    app.include_router(router_for(lambda request: None, "operator"))
+    client = TestClient(app)
+    payload = {"problem_id": "cf492b", "package_key": digest(lanterns), "source": DEFECT, "analysis_id": "a" * 32,
+               "mode": "trace", "stdin": "2 10\n1 3\n", "defer_ai": True}
+    endpoint = "/api/v4/catalog/analyze"
+    explain = "/api/v4/catalog/explain"
+    report = client.post(endpoint, json=payload).json()
+    assert report["status"] == "observed_mismatch" and report["hints"]
+    assert report["ai"]["status"] == "pending" and not started.is_set()
+    assert report["run_report"]["parameters"]["ai_requested"] is False
+    expected = {name: report["witness"][name] for name in ("stdin", "judgment", "student", "reference")}
+    evidence = {"key": report["explanation_key"]}
+    with ThreadPoolExecutor() as executor:
+        future = executor.submit(client.post, explain, json=evidence)
+        try:
+            assert started.wait(5)
+            second = client.post(endpoint, json={**payload, "analysis_id": "b" * 32, "use_ai": False})
+            assert second.status_code == 200 and second.json()["status"] == "observed_mismatch"
+            assert {name: second.json()["witness"][name] for name in expected} == expected
+        finally:
+            release.set()
+        supplement = future.result(timeout=5).json()
+    assert supplement["status"] == "ok" and len(supplement["suggestions"]) == 1
+    assert set(supplement) == {"model", "status", "suggestions"}
+    assert client.post(explain, json=evidence).status_code == 404
+    no_consent = client.post(endpoint, json={**payload, "model": "qwen-cloud"}).json()
+    assert {name: no_consent["witness"][name] for name in expected} == expected
+    response = client.post(explain, json={"key": no_consent["explanation_key"]}).json()
+    assert response["status"] == "consent_required" and response["suggestions"] == []
 
 
 def test_catalog_cancellation_keeps_worker_counts(lanterns):

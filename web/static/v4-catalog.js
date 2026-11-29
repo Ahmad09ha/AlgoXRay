@@ -391,16 +391,22 @@ function showHints() {
 }
 
 function showModelHints(ai) {
-  by("ai-hints").hidden = current?.status !== "observed_mismatch" || !ai;
+  const visible = current?.status === "observed_mismatch" && Boolean(ai);
+  by("ai-hints").hidden = !visible;
   const list = by("ai-hint-list");
   const traceList = by("trace-ai-list");
   list.replaceChildren();
   traceList.replaceChildren();
-  by("trace-ai").hidden = current?.status !== "observed_mismatch" || !ai?.suggestions.length;
-  if (!ai) return;
-  const status = ai.status === "ok" ? (ai.suggestions.length ? "" : "ما قدّم الموديل فرضية مرتبطة بالتتبّع.") :
-    "تعذّر الحصول على اقتراح من الموديل. التلميحات المبنية على الاختبار متاحة أعلاه.";
+  by("trace-ai").hidden = !visible;
+  if (!visible) return;
+  const statuses = {
+    pending: "عم يحضّر الموديل شرحًا للتتبّع…",
+    consent_required: "لاستخدام الموديل السحابي في الشرح، وافق على الإرسال قبل التحليل.",
+    ok: ai.suggestions.length ? "" : "ما قدّم الموديل تلميحًا مرتبطًا بالتتبّع."
+  };
+  const status = statuses[ai.status] ?? "تعذّر الحصول على شرح من الموديل. التلميحات الأساسية متاحة.";
   text("ai-hint-status", status);
+  text("trace-ai-status", status);
   for (const suggestion of ai.suggestions) {
     const item = document.createElement("li");
     item.append(suggestion.text + " ");
@@ -419,7 +425,18 @@ function showModelHints(ai) {
     }
     list.append(item);
   }
-  if (!traceList.childElementCount) by("trace-ai").hidden = true;
+}
+
+async function attachModelExplanation(analysis, key) {
+  try {
+    const explanation = await request("/explain", { key });
+    if (current !== analysis) return;
+    analysis.ai = explanation;
+  } catch {
+    if (current !== analysis) return;
+    analysis.ai.status = "unavailable_or_invalid";
+  }
+  showModelHints(analysis.ai);
 }
 
 function focusTrace(position) {
@@ -450,11 +467,7 @@ async function start(mode, rechecking = false) {
   } else {
     body.model = by("hint-model").value;
     body.cloud_consent = !localModel(body.model) && by("hint-cloud-consent").checked;
-    if (!localModel(body.model) && !body.cloud_consent) {
-      text("status", "وافق على الإرسال للموديل السحابي أو اختر موديلًا محليًا.");
-      by("hint-cloud-consent").focus();
-      return;
-    }
+    body.defer_ai = true;
     clearResult();
   }
   run = body.analysis_id;
@@ -479,9 +492,11 @@ async function start(mode, rechecking = false) {
         by("checks").append(item);
       }
     } else {
-      render(result, mode);
+      const { explanation_key: key, ...analysis } = result;
+      render(analysis, mode);
       by("verdict").focus({preventScroll: true});
       by("results").scrollIntoView({block: "start"});
+      if (key) void attachModelExplanation(analysis, key);
     }
     text("status", "");
   } catch (error) {

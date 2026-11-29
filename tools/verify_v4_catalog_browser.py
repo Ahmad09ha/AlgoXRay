@@ -33,7 +33,7 @@ def verify(base_url, target, browser_path):
         page = browser.new_page(viewport={"width": 1320, "height": 1000}, accept_downloads=True)
         page.on("pageerror", lambda event: errors.append(str(event)))
         requests = []
-        page.on("request", lambda request: requests.append(request.url) if request.method == "POST" else None)
+        page.on("request", lambda request: requests.append(request.url) if request.method == "POST" and not request.url.endswith("/catalog/explain") else None)
 
         def tab(name):
             page.locator("#tab-" + name).click()
@@ -94,7 +94,7 @@ def verify(base_url, target, browser_path):
             page.locator("#export").click()
         exported = json.loads(Path(downloaded.value.path()).read_text(encoding="utf-8"))
         assert exported["analysis"]["analysis_id"] == bad["analysis_id"]
-        for forbidden in ("reference_source", "reference_graph", "twice ="):
+        for forbidden in ("reference_source", "reference_graph", "explanation_key", "twice ="):
             assert forbidden not in json.dumps(exported)
         assert len(requests) == count, "Reading a report must not run another analysis"
 
