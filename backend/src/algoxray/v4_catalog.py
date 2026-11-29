@@ -10,6 +10,7 @@ from .paths import ROOT
 from .v4_contracts import digest, validate_package
 from .v4_catalog_diagrams import FIELD_KINDS, input_diagram, trace_tables, validate_diagram
 from .v4_run_report import sha
+from .codeforces_tags import source_tags
 
 
 # Keep the original package digests used by the development inventory.
@@ -63,7 +64,7 @@ def public_problem(package):
     parts = CODEFORCES_PROBLEM.fullmatch(url.path) if url.hostname in ("codeforces.com", "www.codeforces.com") else None
     code = "".join(part for part in parts.groups() if part).upper() if parts else None
     builtin_tags = BUILTIN_TAGS.get(manifest["id"], ()) if meta["trust_basis"] == "development_reference" else ()
-    return {"id": manifest["id"], "code": code, "tags": list(meta.get("tags", builtin_tags)),
+    return {"id": manifest["id"], "code": code, "tags": list(meta.get("tags") or builtin_tags or source_tags(meta["url"])),
             "version": meta["version"], "key": digest(package),
             "title": manifest["title"], "statement": manifest["statement"], "url": meta["url"],
             "trust_basis": meta["trust_basis"], "language": "python", "input_layout": manifest["lines"],

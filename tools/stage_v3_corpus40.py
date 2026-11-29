@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"backend/src"),str(ROOT/"results/private-deps")]
 from verify_v3_corpus40 import ADDED,INVALID,domain,oracle
+from algoxray.codeforces_tags import source_tags
 from algoxray.problem_engine_v3 import source_candidate,compile_ir
 from algoxray.v4_contracts import parse_stdin,serialize,generate,smaller,validate_package
 from algoxray.v4_test_plan import construct
@@ -47,6 +48,8 @@ def main():
     c=construct(m,17,level);stdin=serialize(m,c)
     if stdin not in seen:controls.append({"case":c,"expected":oracle(id,stdin),"origin":"independent_calculation"});seen.add(stdin)
    meta={"version":1,"url":d["source_url"],"reference_language":"python","reference_origin":"Development reference authored for source regression, checked against original examples and separate calculation; not an accepted submission","trust_basis":"development_reference","visualization":"execution"}
+   meta["tags"]=source_tags(d["source_url"],d.get("tags",[]))
+   if not meta["tags"]:raise ValueError("Source tags missing; review before staging")
    pkg={"manifest":m,"reference":ref,"controls":controls,"intake":d["intake"],"provenance":draft["provenance"],"catalog":meta,"test_plan":{"version":1,"patterns":{}}}
    validate_package(pkg,allow_pending_review=True)
    path=a.destination/(id+".json")

@@ -200,3 +200,19 @@ await publication; 118A, 158A and 791A have incomplete mutation matrices.
 Eight domains remain unsupported end-to-end: 230A,344A,363B,427A,455A,
 474B,580A,706B. No source bounds clamped, no sandbox caps widened, no
 automatic review blocker hidden. Full 40-problem publication is open.
+
+## Source tag integrity checkpoint (2026-11-29)
+
+Audit of the running catalog: 7 of 13 visible rows had no tags because the
+development-corpus staging tools omitted catalog tags. Queried the official
+Codeforces problemset.problems API; all 41 requested source IDs matched.
+The checked snapshot is used only as display metadata fallback by canonical
+Codeforces URL. Existing curator-provided and built-in tags take precedence.
+Published package bytes, content keys, controls and saved suites are not
+rewritten. The original Codeforces page's tag-box labels are extracted during
+new imports, validated/deduplicated, projected outside the immutable intake
+record, and prefilled in the operator's tags field. Unrecognized sources are
+not assigned invented labels. Corpus staging requires nonempty source labels.
+24 local draft copies backfilled with original backups. Focused 26 tests,
+full backend 456 tests and wheel build passed. Source snapshot metadata only
+(no reference solutions, statements, or user data committed).

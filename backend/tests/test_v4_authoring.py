@@ -15,3 +15,14 @@ def test_reference_unapproved():
     r=draft_reference(MockProvider({"reference":"print(input())","rationale":"proposal"}),m)
     assert r["executed"] is False and r["status"]=="reference_unreviewed"
     with pytest.raises(ProviderError):draft_reference(MockProvider({"reference":"","rationale":"uncertain"}),m)
+
+
+def test_import_source_tags_and_intake_projection():
+    from algoxray.v4_intake import prepare_problem
+    html='<div class="problem-statement"><p>Read n.</p></div><div><span class="tag-box"> math </span><span class="tag-box"> strings </span><span class="tag-box">math</span></div>'
+    url="https://codeforces.com/problemset/problem/9999999/A"
+    r=parse_problem(html,url)
+    assert r["tags"]==["math","strings"]
+    d=prepare_problem("codeforces",url=url,importer=lambda u:parse_problem(html,u))
+    assert d["tags"]==r["tags"] and "tags" not in d["intake"]
+    assert parse_problem('<div class="problem-statement">Read n.</div>',"https://codeforces.com/problemset/problem/112/A")["tags"]==["implementation","strings"]

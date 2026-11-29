@@ -313,3 +313,20 @@ def test_catalog_timeout_keeps_its_status(lanterns):
     assert report["inconclusive_student_outcomes"] == {"timeout": 1}
     assert report["detail"]["student"]["status"] == "timeout"
     assert report["run_report"]["physical_executions"] == 2
+
+
+def test_source_tags_backfill_preserves_package_digest(lanterns):
+    from algoxray.v4_catalog import public_problem
+    from algoxray.v4_contracts import digest
+    for url in ("https://codeforces.com/problemset/problem/112/A","https://codeforces.com/contest/112/problem/A"):
+        package={**lanterns,"catalog":{**lanterns["catalog"],"url":url,"tags":[]}}
+        # Use a non-builtin id to exercise official source fallback.
+        package["manifest"]={**lanterns["manifest"],"id":"reviewed_112a"}
+        before=digest(package)
+        row=public_problem(package)
+        assert row["tags"]==["implementation","strings"] and row["key"]==before
+        assert package["catalog"]["tags"]==[] and digest(package)==before
+        package["catalog"]["tags"]=["curator label"]
+        assert public_problem(package)["tags"]==["curator label"]
+    package["catalog"].update(url="https://example.com/contest/112/problem/A",tags=[])
+    assert public_problem(package)["tags"]==[]
