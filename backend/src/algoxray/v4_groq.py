@@ -24,6 +24,11 @@ def ledger():
 class GroqProvider:
     model:str=MODEL
     timeout:float=90
+
+    @property
+    def call_seconds(self):
+        """Time the engine allows one call: this adapter's own HTTP timeout plus headroom."""
+        return self.timeout+5
     ledger:Ledger=field(default_factory=ledger)
     usage:dict=field(default_factory=dict,init=False)
     def propose(self,task,data,schema):

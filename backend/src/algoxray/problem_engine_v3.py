@@ -771,6 +771,11 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
     if not 1<=attempts<=MAX_ATTEMPTS or not 1<=wall_seconds<=WALL_SECONDS:raise ValueError("Invalid V3 budget")
     if intake is None:intake=prepare_problem("text",text=statement)["intake"]
     validate_intake(intake,statement)
+    # A provider may declare its own per-call time (cloud adapters: their HTTP
+    # timeout); the local model keeps 55 s and the 180 s stage budget unchanged.
+    per_call=getattr(provider,"call_seconds",55)
+    per_call=min(180,per_call) if type(per_call) in (int,float) and per_call>=1 else 55
+    if per_call>55:wall_seconds=max(wall_seconds,attempts*per_call)
     intake=deepcopy(intake);deadline=time.monotonic()+wall_seconds;history=[];sample_origin="imported_or_supplied"
     cancel=threading.Event()
     def ask(task,data,shape):
@@ -778,7 +783,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
         if remaining<=0:raise ProviderError("inference_deadline")
         # Use the established, allowlisted provider task and preserve the
         # stage in the payload (including cache identity). No provider changes.
-        return bounded_propose(provider,"contract_draft",{"stage":task,**data},shape,cancel=cancel,deadline=min(55,remaining))
+        return bounded_propose(provider,"contract_draft",{"stage":task,**data},shape,cancel=cancel,deadline=min(per_call,remaining))
     if not intake["samples"]:
         samples=extract_samples(statement)
         sample_origin="source_labels" if samples else "missing"

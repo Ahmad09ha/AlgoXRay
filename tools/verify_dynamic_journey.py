@@ -420,6 +420,9 @@ class SerialModel:
         self.calls = []
         from algoxray.v4_gemini import provider_for
         self.provider = provider_for(self.model, cloud_consent=self.consent)
+        # The engine reads call_seconds; pacing happens inside a call, so it is added.
+        if hasattr(self.provider, "call_seconds"):
+            self.call_seconds = self.provider.call_seconds + self.min_interval
 
     def propose(self, task, data, schema):
         with MODEL_LOCK:
