@@ -4,6 +4,8 @@ from pathlib import Path
 import verify_v3_corpus20 as core
 
 ADDED={
+"208A":("AWUBWUBB\n","A B","s=input()\nprint(' '.join(w for w in s.split('WUB') if w))\n","' '.join","''.join",[("word",1,200)]),
+"677A":("3 5\n5 6 10\n","5","n,h=map(int,input().split())\na=list(map(int,input().split()))\nprint(n+sum(x>h for x in a))\n","x>h","x>=h",[(1,1000),(1,1000),("ints",1,2000)]),
 "136A":("3\n2 3 1\n","3 1 2","n=int(input())\np=list(map(int,input().split()))\na=[0]*n\nfor i,x in enumerate(p,1):\n    a[x-1]=i\nprint(*a)\n","print(*a)","print(*p)",[(1,100),("ints",1,100)]),
 "144A":("3\n1 2 3\n","3","n=int(input())\na=list(map(int,input().split()))\ni=a.index(max(a))\nj=n-1-a[::-1].index(min(a))\nprint(i+n-1-j-(i>j))\n","(i>j)","(i<j)",[(2,100),("ints",1,100)]),
 "469A":("3\n1 1\n2 1 2\n","Oh, my keyboard!","n=int(input())\na=list(map(int,input().split()))[1:]\nb=list(map(int,input().split()))[1:]\nprint('I become the guy.' if len(set(a+b))==n else 'Oh, my keyboard!')\n","len(set(a+b))","len(a+b)",[(1,100),(0,100),("ints",1,100),(0,100),("ints",1,100)]),
@@ -17,10 +19,9 @@ ADDED={
 "467A":("1\n1 3\n","1","n=int(input())\nans=0\nfor _ in range(n):\n    p,q=map(int,input().split())\n    if q-p>=2:ans+=1\nprint(ans)\n","q-p>=2","q-p>2",[(0,100),(0,100)]),
 "520A":("27\nabcdefghijklmnopqrstuvwxyzA\n","YES","n=int(input())\ns=input()\nprint('YES' if len(set(s.lower()))==26 else 'NO')\n","s.lower()","s",[(1,100),("word",1,100)]),
 }
-INVALID={"136A":["3\n1 1 2","2\n1 3"],"144A":["1\n1","2\n1 101"],"469A":["3\n2 1 1\n0","3\n1 4\n0","2\n3 1 2 3\n0"],"96A":["000","111","012"],"118A":["aoyeui","ab1"],"160A":["0","2\n1","1\n101"],"271A":["999","9001"],
+INVALID={"208A":["WUB","WUBWUB","Ab","A"*201],"677A":["2 3\n1 7","1 1\n3","0 5"],"136A":["3\n1 1 2","2\n1 3"],"144A":["1\n1","2\n1 101"],"469A":["3\n2 1 1\n0","3\n1 4\n0","2\n3 1 2 3\n0"],"96A":["000","111","012"],"118A":["aoyeui","ab1"],"160A":["0","2\n1","1\n101"],"271A":["999","9001"],
          "281A":["ab1","a"*1001],"467A":["1\n2 1","0","2\n1 2"],"520A":["3\nab","2\nA1","101\n"+"a"*101]}
 GAPS={
-"208A":"guaranteed at least one original word; exclude all-WUB strings and support 200-character source cap",
 "230A":"scalar header followed by dependent repeat count; current repeat is the entire input body, not a mixed header",
 "344A":"100000 repeated rows exceeds current 1000 count and 16384-byte worker input",
 "363B":"150000 list elements exceeds current limit; any minimum-window index output requires semantic checker",
@@ -28,12 +29,15 @@ GAPS={
 "455A":"100000-element list exceeds current cap; DP requires larger execution and trace cases",
 "474B":"large arrays, sum bound and dependent query upper bound from array sum",
 "580A":"100000-element list and 1e9 values exceed current input budget",
-"677A":"height upper bound is 2*h; current list bound references earlier scalar without multiplier",
 "706B":"large array and separate repeated query block; output budget and trace limits",
 }
 def domain(id,raw):
  t=raw.split()
  try:
+  if id=="208A":return len(t)==1 and 1<=len(t[0])<=200 and all(x in string.ascii_uppercase for x in t[0]) and bool(t[0].replace("WUB",""))
+  if id=="677A":
+   v=list(map(int,t));n,h=v[:2]
+   return 1<=n<=1000 and 1<=h<=1000 and len(v)==n+2 and all(1<=x<=2*h for x in v[2:])
   if id=="469A":
    lines=raw.splitlines()
    if len(lines)!=3:return False
@@ -55,6 +59,11 @@ def domain(id,raw):
 def oracle(id,raw):
  assert domain(id,raw),(id,raw[:120])
  t=raw.split()
+ if id=="208A":
+  import re
+  return re.sub(r"(?:WUB)+"," ",t[0]).strip()
+ if id=="677A":
+  v=list(map(int,t));return str(sum(1 if x<=v[1] else 2 for x in v[2:]))
  if id=="136A":
   v=list(map(int,t));return " ".join(str(v[1:].index(i)+1) for i in range(1,v[0]+1))
  if id=="144A":
@@ -84,10 +93,11 @@ def main():
  import argparse
  p=argparse.ArgumentParser()
  p.add_argument("--sources",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--image",required=True)
- p.add_argument("--parallel",type=int,default=2);p.add_argument("--only",nargs="*")
+ p.add_argument("--parallel",type=int,default=2);p.add_argument("--only",nargs="*");p.add_argument("--retry-budget",action="store_true")
  args=p.parse_args()
  core.DATA=ADDED;core.INVALID=INVALID;core.UNSUPPORTED=set();core.domain=domain;core.oracle=oracle
  sys.argv=[sys.argv[0],"--sources",str(args.sources),"--output",str(args.output),"--image",args.image,"--parallel",str(args.parallel)]
  if args.only:sys.argv+=["--only",*args.only]
+ if args.retry_budget:sys.argv.append("--retry-budget")
  core.main()
 if __name__=="__main__":main()

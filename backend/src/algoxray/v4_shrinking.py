@@ -98,7 +98,7 @@ def candidates(manifest, case):
             low, high = bounds(manifest, field, case)
             for dependent in fields:
                 if dependent.get("max_from") == name and case[dependent["name"]]:
-                    low = max(low, max(case[dependent["name"]]))
+                    low = max(low, -(-max(case[dependent["name"]])//dependent.get("max_from_factor",1)))
                 if dependent.get("min_from") == name and case[dependent["name"]]:
                     high = min(high, min(case[dependent["name"]]))
             options = numeric_values(v, low, high)

@@ -1,6 +1,6 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor")
 
 MANUAL_REVIEWS=(
     "Manual semantic review: repeated cases and count bounds.",
@@ -9,6 +9,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: exhaustive text choices.",
     "Manual semantic review: dependent word lengths.",
     "Manual semantic review: required word character groups.",
+    "Manual semantic review: excluded repeated-token words and scaled element bounds.",
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
 )
 
@@ -173,6 +174,14 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         value=fields[field][attr];found=quote in statement
         if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
             literal=True
+        elif attr=="exclude_repeated_token" and found:
+            literal=(value=="WUB" and quote=="It is also guaranteed that initially the song had at least one word." and 'no word contained substring "WUB" in it' in statement)
+        elif attr=="alphabet" and found and value==string.ascii_uppercase and quote=="uppercase English letters":
+            literal=True
+        elif attr in ("max","max_from_factor") and found and "max_from_factor" in fields[field]:
+            f=fields[field];parent=fields.get(f["max_from"],{});factor=f["max_from_factor"]
+            relation=re.fullmatch(r"1\s*(?:<=|\u2264)\s*[A-Za-z]i\s*(?:<=|\u2264)\s*(\d+)\s*([A-Za-z][A-Za-z0-9_]*)",quote)
+            literal=bool(relation and int(relation[1])==factor and relation[2].lower()==f["max_from"] and f["max"]==factor*parent.get("max",-1))
         elif attr=="required_groups" and found:
             # Exact, deliberately narrow source-language equivalences. The
             # complete semantic implication still needs operator review.
@@ -216,6 +225,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
+        if any("exclude_repeated_token" in f or "max_from_factor" in f for f in manifest["fields"]):pending.append("Manual semantic review: excluded repeated-token words and scaled element bounds.")
         if any("required_groups" in f for f in manifest["fields"]):pending.append("Manual semantic review: required word character groups.")
         if any("separator" in f or "ones" in f for f in manifest["fields"]):pending.append("Manual semantic review: separated word syntax and binary matrix cardinality.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
@@ -259,11 +269,12 @@ def field_schema(version=1):
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
     if version==2:
         variants.append(variant("word",{"alphabet":{"type":"string"},"length_from":{"type":"string"}}))
+        variants.append(variant("word",{"alphabet":{"type":"string"},"exclude_repeated_token":{"type":"string","minLength":1,"maxLength":16}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"required_groups":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1}}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"separator":{"type":"string","minLength":1,"maxLength":1}}))
         variants.append(variant("matrix",{"rows":{"type":"integer","minimum":1,"maximum":32},"cols":{"type":"integer","minimum":1,"maximum":32},"ones":{"type":"integer","minimum":0,"maximum":1024}}))
         for variant in variants:
             if variant["properties"]["kind"].get("const")=="ints":
                 variant["properties"].update(sorted={"type":"boolean"}, descending={"type":"boolean"}, unique={"type":"boolean"},
-                                             min_from={"type":"string"}, max_from={"type":"string"})
+                                             min_from={"type":"string"}, max_from={"type":"string"}, max_from_factor={"type":"integer","minimum":1,"maximum":16})
     return {"oneOf":variants}

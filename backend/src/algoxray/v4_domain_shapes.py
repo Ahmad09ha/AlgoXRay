@@ -6,7 +6,16 @@ def word_extents(field):
     lo=max(lo,len(field.get("required_groups",[])))
     return lo,hi
 
+def forbidden_repeat(field,value):
+    token=field.get("exclude_repeated_token")
+    return bool(token and len(value)%len(token)==0 and value==token*(len(value)//len(token)))
+
+def repair_word(field,value):
+    if not forbidden_repeat(field,value):return value
+    return next(c for c in field["alphabet"] if c!=value[0])+value[1:]
+
 def word_valid(field,value):
+    if forbidden_repeat(field,value):return False
     if any(not any(x in group for x in value) for group in field.get("required_groups",[])):return False
     if "separator" not in field:return True
     terms=value.split(field["separator"])

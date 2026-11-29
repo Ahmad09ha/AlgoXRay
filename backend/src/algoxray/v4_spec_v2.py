@@ -4,17 +4,17 @@ Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
 import random
-from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid
+from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid, repair_word
 
 VERSION=2
 MAX_CASES=1000
 FLAGS=("sorted","descending","unique")
-ELEMENT_BOUNDS=("min_from","max_from")
+ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 OPS={"le","lt","ge","gt","eq"}
 
 def legacy_body(m):
     return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
 
 def bounds(m,f,values):
     low,high=f["min"],f["max"]
@@ -48,7 +48,7 @@ def element_bounds(field, values):
     if "min_from" in field:
         low = max(low, values[field["min_from"]])
     if "max_from" in field:
-        high = min(high, values[field["max_from"]])
+        high = min(high, values[field["max_from"]]*field.get("max_from_factor",1))
     return low, high
 
 def validate_manifest(m):
@@ -89,7 +89,16 @@ def validate_manifest(m):
                 raise ValueError("Dependent word length requires an earlier integer or word and an alphabet")
             if (low,high)!=(src["min"],src["max"]):
                 raise ValueError("Dependent word length bounds must equal the source domain")
-        for key in ELEMENT_BOUNDS:
+        if "exclude_repeated_token" in f:
+            token=f["exclude_repeated_token"]
+            if (f["kind"]!="word" or "alphabet" not in f or any(k in f for k in ("separator","required_groups","length_from")) or
+                type(token) is not str or not 1<=len(token)<=16 or not set(token)<=set(f["alphabet"]) or len(f["alphabet"])<2 or low<1):
+                raise ValueError("Excluded repeated token requires independent nonempty alphabet word")
+        if "max_from_factor" in f:
+            factor=f["max_from_factor"]
+            if f["kind"]!="ints" or "max_from" not in f or type(factor) is not int or not 1<=factor<=16:
+                raise ValueError("Dependent element factor requires max_from and integer factor in 1..16")
+        for key in ("min_from","max_from"):
             if key not in f:
                 continue
             name = f[key]
@@ -98,7 +107,7 @@ def validate_manifest(m):
             if key == "min_from":
                 low = max(low, prior[name]["max"])
             else:
-                high = min(high, prior[name]["min"])
+                high = min(high, prior[name]["min"]*f.get("max_from_factor",1))
         if low > high:
             raise ValueError("Element bounds do not guarantee a constructible interval")
         if f.get("unique"):
@@ -182,7 +191,7 @@ def validate_body(m,c):
         if f["kind"]=="matrix" and not matrix_valid(f,v):
             raise ValueError("Matrix ones count violated: "+f["name"])
         if f["kind"]=="word" and not word_valid(f,v):
-            raise ValueError(("Separated word syntax violated: " if "separator" in f else "Required word group missing: ")+f["name"])
+            raise ValueError(("Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+f["name"])
         if f["kind"]=="word" and "length_from" in f:
             lo,hi=word_bounds(f,c)
             if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
@@ -260,7 +269,7 @@ def strategy(m):
                     positions=draw(st.lists(st.integers(0,size-1),min_size=len(groups),max_size=len(groups),unique=True))
                     for pos,group in zip(positions,groups):chars[pos]=draw(st.sampled_from(list(group)))
                     v="".join(chars)
-                else:v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
+                else:v=repair_word(f,draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi)))
             elif kind=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
                 if "ones" in f:
