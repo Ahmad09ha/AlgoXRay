@@ -722,6 +722,9 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
  <label><input type="checkbox" id="deep-prepare-reviewed"> راجعت جودة الحزمة وحدودها؛ النشر التجريبي لا يثبت صحة جميع الحلول.</label>
  <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>
+ <div id="deep-publish-result" class="ux-status-message" hidden>
+ <p id="deep-publish-message" role="status" aria-live="polite"></p>
+ <a id="deep-publish-student" href="/v4/catalog" target="_blank" rel="noopener" hidden>افتح واجهة الطالب لمشاهدة المسألة</a></div>
  <details id="deep-publication-history"><summary>سجل النشر والرجوع لإصدار سابق</summary>
  <button type="button" id="deep-load-history">تحميل سجل المسألة المحددة</button>
  <label>الإصدار السابق <select id="deep-editions"></select></label>
@@ -737,9 +740,36 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <p id="deep-knowledge-status" role="status"></p></details>`;
  $("catalog-authoring").append(panel);
  const memoryKey = "algoxray-preparation-job";
- let job = null, timer = null, inFlight = false, editions = null;
+ let job = null, timer = null, inFlight = false, editions = null, publicationState = "unknown";
  const active = () => job && ["queued", "running", "cancelling"].includes(job.status);
- const canPublish = () => job?.status === "completed" && !job.readiness?.blocking?.length;
+ const canPublish = () => job?.status === "completed" && !job.readiness?.blocking?.length && !["checking","published"].includes(publicationState);
+ function publicationMessage(state, message) {
+  publicationState=state;
+  const panel=$("deep-publish-result");
+  panel.hidden=!message;
+  panel.dataset.tone=state==="published"?"success":state==="error"?"warning":"neutral";
+  msg("deep-publish-message",message);
+  $("deep-publish-student").hidden=state!=="published";
+ }
+ function markPublished(count) {
+  publicationMessage("published","تم نشر المسألة بنجاح في كتالوج الطالب — "+count+" اختباراً محفوظاً.");
+  $("deep-prepare-reviewed").checked=false;
+  if(job) render(job);
+ }
+ async function syncPublication(id) {
+  if(!job || job.job_id!==id || job.status!=="completed" || inFlight) return;
+  publicationMessage("checking","جاري التحقق من حالة النشر...");
+  render(job);
+  try {
+   const result=await api("/api/v4/catalog/publication/history",{problem_id:job.problem_id});
+   if(job?.job_id!==id || inFlight) return;
+   const current=result.current;
+   if(current?.enabled && current.key===job.package_key && current.prepared_key===job.artifact_key) markPublished(job.tests);
+   else publicationMessage("unpublished","الحزمة جاهزة للمراجعة. لم تُنشر هذه النسخة بعد.");
+  } catch(error) {
+   if(job?.job_id===id && !inFlight) publicationMessage("error","تعذر التحقق من حالة النشر: "+error.message);
+  } finally {if(job?.job_id===id) render(job);}
+ }
  const qualityLabels = {
   preparation_incomplete: "التحضير جزئي أو ملغى.",
   mandatory_tests_missing: "بعض الاختبارات الإلزامية غير متوفرة.",
@@ -759,6 +789,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  }
  function render(data) {
   const changed = !job || job.job_id !== data.job_id || job.status !== data.status;
+  if(!job || job.job_id!==data.job_id) publicationMessage("unknown","");
   job = data;
   if (changed) {
    $("deep-prepare-reviewed").checked = false;
@@ -799,6 +830,8 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   $("deep-prepare-existing").disabled = !!active() || inFlight;
   $("deep-prepare-cancel").disabled = !active() || job.status === "cancelling";
   $("deep-prepare-resume").disabled = !!active() || !job.resumable || inFlight;
+  $("deep-prepare-reviewed").disabled = publicationState==="published" || publicationState==="checking" || inFlight;
+  $("deep-prepare-publish").textContent=publicationState==="published"?"تم النشر":publicationState==="publishing"?"جاري النشر...":"نشر الحزمة المحضرة";
   $("deep-prepare-publish").disabled = !canPublish() || !$("deep-prepare-reviewed").checked || inFlight;
   $("deep-knowledge-approve").disabled = job.status !== "completed" || !$("deep-knowledge-review").checked || $("deep-knowledge-rights").value.trim().length < 12 || inFlight;
  }
@@ -809,6 +842,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
    const data = await api("/api/v4/preparation/status", {job_id:id});
    if (job && job.job_id !== id) return;
    render(data);
+   if(data.status==="completed") await syncPublication(id);
    if (active()) timer = setTimeout(() => poll(id),2000);
   } catch(error) {
    msg("deep-prepare-status", error.message);
@@ -869,13 +903,19 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  $("deep-prepare-publish").addEventListener("click", async () => {
   if (!canPublish() || !$("deep-prepare-reviewed").checked || inFlight) return;
   inFlight = true;
-  $("deep-prepare-publish").disabled = true;
+  publicationMessage("publishing","جاري نشر الحزمة المحضرة...");
+  render(job);
   try {
    const r = await api("/api/v4/preparation/publish",{job_id:job.job_id,owner_reviewed:true});
-   await publishedCatalog();
-   msg("deep-prepare-status","تم نشر حزمة بإصدار محدد: "+r.prepared_tests+" اختبار محفوظ.");
-  } catch(error) { msg("deep-prepare-status",error.message); }
-  finally { inFlight = false; $("deep-prepare-reviewed").checked=false; $("deep-prepare-publish").disabled=true; }
+   if(r.status!=="published" || r.prepared_key!==job.artifact_key) throw Error("لم يؤكد الخادم نشر الحزمة المطلوبة.");
+   markPublished(r.prepared_tests);
+   try { await publishedCatalog(); } catch(error) {
+    publicationMessage("published","تم نشر المسألة بنجاح — "+r.prepared_tests+" اختباراً محفوظاً. تعذر تحديث القائمة هنا؛ افتح واجهة الطالب.");
+   }
+  } catch(error) {
+   publicationMessage("error","تعذر نشر الحزمة: "+error.message+" — يمكنك إعادة المحاولة.");
+  }
+  finally { inFlight = false; render(job); }
  });
  const selectedProblem = () => $("catalog-published").selectedOptions[0]?.dataset.problemId;
  function clearHistory() {
@@ -910,6 +950,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
     package_key:edition.key, prepared_key:edition.prepared_key || null, publication_revision:editions.revision});
    await publishedCatalog();
    clearHistory();
+   if(job?.status==="completed") await syncPublication(job.job_id);
    msg("deep-edition-status", "تمت استعادة الإصدار " + edition.version + ".");
   } catch (error) { msg("deep-edition-status", error.message); }
  });
