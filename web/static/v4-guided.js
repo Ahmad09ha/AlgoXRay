@@ -76,7 +76,7 @@
  const authorForm=window.AlgoXRayReviewForm.form(
   ()=>JSON.parse(by("package").value),
   pkg=>{by("package").value=JSON.stringify(pkg,null,2);by("package").dispatchEvent(new Event("input",{bubbles:true}));},
-  async pkg=>{setBusy(true);try{return await api("/api/v4/packages/preflight",{package:pkg})}finally{setBusy(false)}},
+  async pkg=>{setBusy(true);try{return await api("/api/v4/packages/draft/preflight",{package:pkg})}finally{setBusy(false)}},
   ()=>busy);
  const author=disclosure("إدخال المرجع والاختبارات دون JSON","ux-human-review",[authorForm.panel]);
  packageReview.lastElementChild.insertBefore(author,packageJson);

@@ -1,6 +1,60 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
-import hashlib,re
+import hashlib,re,string
 ATTRS=("min","max","alphabet","length","length_from","rows","rows_from","cols","cols_from")
+
+MANUAL_REVIEWS=(
+    "Manual semantic review: repeated cases and count bounds.",
+    "Manual semantic review: scalar relations and their direction.",
+    "Manual semantic review: list ordering and uniqueness.",
+)
+
+def alphabet_supported(value, quote):
+    return value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None
+
+def repeated_word_draft(statement, manifest):
+    """Recognize a complete, explicit repeated-word input section, not just a sample."""
+    if manifest.get("schema_version") != 2:
+        return None
+    pattern = (r"\bInput\s+The first line contains an integer ([a-z][a-z0-9_]*)\s*"
+               r"\(\s*(\d+)\s*(?:<=|≤)\s*\1\s*(?:<=|≤)\s*(\d+)\s*\)\.\s*"
+               r"Each of the following \1 lines contains one word\.\s*"
+               r"All the words consist of (lowercase (?:Latin|English) letters) and possess "
+               r"the lengths of from (\d+) to (\d+) characters\.\s*Output\b")
+    match = re.search(pattern, statement, re.I)
+    if not match:
+        return None
+    _, count_min, count_max, alphabet_quote, word_min, word_max = match.groups()
+    quote = statement[match.start(5):match.end(6)]
+    m = {**manifest, "fields":[{"name":"word","kind":"word","min":int(word_min),"max":int(word_max),
+         "alphabet":string.ascii_lowercase}], "lines":[["word"]],
+         "repeat":{"min":int(count_min),"max":int(count_max)}}
+    m.pop("relations",None)
+    evidence=[{"field":"word","attribute":a,"quote":quote} for a in ("min","max")]
+    evidence.append({"field":"word","attribute":"alphabet","quote":alphabet_quote})
+    return m,evidence
+
+def sample_issues(manifest,intake):
+    from .v4_contracts import parse_stdin
+    issues=[]
+    for index,sample in enumerate((intake or {}).get("samples",[]),1):
+        try:parse_stdin(manifest,sample["stdin"])
+        except (ValueError,TypeError,KeyError) as exc:issues.append(f"Sample {index}: {exc}")
+    return issues
+
+def resolve_semantic_review(package):
+    """Explicit owner approval resolves only known semantic-review reminders."""
+    p=dict(package)
+    if "provenance" not in p:return p
+    provenance=dict(p["provenance"])
+    checked=review_draft(p["manifest"]["statement"],p["manifest"],provenance["evidence"],[])
+    applicable=set(checked["provenance"]["unresolved"]) & set(MANUAL_REVIEWS)
+    pending=provenance["unresolved"]
+    reviewed=[x for x in pending if x in applicable]
+    if reviewed:
+        provenance["unresolved"]=[x for x in pending if x not in applicable]
+        provenance["semantic_review"]=sorted(set(provenance.get("semantic_review",[])+reviewed))
+        p["provenance"]=provenance
+    return p
 
 def review_draft(statement,manifest,evidence=(),unresolved=()):
     if type(evidence) is not list or len(evidence)>48:raise ValueError("Invalid constraint quotations")
@@ -14,7 +68,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
         value=fields[field][attr];found=quote in statement
-        literal=found and (str(value) in re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",quote) if type(value) is int else str(value) in quote)
+        literal=found and (str(value) in re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
@@ -28,10 +82,10 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
             "scope":"Exact quotation/literal checks only. Numeric direction, units and full mathematical fidelity require owner review."}
 
-def validate_provenance(p):
+def validate_provenance(p, *, allow_pending_review=False):
     provenance=p.get("provenance")
     if provenance is None:return
-    if type(provenance) is not dict or set(provenance)!={"statement_sha256","evidence","unresolved"}:
+    if type(provenance) is not dict or not {"statement_sha256","evidence","unresolved"}<=set(provenance)<={"statement_sha256","evidence","unresolved","semantic_review"}:
         raise ValueError("Invalid package provenance")
     expected=hashlib.sha256(p["manifest"]["statement"].encode()).hexdigest()
     if provenance["statement_sha256"]!=expected:raise ValueError("Provenance statement hash mismatch")
@@ -39,8 +93,14 @@ def validate_provenance(p):
     if type(pending) is not list or len(pending)>48 or any(type(x) is not str or len(x)>400 for x in pending):
         raise ValueError("Invalid unresolved constraints")
     checked=review_draft(p["manifest"]["statement"],p["manifest"],provenance["evidence"],[])
-    if checked["uncited_attributes"]:raise ValueError("Resolve unmatched constraint quotations before approval")
-    if pending:raise ValueError("Resolve draft constraints before approving this package")
+    reviewed=provenance.get("semantic_review",[])
+    applicable=set(checked["provenance"]["unresolved"]) & set(MANUAL_REVIEWS)
+    if type(reviewed) is not list or any(type(x) is not str or x not in applicable for x in reviewed):
+        raise ValueError("Invalid semantic review record")
+    if not allow_pending_review:
+        if checked["uncited_attributes"]:raise ValueError("Resolve unmatched constraint quotations before approval: "+", ".join(checked["uncited_attributes"]))
+        if pending:raise ValueError("Resolve draft constraints before approving this package")
+    return checked
 
 def field_schema(version=1):
     """Mutually exclusive shapes: an int-list has fixed OR dependent length, never both."""

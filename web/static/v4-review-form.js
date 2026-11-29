@@ -17,8 +17,8 @@ window.AlgoXRayReviewForm=(()=>{
    const c=Object.create(null);
    for(const f of m.fields){
     if(!f||typeof f.name!=="string"||! /^[a-z][a-z0-9_]{0,30}$/.test(f.name))throw Error("اسم حقل غير صالح.");
-    if(f.kind==="int")c[f.name]=integer();
-    else if(f.kind==="word")c[f.name]=take();
+    if(f.kind==="int"){const n=integer();if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
+    else if(f.kind==="word"){const w=take();if(w.length<f.min||w.length>f.max||[...w].some(ch=>!f.alphabet.includes(ch)))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
     else if(f.kind==="ints")c[f.name]=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
     else if(f.kind==="matrix")c[f.name]=Array.from({length:dim(f,"rows",c,32)},()=>Array.from({length:dim(f,"cols",c,32)},integer));
     else throw Error("نوع مدخل غير مدعوم في النموذج.");
@@ -27,10 +27,10 @@ window.AlgoXRayReviewForm=(()=>{
   }
   let c;
   if(m.repeat){
-   const t=integer();if(t<1||t>16)throw Error("عدد الحالات خارج النطاق المدعوم.");
+   const t=integer();if(t<m.repeat.min||t>m.repeat.max||t>100)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
    c={t,cases:Array.from({length:t},body)};
   }else c=body();
-  if(i!==tokens.length)throw Error("توجد قيم إضافية لا تنتمي إلى صيغة المدخل.");
+  if(i!==tokens.length)throw Error("توجد "+(tokens.length-i)+" قيمة إضافية بعد قراءة المدخل. راجع عدد الحالات وترتيب الحقول.");
   return c;
  }
  function format(m,c){
@@ -38,6 +38,15 @@ window.AlgoXRayReviewForm=(()=>{
    const v=c[k];return Array.isArray(v)?(Array.isArray(v[0])?v.map(r=>r.join(" ")).join("\n"):v.join(" ")):String(v);
   }).join(" ")).join("\n")+"\n";
   return m.repeat?String(c.t)+"\n"+c.cases.map(body).join(""):body(c);
+ }
+ function normalizeInput(m,raw){
+  // All supported fields are token-based. Preserve potentially meaningful
+  // empty lines (zero-length words/lists); never normalize Python source.
+  const canBeEmpty=m.fields.some(f=>f.kind==="word"&&f.min===0||f.kind==="ints"&&(f.length===0||f.length_from&&m.fields.find(x=>x.name===f.length_from)?.min===0));
+  let lines=raw.replace(/\r\n?/g,"\n").split("\n").map(line=>line.trim().replace(/[ \t]+/g," "));
+  if(!canBeEmpty){while(lines.length&&lines[0]==="")lines.shift();while(lines.length&&lines[lines.length-1]==="")lines.pop();}
+  else if(lines[lines.length-1]==="")lines.pop();
+  return lines.join("\n")+"\n";
  }
  function form(readPackage,writePackage,api,isBusy){
   const panel=el("div");panel.className="ux-human-review";
@@ -49,14 +58,14 @@ window.AlgoXRayReviewForm=(()=>{
   function addRow(stdin="",expected=""){
    if(rows.length>=8)return;
    const row=el("div");row.className="ux-human-test";
-   const title=el("strong","اختبار مستقل");const input=txt("المدخل",stdin,2),output=txt("الخرج المتوقع",expected,2);
+   const title=el("strong","اختبار مستقل "+(rows.length+1));const input=txt("المدخل",stdin,2),output=txt("الخرج المتوقع",expected,2);
    const remove=el("button","حذف");remove.type="button";
    const item={row,input:input.input,output:output.input,remove};
    remove.onclick=()=>{if(isBusy()||rows.length<=2)return;rows=rows.filter(x=>x!==item);row.remove();dirty=true;syncButtons()};
    input.input.oninput=output.input.oninput=()=>{dirty=true};row.append(title,input.wrap,output.wrap,remove);testList.append(row);rows.push(item);syncButtons();
   }
   function syncButtons(){
-   for(const r of rows)r.remove.disabled=isBusy()||rows.length<=2;
+   for(const [index,r] of rows.entries()){r.remove.disabled=isBusy()||rows.length<=2;r.row.querySelector("strong").textContent="اختبار مستقل "+(index+1);}
    extra.disabled=isBusy()||rows.length>=8;
   }
   const extra=el("button","إضافة اختبار");extra.type="button";extra.onclick=()=>{if(!isBusy()){addRow();dirty=true}};
@@ -70,18 +79,23 @@ window.AlgoXRayReviewForm=(()=>{
     if(JSON.stringify(pkg)!==baseline||JSON.stringify(pkg.manifest)!==manifestKey)throw Error("تغيّرت القيود. افتح نموذج المراجعة مرة أخرى.");
     if(!ref.input.value.trim())throw Error("أضف الحل المرجعي أولاً.");
     pkg.reference=ref.input.value;
-    pkg.controls=rows.map(r=>{
-     const c=parse(pkg.manifest,r.input.value);
-     const raw=r.input.value.replace(/\r\n?/g,"\n");
-     if(raw!==format(pkg.manifest,c)&&raw+"\n"!==format(pkg.manifest,c))
-      throw Error("رتب المدخل بنفس أسطر المسألة وقيمها، دون فراغات إضافية. استخدم العقد التقني للحالات الخاصة.");
-     return {case:c,expected:r.output.value};
+    pkg.controls=rows.map((r,index)=>{
+     try{
+      if(new TextEncoder().encode(r.input.value).length>65536)throw Error("المدخل الملصق كبير جداً.");
+      const raw=normalizeInput(pkg.manifest,r.input.value);
+      const c=parse(pkg.manifest,raw);
+      if(raw!==format(pkg.manifest,c))
+       throw Error("رتب المدخل على نفس أسطر المسألة. لا تغيّر الأسطر الداخلية المطلوبة.");
+      const expected=["tokens","unordered_tokens","float_tokens"].includes(pkg.manifest.output)?r.output.value.trim():r.output.value;
+      return {case:c,expected};
+     }catch(e){throw Error("الاختبار "+(index+1)+": "+e.message);}
     });
     // Pure validation. A successful preflight neither executes nor approves.
     const checked=await api(pkg);
     if(isBusy()||JSON.stringify(readPackage())!==baseline)throw Error("تغيّرت المسألة أثناء الفحص.");
     dirty=false;baseline=JSON.stringify(pkg);writePackage(pkg);
-    status.textContent="حُفظت المدخلات والمرجع. راجع القيود والنتائج قبل التحليل؛ الفحص البنيوي ليس اعتماداً.";
+    const blockers=[...(checked.uncited_attributes||[]),...(checked.sample_issues||[]),...(checked.unresolved||[]).filter(x=>!x.startsWith("Manual semantic review:"))];
+    status.textContent=blockers.length?"حُفظت المسودة، لكن النشر يحتاج تصحيح القيود: "+blockers.join(" · "):"حُفظت المدخلات والمرجع. راجع القيود والنتائج قبل النشر؛ الحفظ ليس اعتماداً.";
    }catch(e){status.textContent=String(e.message||e)}
   };
   const reset=el("button","إلغاء التعديلات");reset.type="button";reset.onclick=()=>{if(!isBusy())refresh()};
@@ -90,15 +104,19 @@ window.AlgoXRayReviewForm=(()=>{
    let pkg;
    try{pkg=readPackage();if(!pkg?.manifest)throw Error()}catch(e){manifestKey=baseline=null;dirty=false;ref.input.value="";testList.replaceChildren();rows=[];save.disabled=true;status.textContent="جهّز قيود المسألة أولاً.";return}
    manifestKey=JSON.stringify(pkg.manifest);baseline=JSON.stringify(pkg);dirty=false;status.textContent="";
+  note.textContent="أدخل حلاً مرجعياً واختبارين مستقلين على الأقل، وراجع الأمثلة المستوردة. "+(pkg.manifest.repeat?"السطر الأول عدد الحالات ("+pkg.manifest.repeat.min+"–"+pkg.manifest.repeat.max+")، ثم لكل حالة: ":"ترتيب المدخل: ")+pkg.manifest.lines.map(line=>line.join(" ")).join(" / ")+". تُنظّف الفراغات الزائدة دون حذف الأسطر الداخلية.";
    ref.input.value=typeof pkg.reference==="string"?pkg.reference:"";
    testList.replaceChildren();rows=[];
    try{for(const c of (pkg.controls||[]).slice(0,8))addRow(format(pkg.manifest,c.case),c.expected)}
    catch(e){status.textContent="تعذر عرض بعض الحالات؛ راجع العقد التقني."}
-   while(rows.length<2)addRow();
+   if(!rows.length)for(const sample of (pkg.intake?.samples||[]).slice(0,8)){
+   try{const raw=normalizeInput(pkg.manifest,sample.stdin);const c=parse(pkg.manifest,raw);if(raw===format(pkg.manifest,c))addRow(raw,sample.stdout);}catch(e){/* Invalid samples cannot become controls. */}
+  }
+  while(rows.length<2)addRow();
    syncButtons();save.disabled=isBusy();
   }
   function setBusy(v){ref.input.disabled=v;save.disabled=v||manifestKey===null;reset.disabled=v;for(const r of rows){r.input.disabled=v;r.output.disabled=v}syncButtons()}
   return {panel,refresh,setBusy,isDirty:()=>dirty};
  }
- return {form,parse,format};
+ return {form,parse,format,normalizeInput};
 })();

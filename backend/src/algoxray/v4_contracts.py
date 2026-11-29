@@ -243,7 +243,7 @@ def parse_stdin(manifest, stdin):
         raise ValueError("Unexpected extra input lines")
     return validate_case(manifest, case)
 
-def validate_package(p):
+def validate_package(p, *, allow_pending_review=False):
     if type(p) is not dict or not {"manifest","reference","controls"}<=set(p)<={"manifest","reference","controls","reference_alt","provenance","intake","checker","catalog","test_plan","logic_contract"}: raise ValueError("Expected manifest,reference,controls")
     m=validate_manifest(p["manifest"])
     if "checker" in p:
@@ -281,9 +281,13 @@ def validate_package(p):
     if "intake" in p:
         from .v4_intake import validate_intake
         validate_intake(p["intake"],m["statement"])
+        from .v4_draft_review import sample_issues
+        issues=sample_issues(m,p["intake"])
+        if issues and not allow_pending_review:
+            raise ValueError("Draft does not match supplied input examples: "+"; ".join(issues))
     if "provenance" in p:
         from .v4_draft_review import validate_provenance
-        validate_provenance(p)
+        validate_provenance(p, allow_pending_review=allow_pending_review)
     return p
 
 class PackageStore:

@@ -4,7 +4,12 @@ let token="",demos={},activeDemo="hamburgers",result=null,side="student",index=0
 let traceTimer=null;
 async function api(path,body){
  const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-AlgoXRay-Token":token},body:JSON.stringify(body)};
- const response=await fetch(path,opts);const data=await response.json();if(!response.ok){const error=Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail));error.payload=data.detail;throw error}return data;
+ const response=await fetch(path,opts);const data=await response.json();if(!response.ok){let detail=typeof data.detail==="string"?data.detail:JSON.stringify(data.detail);
+  if(detail.startsWith("Resolve unmatched constraint quotations"))detail="تعذر مطابقة القيود مع النص الأصلي. أعد تجهيز القيود أو راجع مصدرها: "+detail.split(": ").slice(1).join(": ");
+  else if(detail.startsWith("Resolve draft constraints"))detail="توجد قيود غير محسومة. راجع تفاصيل المسودة وأعد تجهيز القيود قبل النشر.";
+  else if(detail.startsWith("Draft does not match supplied input examples"))detail="القيود لا تطابق أمثلة المسألة: "+detail.split(": ").slice(1).join(": ");
+  else if(data.detail?.message==="Unsupported or invalid draft; review and edit manually")detail="تعذر تجهيز قيود صحيحة بعد إعادة المحاولة: "+(data.detail.reason||"راجع نص المسألة.");
+  const error=Error(detail);error.payload=data.detail;throw error}return data;
 }
 function msg(id,value){$(id).textContent=value}
 function aiOptions(){return {model:$("model").value,cloud_consent:$("cloud-consent").checked,use_cache:$("use-cache").checked&&$("model").value.startsWith("qwen2.5-coder:")}}
@@ -33,7 +38,7 @@ async function prepareCurrent(){
  displayIntake(r);return activeIntake;
 }
 $("prepare-statement").onclick=async()=>{if(busy)return;setBusy(true);try{await prepareCurrent();msg("approval","Prepared; review statement and examples before drafting.")}catch(e){msg("approval",e.message)}finally{setBusy(false)}};
-$("draft").onclick=async()=>{if(busy)return;setBusy(true);msg("approval","توليد مسودة باستخدام الموديل المختار...");try{const intake=await prepareCurrent();let d=await api("/api/v4/packages/draft",{statement:$("statement").value,schema_version:Number($("draft-schema").value),intake,...aiOptions()});$("package").value=JSON.stringify({manifest:d.manifest,reference:"",controls:[],provenance:d.provenance,...(d.intake?{intake:d.intake}:{})},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(d.constraint_review,null,2));msg("approval",d.warning)}catch(e){if(e.payload?.draft?.manifest){$("package").value=JSON.stringify({manifest:e.payload.draft.manifest,reference:"",controls:[]},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(e.payload,null,2))}msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
+$("draft").onclick=async()=>{if(busy)return;setBusy(true);msg("approval","توليد مسودة باستخدام الموديل المختار...");try{const intake=await prepareCurrent();let d=await api("/api/v4/packages/draft",{statement:$("statement").value,schema_version:Number($("draft-schema").value),intake,...aiOptions()});$("package").value=JSON.stringify({manifest:d.manifest,reference:"",controls:[],provenance:d.provenance,...(d.intake?{intake:d.intake}:{})},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(d.constraint_review,null,2));msg("approval","تم تجهيز مسودة القيود. راجعها وأضف المرجع والاختبارات المستقلة.")}catch(e){if(e.payload?.draft?.manifest){$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(e.payload,null,2))}msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
 async function importProblemStatement(url){
  if(busy)return;
  setBusy(true);

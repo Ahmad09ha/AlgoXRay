@@ -50,7 +50,7 @@ def test_invalid_schema_and_feasibility():
         if change=="version":m["schema_version"]=True
         elif change=="unique":m["fields"][2].update(min=0,max=1)
         elif change=="relation":m["relations"]=[{"left":"k","right":"n","op":"le"}]
-        elif change=="repeat":m["repeat"]["max"]=17
+        elif change=="repeat":m["repeat"]["max"]=101
         elif change=="output":m["output"]="unordered_tokens"
         else:m["unimplemented_constraint"]="sum of n"
         with pytest.raises(ValueError):validate_manifest(m)

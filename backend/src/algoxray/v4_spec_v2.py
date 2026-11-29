@@ -6,7 +6,7 @@ and arbitrary predicates are unsupported, not silently approximated.
 import random
 
 VERSION=2
-MAX_CASES=16
+MAX_CASES=100
 FLAGS=("sorted","unique")
 ELEMENT_BOUNDS=("min_from","max_from")
 OPS={"le","lt","ge","gt","eq"}
@@ -65,7 +65,7 @@ def validate_manifest(m):
     repeat=m.get("repeat")
     if "repeat" in m:
         if type(repeat) is not dict or set(repeat)!={"min","max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=MAX_CASES:
-            raise ValueError("repeat requires min/max within 1..16")
+            raise ValueError(f"repeat requires min/max within 1..{MAX_CASES}")
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":
             raise ValueError("Repeated cases require order-preserving output policy")
