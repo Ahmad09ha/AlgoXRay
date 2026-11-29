@@ -220,21 +220,14 @@ def equal(m,a,b):
 
 def parse_stdin(manifest, stdin):
     """Parse the declared line layout and reject extra lines or tokens."""
-    if type(stdin) is not str or len(stdin.encode("utf-8")) > (MAX_INPUT if manifest.get("schema_version")==2 else LEGACY_MAX_INPUT):
-        raise ValueError("Input too large or invalid")
-    rows = iter(stdin.splitlines())
+    if manifest.get("schema_version")==2:
+        from .v4_domain_adapter import project_simple_v2
+        plan=project_simple_v2(manifest)
+        if plan is not None:return plan.parse(stdin)
+    from .v4_domain_codec import LineReader,integers
+    reader=LineReader(stdin,MAX_INPUT if manifest.get("schema_version")==2 else LEGACY_MAX_INPUT)
+    read_row=reader.read_row
     fields = {field["name"]: field for field in manifest["fields"]}
-
-    def read_row():
-        try:
-            return next(rows).split()
-        except StopIteration:
-            raise ValueError("Missing input line") from None
-
-    def integers(tokens):
-        if any(not re.fullmatch(r"[+-]?[0-9]{1,16}", token) for token in tokens):
-            raise ValueError("Expected bounded integer tokens")
-        return [int(token) for token in tokens]
 
     def body():
         case = {}
@@ -280,8 +273,7 @@ def parse_stdin(manifest, stdin):
         case = {"t": count[0], "cases": [body() for _ in range(count[0])]}
     else:
         case = body()
-    if any(row.strip() for row in rows):
-        raise ValueError("Unexpected extra input lines")
+    reader.finish()
     return validate_case(manifest, case)
 
 def validate_package(p, *, allow_pending_review=False):
