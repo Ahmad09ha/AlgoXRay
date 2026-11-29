@@ -610,7 +610,13 @@ $("prepare-replay").onclick=()=>{
 
 async function publishedCatalog() {
  const entries = await api("/api/v4/catalog");
- $("catalog-published").replaceChildren(...entries.map(item => new Option(item.title + " · v" + item.version, item.key)));
+ const select = $("catalog-published"), previous = select.value;
+ select.replaceChildren(...entries.map(item => {
+  const option = new Option(item.title + " · v" + item.version, item.key);
+  option.dataset.problemId = item.id;
+  return option;
+ }));
+ if (entries.some(item => item.key === previous)) select.value = previous;
 }
 $("catalog-authoring").addEventListener("toggle", () => {
  if ($("catalog-authoring").open) publishedCatalog().catch(error => msg("catalog-author-status", error.message));
@@ -705,11 +711,17 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  </details>
  <p id="deep-prepare-status" role="status" aria-live="polite">لم يبدأ التحضير.</p>
  <p id="deep-prepare-revision" dir="ltr"></p>
- <pre id="deep-prepare-quality" dir="ltr" hidden></pre>
+ <div id="deep-quality-summary" hidden><p id="deep-quality-counts"></p><ul id="deep-quality-gaps"></ul></div>
+ <details id="deep-prepare-quality-details" hidden><summary>تفاصيل أدلة التحضير</summary><pre id="deep-prepare-quality" dir="ltr"></pre></details>
  <div class="toolbar"><button type="button" id="deep-prepare-cancel" disabled>إلغاء</button>
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
  <label><input type="checkbox" id="deep-prepare-reviewed"> راجعت جودة الحزمة وحدودها؛ النشر التجريبي لا يثبت صحة جميع الحلول.</label>
  <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>
+ <details><summary>سجل النشر والرجوع لإصدار سابق</summary>
+ <button type="button" id="deep-load-history">تحميل سجل المسألة المحددة</button>
+ <label>الإصدار السابق <select id="deep-editions"></select></label>
+ <button type="button" id="deep-rollback" disabled>استعادة الإصدار المحدد</button>
+ <p id="deep-edition-status" role="status"></p></details>
  <details><summary>المعرفة المحلية للموديل (اختياري)</summary>
  <p>لا تدخل هذه البيانات في الحكم على الطالب أو التدريب. يُسترجع فقط ملخص قرارات الأدوات، دون الكود أو المدخلات والمخرجات.</p>
  <label><input type="checkbox" id="deep-knowledge-review"> راجعت المصدر والحقوق وأؤكد أن الحزمة بيانات تطوير، وليست بيانات تقييم محجوبة.</label>
@@ -720,8 +732,20 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <p id="deep-knowledge-status" role="status"></p></details>`;
  $("catalog-authoring").append(panel);
  const memoryKey = "algoxray-preparation-job";
- let job = null, timer = null, inFlight = false;
+ let job = null, timer = null, inFlight = false, editions = null;
  const active = () => job && ["queued", "running", "cancelling"].includes(job.status);
+ const canPublish = () => job?.status === "completed" && !job.readiness?.blocking?.length;
+ const qualityLabels = {
+  preparation_incomplete: "التحضير جزئي أو ملغى.",
+  mandatory_tests_missing: "بعض الاختبارات الإلزامية غير متوفرة.",
+  local_planning_incomplete: "لم يؤكد المحرك خطوة تخطيط محلية صالحة.",
+  no_additional_legal_tests: "لم يضف التحضير أي اختبار قانوني جديد.",
+  single_reference: "الضوابط مغطاة ويعتمد الحكم على مرجع واحد.",
+  no_confirmed_logic_mutants: "لم يُثبت شاهد لأي خطأ منطقي مولّد.",
+  incomplete_mutation_matrix: "بعض أزواج الأخطاء والاختبارات لم تُحسم.",
+  unobserved_test_levels: "بعض مستويات التوليد غير ممثلة.",
+  independent_quality_evaluation_required: "أدلة هذه الحزمة تكفي للنشر التجريبي بعد المراجعة."
+ };
  function options() {
   for (const id of ["deep-seconds","deep-workers","deep-cases","deep-mutants","deep-model-steps","deep-matrix-calls"])
    if (!$(id).checkValidity()) throw Error("راجع حدود ميزانية التحضير");
@@ -736,17 +760,33 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
    $("deep-knowledge-review").checked = false;
   }
   try { sessionStorage.setItem(memoryKey, job.job_id); } catch (_) {}
-  const labels = {queued:"بانتظار التنفيذ", running:"عم يتحضر", cancelling:"جاري الإلغاء", partial:"حزمة جزئية", completed:"انتهت خطوات التحضير؛ راجع الجودة", failed:"تعذر التحضير"};
+  const labels = {queued:"بانتظار التنفيذ", running:"عم يتحضر", cancelling:"جاري الإلغاء", cancelled:"أُلغي التحضير", partial:"حزمة جزئية", completed:"انتهت خطوات التحضير. راجع الجودة", failed:"تعذر التحضير"};
+  const phases = {oracle_and_boundaries:"المرجع والحدود", structure_and_relations:"بنية المدخل والعلاقات",
+    adaptive_search:"اختيار أدوات الاستكشاف", mutation_matrix:"قياس كشف الأخطاء"};
   msg("deep-prepare-status", (labels[job.status] || job.status) + " | اختبارات: " + job.tests +
-    " | تشغيلات: " + job.workers + " | خطوات AI: " + job.model_steps + (job.stop_reason ? " | " + job.stop_reason : ""));
+    " | تشغيلات: " + job.workers + " | خطوات AI: " + job.model_steps +
+    (active() && phases[job.phase] ? " | " + phases[job.phase] : "") +
+    (Number.isFinite(job.elapsed_seconds) ? " | " + job.elapsed_seconds + " ث" : "") +
+    (job.stop_reason ? " | " + job.stop_reason : ""));
   msg("deep-prepare-revision", job.problem_id + " / " + job.package_key.slice(0,16));
-  $("deep-prepare-quality").hidden = !job.quality;
+  $("deep-prepare-quality-details").hidden = !job.quality;
+  $("deep-quality-summary").hidden = !job.quality;
   msg("deep-prepare-quality", job.quality ? JSON.stringify(job.quality,null,2) : "");
+  if (job.quality) {
+   msg("deep-quality-counts", "المجموعة الأساسية: " + job.core + "، الموسّعة: " + job.tests +
+    "، أخطاء منطقية مثبتة: " + job.quality.confirmed_wrong_answer_mutants);
+   const gaps = [...(job.readiness?.blocking || []), ...(job.readiness?.limitations || [])];
+   $("deep-quality-gaps").replaceChildren(...gaps.map(code => {
+    const item = document.createElement("li");
+    item.textContent = qualityLabels[code] || code;
+    return item;
+   }));
+  }
   $("deep-prepare-start").disabled = !!active() || inFlight;
   $("deep-prepare-existing").disabled = !!active() || inFlight;
   $("deep-prepare-cancel").disabled = !active() || job.status === "cancelling";
   $("deep-prepare-resume").disabled = !!active() || !job.resumable || inFlight;
-  $("deep-prepare-publish").disabled = job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight;
+  $("deep-prepare-publish").disabled = !canPublish() || !$("deep-prepare-reviewed").checked || inFlight;
   $("deep-knowledge-approve").disabled = job.status !== "completed" || !$("deep-knowledge-review").checked || $("deep-knowledge-rights").value.trim().length < 12 || inFlight;
  }
  async function poll(id) {
@@ -814,7 +854,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   } catch(error) {msg("deep-knowledge-status",error.message);}
  });
  $("deep-prepare-publish").addEventListener("click", async () => {
-  if (!job || job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight) return;
+  if (!canPublish() || !$("deep-prepare-reviewed").checked || inFlight) return;
   inFlight = true;
   $("deep-prepare-publish").disabled = true;
   try {
@@ -823,6 +863,42 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
    msg("deep-prepare-status","تم نشر حزمة بإصدار محدد: "+r.prepared_tests+" اختبار محفوظ.");
   } catch(error) { msg("deep-prepare-status",error.message); }
   finally { inFlight = false; $("deep-prepare-reviewed").checked=false; $("deep-prepare-publish").disabled=true; }
+ });
+ const selectedProblem = () => $("catalog-published").selectedOptions[0]?.dataset.problemId;
+ function clearHistory() {
+  editions = null;
+  $("deep-editions").replaceChildren();
+  $("deep-rollback").disabled = true;
+  msg("deep-edition-status", "");
+ }
+ $("catalog-published").addEventListener("change", clearHistory);
+ $("deep-load-history").addEventListener("click", async () => {
+  clearHistory();
+  const problem = selectedProblem();
+  if (!problem) return;
+  try {
+   const data = await api("/api/v4/catalog/publication/history", {problem_id:problem});
+   if (selectedProblem() !== problem) return;
+   const history = data.history.filter(entry => !(entry.key === data.current?.key &&
+    entry.prepared_key === data.current?.prepared_key && data.current.enabled));
+   editions = {problem, revision:data.revision, history};
+   $("deep-editions").replaceChildren(...history.map((entry, index) => new Option(
+    "v" + entry.version + " · " + (entry.prepared_key || entry.key).slice(0, 12), String(index))));
+   $("deep-rollback").disabled = !history.length;
+   if (!history.length) msg("deep-edition-status", "لا يوجد إصدار سابق للاستعادة.");
+  } catch (error) { msg("deep-edition-status", error.message); }
+ });
+ $("deep-rollback").addEventListener("click", async () => {
+  const edition = editions?.history[Number($("deep-editions").value)];
+  if (!edition || selectedProblem() !== editions.problem) return;
+  $("deep-rollback").disabled = true;
+  try {
+   await api("/api/v4/catalog/publication/rollback", {problem_id:editions.problem,
+    package_key:edition.key, prepared_key:edition.prepared_key || null, publication_revision:editions.revision});
+   await publishedCatalog();
+   clearHistory();
+   msg("deep-edition-status", "تمت استعادة الإصدار " + edition.version + ".");
+  } catch (error) { msg("deep-edition-status", error.message); }
  });
  try { const id=sessionStorage.getItem(memoryKey); if(id && /^[a-f0-9]{32}$/.test(id)) poll(id); } catch(_) {}
 })();

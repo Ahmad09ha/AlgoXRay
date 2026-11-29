@@ -86,3 +86,18 @@ python benchmarks/mvp_research/run_catalog_evaluation.py summarize PRIVATE/trial
 ```
 
 يعيد الأمر إحصاءات كل ذراع والنتيجة لكل زوج من مسألة وإصدار وبرنامج وبذرة. يفصل البرامج الصحيحة عن المعيبة، ويعرض الحالات التي ظهر فيها شاهد للذراعين أو لذراع واحد، والحالات التي اكتمل فيها الذراعان بلا شاهد. تبقى النتائج غير المحسومة، ومنها المهلة وتعذر الحكم، في فئة مستقلة مع حالة كل ذراع وسبب توقفه وعدد استدعاءاته. عند توقف التشغيل بين الذراعين يظهر الزوج الناقص في التقرير ويُذكر عدد الأزواج المخطط لها إذا سجله ملف التشغيل.
+
+## مقارنة التحضير العميق B0–B5
+
+استخدم `run_preparation_comparison.py` على نسخة Git نظيفة، مع Ollama محلي وصورة العامل المثبتة في `ALGOXRAY_V4_IMAGE`. ينشئ أمر `development-config` حزمة من عائلات التطوير المعلنة لإجراء معايرة فقط. مثال PowerShell من جذر المستودع:
+
+```powershell
+$script = 'benchmarks/mvp_research/run_preparation_comparison.py'
+python $script development-config results/jobs/ablation-pilot --family interval_intersection --family nonempty_max_subarray --steps 2
+$freeze = python $script freeze results/jobs/ablation-pilot/config.json --out results/jobs/ablation-pilot/frozen.json
+python $script run results/jobs/ablation-pilot/frozen.json --sha256 $freeze --out results/jobs/ablation-pilot/results.jsonl
+```
+
+للتقييم المحجوب يجهز المراجع حزمة منفصلة خارج المستودع حسب عقد التجميد أعلاه، مع قسم `preparation` يطابق الشكل الذي ينتجه الأمر التطويري و`preparation_exposure_record` لكل مسألة. تحفظ الحزم المحضرة والنتائج الخام بجانب ملف النتائج. يستعمل B0 مسار الكتالوج غير المحضر في الـcommit المجمد. تثبت ميزانية تشغيل الطالب لكل الأذرع، وتسجل كلفة التحضير منفصلة. تعرض نتيجة B4 «غير مدعوم» إذا غابت قابلية الأداة عن صيغة المسألة. يوقف كل ذراع بحث الطالب عند شاهد ثابت وفق نفس المحرك. لقياس تكلفة إعادة التشغيل الكامل للمجموعتين، استخدم أداة B5 المخصصة.
+
+تُبلغ مقارنات البحث منذ أول شاهد ناجح ومن خلال كلفة المحاولة الكاملة. نتائج المعايرة المنشورة لا تشكل مجموعة مستقلة.

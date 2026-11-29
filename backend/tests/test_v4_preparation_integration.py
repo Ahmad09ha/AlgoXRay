@@ -370,3 +370,117 @@ def test_trace_alignment_observes_only_compatible_complete_traces():
     assert result["causal_verified"] is False and "r2" not in json.dumps(result)
     assert compare_traces("x=2\nprint(x)\n", "print(1)\n", student, reference)["status"] == "incomparable"
     assert compare_traces("x=2\nprint(x)\n", "x=1\nprint(x)\n", student, {**reference, "trace_status": "truncated"})["status"] == "incomparable"
+
+
+def test_prepared_publication_rejects_late_results_and_can_roll_back(package, tmp_path):
+    from algoxray.v4_catalog import Catalog
+    from algoxray.v4_contracts import PackageStore
+
+    catalog = Catalog(PackageStore(tmp_path / "catalog"))
+    key = digest(package)
+    initial = catalog.publication("cf4a")["revision"]
+    first = "1" * 64
+    second = "2" * 64
+    assert catalog.publish(key, True, prepared_key=first, expected_revision=initial)["publication_revision"] == 1
+    pinned, pinned_suite = catalog.resolve("cf4a", key)
+    assert digest(pinned) == key and pinned_suite == first
+    repeated = catalog.publish(key, True, prepared_key=first, expected_revision=initial)
+    assert repeated["publication_revision"] == 1
+    with pytest.raises(ValueError, match="publication changed"):
+        catalog.publish(key, True, prepared_key=second, expected_revision=initial)
+    catalog.publish(key, True, prepared_key=second, expected_revision=1)
+    assert catalog.resolve("cf4a", key)[1] == second
+    assert pinned_suite == first
+
+    def stale(*_):
+        raise ValueError("Prepared artifact environment changed")
+    with pytest.raises(ValueError, match="environment changed"):
+        catalog.rollback("cf4a", key, first, 2, stale)
+    assert catalog.resolve("cf4a", key)[1] == second
+    rollback = catalog.rollback("cf4a", key, first, 2, lambda p, k: (p, k))
+    assert rollback["publication_revision"] == 3
+    assert catalog.resolve("cf4a", key)[1] == first
+    with pytest.raises(ValueError, match="publication changed"):
+        catalog.rollback("cf4a", key, second, 2, lambda p, k: (p, k))
+
+
+def test_cancel_wins_over_worker_completion(package, tmp_path):
+    from threading import Event
+
+    worker, _ = worker_for(package)
+    completed = prepare(package, limits=limits(), run=worker, image=IMAGE, provider=Planner())
+    ready, release = Event(), Event()
+
+    def runner(_, **kwargs):
+        ready.set()
+        assert release.wait(3)
+        return completed
+
+    jobs = PreparationJobs(tmp_path, runner=runner, image_factory=lambda: IMAGE, provider_factory=Planner)
+    original = jobs.start(package, limits(), 2026)
+    assert ready.wait(3)
+    assert jobs.start(package, limits(), 2026)["job_id"] == original["job_id"]
+    with pytest.raises(ValueError, match="Another"):
+        jobs.start(package, limits(model_steps=2), 2026)
+    jobs.cancel(original["job_id"])
+    release.set()
+    for _ in range(200):
+        status = jobs.status(original["job_id"])
+        if status["status"] == "cancelled":
+            break
+        time.sleep(.01)
+    assert status["status"] == "cancelled"
+    assert "preparation_incomplete" in status["readiness"]["blocking"]
+    assert status["resumable"]
+    assert jobs.cancel(original["job_id"])["status"] == "cancelled"
+
+
+def test_research_policies_keep_oracle_and_core_scope(package, monkeypatch):
+    from algoxray.v4_preparation_jobs import publication_readiness
+
+    monkeypatch.setenv("ALGOXRAY_V4_IMAGE", IMAGE)
+    worker, calls = worker_for(package)
+    fixed = prepare(package, limits=limits(), image=IMAGE, run=worker, policy="fixed")
+    assert fixed["status"] == "completed" and fixed["quality"]["model_successes"] == 0
+    assert "local_planning_incomplete" in publication_readiness(package, fixed)["blocking"]
+
+    class BlindPlanner(Planner):
+        def propose(self, task, data, schema):
+            if task == "preparation_plan":
+                assert data["survivors"] == [] and data["mutant_slots"] == 0
+                assert "semantic_mutation" not in data["allowed_tools"]
+                assert "hypothesis_target" not in data["allowed_tools"]
+            return super().propose(task, data, schema)
+
+    blind = prepare(package, limits=limits(matrix_calls=12), image=IMAGE, run=worker,
+                    provider=BlindPlanner(), policy="without_mutation_feedback")
+    assert blind["status"] == "completed"
+    assert all(d["new_kills"] == 0 for d in blind["decisions"])
+    assert blind["observations"]
+    assert all(o["source_sha256"] in {sha(package["reference"]), *(m["id"] for m in blind["mutants"])}
+               for o in blind["workers"])
+    start = len(calls)
+    result = analyze_package(package, "independent-correct", generator="catalog", prepared=blind,
+                             prepared_suite="core", run=worker, reduce_calls=0)
+    assert result["search"]["prepared_suite"] == "core"
+    assert result["search"]["prepared_complete"]
+    assert len(calls[start:]) == result["search"]["prepared_planned"] == len(blind["core"])
+
+
+def test_interrupted_job_can_restart_before_first_checkpoint(package, tmp_path):
+    from algoxray.v4_preparation_jobs import atomic_json
+
+    worker, _ = worker_for(package)
+    jobs = PreparationJobs(tmp_path, runner=lambda p, **options: prepare(p, run=worker, **options),
+                           image_factory=lambda: IMAGE, provider_factory=Planner)
+    key = "f" * 32
+    atomic_json(jobs._path(key), {"status": "queued", "package_key": digest(package), "seed": 2026})
+    assert jobs.status(key)["stop_reason"] == "process_interrupted"
+    resumed = jobs.start(package, limits(), 2026, resume_job=key)
+    assert resumed["job_id"] != key
+    for _ in range(200):
+        status = jobs.status(resumed["job_id"])
+        if status["status"] not in ("queued", "running"):
+            break
+        time.sleep(.01)
+    assert status["status"] == "completed"

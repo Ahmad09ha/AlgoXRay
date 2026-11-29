@@ -3,6 +3,7 @@ import copy
 import json
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -52,11 +53,11 @@ class PreparationJobs:
         with self.lock:
             row = self._read(job_id)
             if row["status"] in ("queued", "running", "cancelling") and job_id not in self.active:
-                row.update(status="partial", stop_reason="process_interrupted", resumable=self._path(job_id, True).is_file())
+                row.update(status="partial", stop_reason="process_interrupted", resumable=True)
                 atomic_json(self._path(job_id), row)
             return row
 
-    def start(self, package, limits, seed, *, resume_job=None):
+    def start(self, package, limits, seed, *, resume_job=None, publication_revision=0):
         limits.validate()
         key = digest(package)
         image = self.image_factory()
@@ -65,35 +66,41 @@ class PreparationJobs:
             if self.active:
                 active_id = next(iter(self.active))
                 active = self._read(active_id)
-                if active["package_key"] == key and active["seed"] == seed and resume_job is None:
+                if (active["package_key"], active["seed"], active.get("resume_job"), active.get("limits"),
+                        active.get("publication_revision")) == (key, seed, resume_job, vars(limits), publication_revision):
                     return active
                 raise ValueError("Another preparation job is active")
             if resume_job:
                 old = self.status(resume_job)
                 if old["package_key"] != key or old["seed"] != seed or not old.get("resumable"):
                     raise ValueError("Job cannot resume with this package or seed")
-                prior = json.loads(self._path(resume_job, True).read_text(encoding="utf-8"))
-                validate_artifact(package, prior, image, allow_partial=True)
+                checkpoint_path = self._path(resume_job, True)
+                if checkpoint_path.is_file():
+                    prior = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                    validate_artifact(package, prior, image, allow_partial=True)
             job_id = uuid.uuid4().hex
             cancel = threading.Event()
             row = {"job_id": job_id, "package_key": key, "problem_id": package["manifest"]["id"],
                    "seed": seed, "status": "queued", "resumable": False, "resume_job": resume_job,
+                   "limits": vars(limits), "publication_revision": publication_revision,
                    "tests": 0, "core": 0, "workers": 0, "model_steps": 0}
             atomic_json(self._path(job_id), row)
             self.active[job_id] = cancel
+        started = time.monotonic()
 
         def progress(artifact):
             with self.lock:
                 atomic_json(self._path(job_id, True), artifact)
                 row.update(tests=len(artifact["tests"]), core=len(artifact["core"]),
                            workers=len(artifact["workers"]), model_steps=len(artifact["decisions"]),
-                           quality=artifact["quality"], resumable=True)
+                           quality=artifact["quality"], phase=artifact.get("phase"), resumable=True,
+                           elapsed_seconds=round(time.monotonic() - started, 1))
                 atomic_json(self._path(job_id), row)
 
         def work():
             try:
                 with self.lock:
-                    row["status"] = "running"
+                    row["status"] = "cancelling" if cancel.is_set() else "running"
                     atomic_json(self._path(job_id), row)
                 artifact = self.runner(copy.deepcopy(package), limits=limits, seed=seed, image=image,
                                        provider=self.provider_factory(), cancel=cancel, resume=prior,
@@ -101,10 +108,14 @@ class PreparationJobs:
                 artifact_key = self.store.save(artifact)
                 progress(artifact)
                 with self.lock:
-                    row.update(status=artifact["status"], stop_reason=artifact["stop_reason"],
+                    was_cancelled = cancel.is_set()
+                    row.update(status="cancelled" if was_cancelled else artifact["status"],
+                               stop_reason="cancelled" if was_cancelled else artifact["stop_reason"],
                                artifact_key=artifact_key,
-                               resumable=artifact["stop_reason"] not in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"))
+                               resumable=artifact["stop_reason"] not in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"),
+                               readiness=publication_readiness(package, artifact, cancelled=was_cancelled))
                     atomic_json(self._path(job_id), row)
+                    self.active.pop(job_id, None)
             except Exception as exc:
                 with self.lock:
                     row.update(status="failed", stop_reason=type(exc).__name__,
@@ -114,14 +125,15 @@ class PreparationJobs:
                 with self.lock:
                     self.active.pop(job_id, None)
         thread = threading.Thread(target=work, name="algoxray-preparation", daemon=True)
-        thread.start()
-        return dict(row)
+        with self.lock:
+            thread.start()
+            return dict(row)
 
     def cancel(self, job_id):
         with self.lock:
             row = self._read(job_id)
             event = self.active.get(job_id)
-            if event is None:
+            if event is None or row["status"] not in ("queued", "running", "cancelling"):
                 return self.status(job_id)
             event.set()
             row["status"] = "cancelling"
@@ -131,3 +143,29 @@ class PreparationJobs:
     def artifact_for(self, package, key):
         artifact = self.store.load(key)
         return validate_artifact(package, artifact, self.image_factory())
+
+
+def publication_readiness(package, artifact, *, cancelled=False):
+    """Report per-package evidence separately from research release gates."""
+    quality = artifact["quality"]
+    blockers = []
+    if cancelled or artifact["status"] != "completed":
+        blockers.append("preparation_incomplete")
+    if not quality["mandatory_complete"]:
+        blockers.append("mandatory_tests_missing")
+    if not quality["model_successes"] or artifact.get("policy") not in (None, "model"):
+        blockers.append("local_planning_incomplete")
+    if not any(not row["mandatory"] for row in artifact["tests"]):
+        blockers.append("no_additional_legal_tests")
+    gaps = []
+    if "reference_alt" not in package and "checker" not in package:
+        gaps.append("single_reference")
+    if not quality["confirmed_wrong_answer_mutants"]:
+        gaps.append("no_confirmed_logic_mutants")
+    if quality["possible_pairs"] > quality["resolved_pairs"]:
+        gaps.append("incomplete_mutation_matrix")
+    if any(not count for count in quality["levels"].values()):
+        gaps.append("unobserved_test_levels")
+    gaps.append("independent_quality_evaluation_required")
+    return {"status": "review_required" if blockers else "ready_for_pilot",
+            "blocking": blockers, "limitations": gaps}

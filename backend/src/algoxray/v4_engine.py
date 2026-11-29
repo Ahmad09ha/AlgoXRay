@@ -67,7 +67,7 @@ def observed_example(p,source,witness):
             **diagnose_execution(p,source,witness),
             "scope":"One example already observed during bounded search, not a failure witness or proof of general correctness. Instrumented timing is not normal runtime."}
 
-def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False,max_worker_calls=None,worker_seconds=None,prepared=None):
+def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provider=None,run=execute_stdio,cancel=None,generator="boundary_random",guided=False,spectrum=False,*,session_seconds=240,run_id=None,capture_example=False,max_worker_calls=None,worker_seconds=None,prepared=None,prepared_suite="extended"):
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32:
         raise ValueError("Invalid analysis budget")
     if type(session_seconds) not in (int,float) or not 1<=session_seconds<=300:raise ValueError("Invalid session budget")
@@ -77,7 +77,9 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
         validate_artifact(p, prepared, configured_image())
         if case is not None or generator != "catalog":
             raise ValueError("Prepared suites are only for catalog search")
-    prepared_count = len(prepared["extended"]) if prepared is not None else 0
+    if prepared_suite not in ("core", "extended") or (prepared is None and prepared_suite != "extended"):
+        raise ValueError("Invalid prepared suite selection")
+    prepared_count = len(prepared[prepared_suite]) if prepared is not None else 0
     default_worker_calls = 3 * (8 + len(p.get("test_plan", {}).get("fixed", ())) + max(count, prepared_count) + reduce_calls + 3 + 6 + 4)
     if max_worker_calls is not None and (type(max_worker_calls) is not int or not 1 <= max_worker_calls <= default_worker_calls):
         raise ValueError("Invalid worker call budget")
@@ -88,18 +90,19 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
         parameters={"seed":seed,"count":count,"reduce_calls":reduce_calls,"case":case,"generator":generator,
                     "spectrum":spectrum,"guided":guided,"ai_requested":provider is not None,
                     "model":getattr(provider,"model",None),"trace_limit":128,"replays":3,"capture_example":capture_example,
-                    **({"prepared_artifact_sha256":digest(prepared),"prepared_tests":prepared_count} if prepared is not None else {})})
+                    **({"prepared_artifact_sha256":digest(prepared),"prepared_tests":prepared_count,
+                        "prepared_suite":prepared_suite} if prepared is not None else {})})
     for stage,enabled in (("guided_search",guided and provider is not None),("guided_confirmation",guided and provider is not None),
                           ("diagnosis",provider is not None),("spectrum",spectrum)):
         if not enabled:ledger.skip(stage,"not_requested")
     try:
-        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared)
+        result=_analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared,prepared_suite)
         return ledger.finish(result)
     except BudgetExhausted as exc:
         return ledger.finish({"status":"inconclusive","stop_reason":str(exc),
                               "scope":"Analysis stopped at a declared session budget checkpoint. Partial observations are not a new verified verdict."},stop_reason=str(exc))
 
-def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared=None):
+def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,generator,guided,spectrum,ledger,capture_example,worker_seconds,prepared=None,prepared_suite="extended"):
     ledger.enter("validation")
     validate_package(p);m=p["manifest"]
     if type(count) is not int or not 1<=count<=12 or type(reduce_calls) is not int or not 0<=reduce_calls<=32: raise ValueError("Invalid analysis budget")
@@ -170,12 +173,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             serialize(m, case)
             proposals = ({"case": case, "level": None, "origin": "specific_input", "strategy": "manual"},)
         elif prepared is not None:
-            search.update(prepared_artifact_sha256=digest(prepared), prepared_suite="extended",
-                          prepared_planned=len(prepared["extended"]), generated_budget=0,
+            search.update(prepared_artifact_sha256=digest(prepared), prepared_suite=prepared_suite,
+                          prepared_planned=len(prepared[prepared_suite]), generated_budget=0,
                           saved_generated=len(prepared["tests"]) - len(p["controls"]))
             prepared_rows = {r["id"]: r for r in prepared["tests"]}
             core_ids = set(prepared["core"])
-            ordered_ids = prepared["core"] + [key for key in prepared["extended"] if key not in core_ids]
+            ordered_ids = prepared["core"] + [key for key in prepared[prepared_suite] if key not in core_ids]
             proposals = ({"case": r["case"], "level": r["level"], "origin": "reference_derived",
                           "strategy": "prepared_saved", "prepared_test_id": r["id"]} for r in (prepared_rows[key] for key in ordered_ids))
         else:

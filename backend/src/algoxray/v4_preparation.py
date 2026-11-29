@@ -33,6 +33,7 @@ VERSION = 1
 TOOLS = ("targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries", "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe", "structured_cases")
 GENERATED_LEVELS = LEVELS[1:]
 SCOPE = "Finite prepared observations under the reviewed package; not proof of correctness or permission to publish."
+PREPARATION_POLICIES = ("model", "fixed", "without_mutation_feedback", "without_relations", "without_solver")
 
 
 @dataclass(frozen=True)
@@ -328,13 +329,20 @@ def _semantic_mutant(provider, data, decision, source, candidates, session):
 
 
 def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
-            run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None, knowledge_context=None):
+            run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None, knowledge_context=None,
+            policy="model"):
     """Build a private archive. Model actions are proposals with observed outcomes."""
     validate_package(package)
     if "catalog" not in package or "test_plan" not in package:
         raise ValueError("Preparation requires a reviewed catalog package")
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise ValueError("Invalid seed")
+    if policy not in PREPARATION_POLICIES:
+        raise ValueError("Unknown preparation policy")
+    if policy == "fixed" and provider is not None:
+        raise ValueError("Fixed policy does not use a model provider")
+    mutation_feedback = policy != "without_mutation_feedback"
+    action_origin = "reference_derived" if policy == "fixed" else "model_guided"
     session = Session(limits, image, run, cancel)
     rng = random.Random(seed)
     manifest = package["manifest"]
@@ -354,14 +362,15 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
     knowledge = copy.deepcopy(knowledge_context if knowledge_context is not None else knowledge_context_for(package))
     matrix_stop = "not_requested"
     matrix_extra_calls = 0
+    phase = "oracle_and_boundaries"
     if resume is not None:
         validate_artifact(package, resume, session.image, allow_partial=True)
         if resume["stop_reason"] in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"):
             raise ValueError("Resolve the oracle or environment conflict before restarting")
         if len(resume["tests"]) > limits.cases or len(resume["mutants"]) > limits.mutants:
             raise ValueError("New limits are smaller than the checkpoint")
-        if resume["seed"] != seed:
-            raise ValueError("Resume must retain the same seed")
+        if resume["seed"] != seed or resume.get("policy", "model") != policy:
+            raise ValueError("Resume must retain the same seed and policy")
         rows = copy.deepcopy(resume["tests"])
         decisions = copy.deepcopy(resume["decisions"])
         matrix = copy.deepcopy(resume["observations"])
@@ -378,14 +387,15 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
 
     def snapshot(reason, finished=False):
         selection = select_suite(rows, candidates, matrix, relations, LEVELS)
+        planned = model_successes > 0 or (policy == "fixed" and any(d.get("status") == "executed" for d in decisions))
         return {
             "version": VERSION, "package_sha256": digest(package), "problem_id": manifest["id"],
             "engine_revision": session.revision, "image_id": session.image, "seed": seed,
-            "limits": asdict(limits), "model": getattr(provider, "model", None),
+            "limits": asdict(limits), "model": getattr(provider, "model", None), "policy": policy,
             "tool_versions": {"hypothesis": importlib.metadata.version("hypothesis"),
                               "z3": __import__("z3").get_version_string() if symbolic.available() else None},
-            "status": "completed" if finished and reason == "planned_steps_finished" and model_successes and mandatory <= seen else "partial",
-            "stop_reason": reason, "scope": SCOPE, "tests": rows,
+            "status": "completed" if finished and reason == "planned_steps_finished" and planned and mandatory <= seen else "partial",
+            "stop_reason": reason, "phase": "finished" if finished else phase, "scope": SCOPE, "tests": rows,
             "core": selection["core"], "extended": selection["extended"],
             "suite_selection": selection, "knowledge_context": knowledge,
             "mutants": candidates, "observations": matrix, "decisions": decisions,
@@ -469,8 +479,9 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         # Already killed candidates are skipped. Missing matrix entries are unknown.
         survivors = sorted((m for m in candidates if m["status"] == "UNRESOLVED"),
                            key=lambda m: m["id"] != preferred_target)
-        for mutant in survivors:
-            probe(row, mutant)
+        if mutation_feedback:
+            for mutant in survivors:
+                probe(row, mutant)
         save_checkpoint()
         return "accepted"
 
@@ -478,7 +489,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         save_checkpoint()
         # A checkpoint may have stopped between validating a test and probing
         # all candidates. Resume only the missing/undecided pairs.
-        if resume is not None:
+        if resume is not None and mutation_feedback:
             for row in rows:
                 for mutant in candidates:
                     probe(row, mutant)
@@ -486,9 +497,12 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         # Mandatory controls and fixed tests, then one round of each boundary level.
         for proposal in plan(package, seed, len(GENERATED_LEVELS), "catalog"):
             add(proposal["case"], proposal["origin"], proposal["level"], proposal["strategy"], proposal.get("seed"))
+        phase = "structure_and_relations"
+        save_checkpoint()
         # Reviewed relations seed additional legal, independently executed pairs.
         # Do not allow a reviewed relation to conflict with the reference.
-        for rule in package.get("logic_contract", {}).get("relations", []):
+        reviewed_relations = package.get("logic_contract", {}).get("relations", []) if policy != "without_relations" else []
+        for rule in reviewed_relations:
             count = 0
             for row in list(rows):
                 try:
@@ -518,27 +532,29 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             add(proposal["case"],"reference_derived","varied","competing_graph_routes",seed)
         # Real tool selection is driven by the local model, not a fixed sequence
         # of all tools. The deterministic warm-up protects known controls.
-        if provider is None:
+        phase = "adaptive_search"
+        save_checkpoint()
+        if provider is None and policy != "fixed":
             stop = "local_model_not_requested"
         else:
             for index in range(limits.model_steps):
                 session.check()
-                alive = [m for m in candidates if m["status"] == "UNRESOLVED"]
+                alive = [m for m in candidates if mutation_feedback and m["status"] == "UNRESOLVED"]
                 targets = ["general", *[m["id"] for m in alive]]
                 available = ["targeted_case", "boundary", "hypothesis"]
                 if package["test_plan"]["patterns"]:
                     available.append("pattern")
                 if symbolic.scalar_field(package):
                     available.append("literal_boundaries")
-                if symbolic.supports(package):
+                if policy != "without_solver" and symbolic.supports(package):
                     available.append("symbolic_predicate")
                 if structured.supported(package):
                     available.append("structured_cases")
-                if len(candidates) < limits.mutants:
+                if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants:
                     available.append("semantic_mutation")
-                if alive and manifest.get("schema_version") == 2:
+                if alive and policy != "fixed" and manifest.get("schema_version") == 2:
                     available.append("hypothesis_target")
-                if "repeat" not in manifest and "checker" not in package and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]):
+                if policy not in ("without_relations", "fixed") and "repeat" not in manifest and "checker" not in package and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]):
                     available.append("metamorphic_probe")
                 # Keep the model in control, but avoid repeatedly choosing an
                 # exhausted strategy for the same target if alternatives exist.
@@ -546,7 +562,8 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                           (r.get("status") == "executed" and not r.get("new_tests") and not r.get("new_kills"))]
                 discouraged = {r.get("decision", {}).get("tool") for r in recent}
                 alternatives = [tool for tool in available if tool not in discouraged]
-                available = alternatives or available
+                if policy != "fixed":
+                    available = alternatives or available
                 schema = _decision_schema(targets, available)
                 record = {"step": len(decisions) + 1, "before_tests": len(rows),
                           "before_killed": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
@@ -557,15 +574,23 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         "survivors": [{k: m[k] for k in ("id", "line", "change")} for m in alive],
                         "observed_cases": [_case_summary(r) for r in rows[-8:]],
                         "patterns_available": bool(package["test_plan"]["patterns"]),
-                        "mutant_slots": limits.mutants - len(candidates), "allowed_tools": available,
+                        "mutant_slots": limits.mutants - len(candidates) if mutation_feedback else 0, "allowed_tools": available,
                         "retrieved_knowledge": knowledge,
                         "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
                         "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
                 started = time.monotonic()
                 try:
-                    proposal = _ask(provider, "preparation_plan", data, schema, session)
-                    record["decision"] = proposal
-                    proposal = _fill_decision(provider, proposal, data, manifest, session)
+                    if policy == "fixed":
+                        order = ("boundary", "hypothesis", "structured_cases", "pattern", "literal_boundaries", "symbolic_predicate")
+                        supported = [tool for tool in order if tool in available]
+                        tool = supported[index % len(supported)] if supported else "hypothesis"
+                        proposal = {"tool": tool, "target": "general", "reason": "predefined rule order"}
+                        if tool == "boundary":
+                            proposal["level"] = GENERATED_LEVELS[index % len(GENERATED_LEVELS)]
+                    else:
+                        proposal = _ask(provider, "preparation_plan", data, schema, session)
+                        record["decision"] = proposal
+                        proposal = _fill_decision(provider, proposal, data, manifest, session)
                     record["decision"] = proposal
                     record["outcomes"] = []
                     if proposal["tool"] == "semantic_mutation":
@@ -601,12 +626,12 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         generated = symbolic.proposals(package, [r["case"] for r in rows],
                                                        target_source=target_mutant["source"] if target_mutant else None)
                         for target in generated:
-                            outcome = add(target["case"], "model_guided", "near_limits",
+                            outcome = add(target["case"], action_origin, "near_limits",
                                           "symbolic_predicate", preferred_target=proposal["target"])
                             record["outcomes"].append({**target, "outcome": outcome})
                     elif proposal["tool"] == "structured_cases":
                         for generated in structured.proposals(package, rng.getrandbits(32), max_cases=6):
-                            outcome = add(generated["case"], "model_guided", "varied", "structured_cases",
+                            outcome = add(generated["case"], action_origin, "varied", "structured_cases",
                                           preferred_target=proposal["target"])
                             record["outcomes"].append({"kind":generated["kind"], "field":generated["field"], "outcome":outcome})
                     elif proposal["tool"] == "metamorphic_probe":
@@ -648,16 +673,18 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                     else:
                         generated = list(_model_candidates(package, proposal, rng))
                         for case, level, case_seed in generated:
-                            outcome = add(case, "model_guided", level, proposal["tool"], case_seed, proposal["target"])
+                            outcome = add(case, action_origin, level, proposal["tool"], case_seed, proposal["target"])
                             record["outcomes"].append(outcome)
-                    model_successes += 1
+                    if policy != "fixed":
+                        model_successes += 1
                     record["status"] = "executed"
                 except (ProviderError, ValueError, TypeError, KeyError, SyntaxError, RecursionError) as exc:
                     model_errors += 1
                     record.update(status="rejected_or_unavailable", detail=(str(exc) or type(exc).__name__)[:120])
                     # Avoid repeatedly calling a demonstrably unavailable provider.
                     if isinstance(exc, ProviderError) and str(exc) in ("local_model_unavailable", "model_busy", "inference_deadline", "inference_cancelled"):
-                        stop = "local_model_unavailable"
+                        session.check()
+                        stop = str(exc)
                         break
                 finally:
                     record.update(elapsed_ms=round((time.monotonic() - started) * 1000, 3),
@@ -669,7 +696,9 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
 
     # Optional bounded expansion never displaces the mandatory preparation.
     # Reserve two worker calls for each pair (a mismatch requires confirmation).
-    if stop == "planned_steps_finished" and model_successes and limits.matrix_calls:
+    if stop == "planned_steps_finished" and (model_successes or policy == "fixed") and limits.matrix_calls:
+        phase = "mutation_matrix"
+        save_checkpoint()
         matrix_start = len(session.calls)
         matrix_stop = "complete_scan"
         try:
@@ -692,7 +721,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 stop = matrix_stop
         finally:
             matrix_extra_calls = len(session.calls) - matrix_start
-    if stop == "planned_steps_finished" and not model_successes:
+    if stop == "planned_steps_finished" and not model_successes and policy != "fixed":
         stop = "model_no_valid_actions"
     if engine_revision() != session.revision:
         stop = "environment_changed"
@@ -703,6 +732,8 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
     validate_package(package)
     if artifact.get("version") != VERSION or artifact.get("package_sha256") != digest(package):
         raise ValueError("Prepared artifact does not match package")
+    if artifact.get("policy", "model") not in PREPARATION_POLICIES:
+        raise ValueError("Unknown prepared artifact policy")
     if artifact.get("engine_revision") != engine_revision() or artifact.get("image_id") != _image_id(image):
         raise ValueError("Prepared artifact environment changed")
     if not allow_partial and (artifact.get("status") != "completed" or artifact.get("quality", {}).get("mandatory_complete") is not True):
@@ -808,13 +839,17 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
         raise ValueError("Unknown suite")
     if type(source) is not str or not 0 < len(source.encode("utf-8")) <= MAX_SOURCE:
         raise ValueError("Invalid student source")
-    selected = set(artifact[suite])
+    by_id = {row["id"]: row for row in artifact["tests"]}
+    core = artifact["core"]
+    core_ids = set(core)
+    selected = core if suite == "core" else core + [key for key in artifact["extended"] if key not in core_ids]
     results = []
+    first_verified_ms = None
+    first_verified_worker_calls = None
     stop = "suite_finished"
     try:
-        for row in artifact["tests"]:
-            if row["id"] not in selected:
-                continue
+        for key in selected:
+            row = by_id[key]
             actual = session.execute(source, row["stdin"])
             status = actual.get("status")
             if status == "ok":
@@ -826,6 +861,9 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
                 repeated = session.execute(source, row["stdin"])
                 if repeated.get("status") != "ok" or repeated.get("stdout") != actual.get("stdout"):
                     status = "unstable"
+                elif first_verified_ms is None:
+                    first_verified_ms = round((time.monotonic() - session.started) * 1000, 3)
+                    first_verified_worker_calls = len(session.calls)
             results.append({"test_id": row["id"], "outcome": status})
     except StopPreparation as exc:
         stop = str(exc)
@@ -835,4 +873,5 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
               else "inconclusive")
     return {"status": status, "stop_reason": stop, "scope": SCOPE, "suite": suite,
             "planned": len(selected), "executed": len(results), "results": results,
+            "first_verified_ms": first_verified_ms, "first_verified_worker_calls": first_verified_worker_calls,
             "artifact_sha256": digest(artifact), "source_sha256": sha(source), "workers": session.calls}

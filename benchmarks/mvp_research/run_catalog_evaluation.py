@@ -203,11 +203,11 @@ def load_freeze(path, expected):
     return frozen, load_bundle(config, path.resolve().parent)
 
 
-def trial(task, package, program, seed, arm, budget, worker):
+def trial(task, package, program, seed, arm, budget, worker, *, generator=None, prepared=None, suite="extended"):
     entry, source = program
     result = analyze_package(
         package, source, seed=seed, count=budget["generated_proposals"],
-        reduce_calls=budget["shrink_probes"], generator=arm,
+        reduce_calls=budget["shrink_probes"], generator=generator or arm, prepared=prepared, prepared_suite=suite,
         session_seconds=budget["session_seconds"], max_worker_calls=budget["worker_calls"], worker_seconds=budget["execution_seconds"], run=worker,
     )
     report = result["run_report"]
@@ -226,7 +226,7 @@ def trial(task, package, program, seed, arm, budget, worker):
         "stop_reason": report["stop_reason"], "search": search,
         "shared_input_outcomes": [test["outcome"] for test in search["tests"]
                                   if test["strategy"] in ("saved_control", "saved_generated")],
-        "generated_unique_completed": sum(test["strategy"] == arm for test in search["tests"]),
+        "generated_unique_completed": sum(test["strategy"] == (generator or arm) for test in search["tests"]),
         "worker_calls": report["physical_executions"], "worker_roles": dict(Counter(row["role"] for row in worker_rows)),
         "worker_statuses": dict(Counter(row["status"] for row in worker_rows)), "worker_log": worker_rows,
         "worker_seconds": sorted({row["seconds"] for row in worker_rows}),

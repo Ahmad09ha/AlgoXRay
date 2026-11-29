@@ -31,7 +31,7 @@ from .v4_loop_observations import with_loops
 from .v4_diagnostic_context import diagnose_execution
 from .v4_execution_diagnostics import execution_diagnostics
 from .v4_preparation import PreparationLimits
-from .v4_preparation_jobs import PreparationJobs
+from .v4_preparation_jobs import PreparationJobs, publication_readiness
 
 class Draft(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -150,6 +150,17 @@ class PreparationPublish(PreparationJobRef):
     owner_reviewed: bool = False
 
 
+class CatalogPublicationHistory(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    problem_id: str = Field(pattern=r"^[a-z0-9_]{1,60}$")
+
+
+class CatalogRollback(CatalogPublicationHistory):
+    package_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    prepared_key: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    publication_revision: int = Field(ge=0)
+
+
 class PreparationKnowledgeReview(PreparationJobRef):
     owner_reviewed: bool = False
     eligible_development: bool = False
@@ -242,7 +253,9 @@ def router_for(require_loopback,token):
                 raise ValueError("Approve a catalog package before preparation")
             limits = PreparationLimits(wall_seconds=body.wall_seconds, worker_calls=body.worker_calls,
                                        cases=body.cases, mutants=body.mutants, model_steps=body.model_steps, matrix_calls=body.matrix_calls)
-            return preparation.start(package, limits, body.seed, resume_job=body.resume_job)
+            revision = catalog.publication(package["manifest"]["id"])["revision"]
+            return preparation.start(package, limits, body.seed, resume_job=body.resume_job,
+                                     publication_revision=revision)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)[:180]) from None
 
@@ -305,16 +318,37 @@ def router_for(require_loopback,token):
                 raise ValueError("Only completed preparation may be published")
             package = catalog.package_for_key(job["package_key"])
             artifact = preparation.artifact_for(package, job["artifact_key"])
-            # Experimental operator publication, not a claim of general
-            # correctness or completion of research quality gates.
-            result = catalog.publish(job["package_key"], True, prepared_key=job["artifact_key"])
-            return {**result, "prepared_tests": len(artifact["extended"]), "scope": artifact["scope"]}
+            readiness = publication_readiness(package, artifact)
+            if readiness["blocking"]:
+                raise ValueError("Prepared suite needs review: " + ", ".join(readiness["blocking"]))
+            result = catalog.publish(job["package_key"], True, prepared_key=job["artifact_key"],
+                                     expected_revision=job.get("publication_revision", 0))
+            return {**result, "prepared_tests": len(artifact["extended"]), "scope": artifact["scope"],
+                    "readiness": readiness}
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)[:180]) from None
         finally:
             lock.release()
 
-    def catalog_operation(body, request, action):
+    @router.post("/catalog/publication/history")
+    def publication_history(body: CatalogPublicationHistory, request: Request):
+        guard(request)
+        return catalog.publication(body.problem_id)
+
+    @router.post("/catalog/publication/rollback")
+    def rollback_publication(body: CatalogRollback, request: Request):
+        guard(request)
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "V4 busy")
+        try:
+            return catalog.rollback(body.problem_id, body.package_key, body.prepared_key,
+                                    body.publication_revision, preparation.artifact_for)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)[:180]) from None
+        finally:
+            lock.release()
+
+    def catalog_operation(body, request, action, *, include_edition=False):
         require_loopback(request)
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "V4 busy")
@@ -322,7 +356,9 @@ def router_for(require_loopback,token):
         with active_lock:
             catalog_active[body.analysis_id] = cancel
         try:
-            package = catalog.load(body.problem_id, body.package_key)
+            package, edition = catalog.resolve(body.problem_id, body.package_key)
+            if include_edition:
+                return action(package, cancel, edition)
             return action(package, cancel)
         except ValueError as exc:
             raise HTTPException(422, str(exc)[:240]) from None
@@ -335,14 +371,13 @@ def router_for(require_loopback,token):
 
     @router.post("/catalog/analyze")
     def analyze_catalog(body: CatalogAnalysis, request: Request):
-        def analyze(package, cancel):
+        def analyze(package, cancel, prepared_key):
             if (body.stdin is None) != (body.mode == "search"):
                 raise ValueError("Search takes only source; trace requires an input")
             case = parse_stdin(package["manifest"], body.stdin) if body.stdin is not None else None
             provider = select_provider(body.model, body.cloud_consent) if body.use_ai and not body.defer_ai else None
             prepared = None
-            prepared_key = catalog.prepared_key(body.problem_id, body.package_key) if case is None else None
-            if prepared_key:
+            if prepared_key and case is None:
                 try:
                     prepared = preparation.artifact_for(package, prepared_key)
                 except (ValueError, OSError):
@@ -369,7 +404,7 @@ def router_for(require_loopback,token):
                 public["explanation_key"] = key
                 public["ai"] = public_explanation(body.model, {}, default="pending")
             return public
-        return catalog_operation(body, request, analyze)
+        return catalog_operation(body, request, analyze, include_edition=True)
 
     @router.post("/catalog/explain")
     def explain_catalog(body: CatalogExplanation, request: Request):

@@ -108,14 +108,19 @@ class Catalog:
         return [public_problem(p) for p in packages.values()]
 
     def load(self, problem_id, key):
+        package, _ = self.resolve(problem_id, key)
+        return package
+
+    def resolve(self, problem_id, key):
+        """Resolve the source and saved suite from the same catalog snapshot."""
         entry = self._entries().get(problem_id)
         if entry:
             if entry["enabled"] and entry["key"] == key:
-                return self.store.load(key)
+                return self.store.load(key), entry.get("prepared_key")
         else:
             for package in self._builtins():
                 if package["manifest"]["id"] == problem_id and digest(package) == key:
-                    return package
+                    return package, None
         raise ValueError("Catalog version unavailable. Refresh the catalog.")
 
     def package_for_key(self, key):
@@ -128,7 +133,30 @@ class Catalog:
             return entry.get("prepared_key")
         return None
 
-    def publish(self, key, enabled, *, prepared_key=None):
+    def publication(self, problem_id):
+        entry = self._entries().get(problem_id, {})
+        history = entry.get("history", [])
+        return {"revision": entry.get("revision", 0),
+                "current": self._edition(entry) if entry else None,
+                "history": history}
+
+    @staticmethod
+    def _edition(entry):
+        return {key: entry[key] for key in ("key", "version", "enabled", "prepared_key") if key in entry}
+
+    def _commit_edition(self, entries, identity, old, edition):
+        current = self._edition(old) if old else None
+        revision = old.get("revision", 0) if old else 0
+        if current == edition:
+            return revision
+        history = list(old.get("history", [])) if old else []
+        if current is not None and current["enabled"] and current not in history:
+            history.append(current)
+        entries[identity] = {**edition, "revision": revision + 1, "history": history}
+        self._write(entries)
+        return revision + 1
+
+    def publish(self, key, enabled, *, prepared_key=None, expected_revision=None):
         entries = self._entries()
         builtin = next((p for p in self._builtins() if digest(p) == key), None)
         package = builtin or self.store.load(key)
@@ -141,7 +169,14 @@ class Catalog:
             existing = next((p for p in self._builtins() if p["manifest"]["id"] == identity), None)
             if existing:
                 old = {"key": digest(existing), "version": existing["catalog"]["version"], "enabled": True}
-        if old and old["key"] != key and (not enabled or version <= old["version"]):
+        revision = old.get("revision", 0) if old else 0
+        if expected_revision is not None and expected_revision != revision:
+            if old and old["enabled"] and old["key"] == key and old.get("prepared_key") == prepared_key:
+                return {"status": "published", "problem": public_problem(package), "prepared_key": prepared_key,
+                        "publication_revision": revision}
+            raise ValueError("Catalog publication changed after preparation started. Refresh and prepare again.")
+        highest_version = max([old["version"], *(e["version"] for e in old.get("history", []))]) if old else 0
+        if old and old["key"] != key and (not enabled or version <= highest_version):
             raise ValueError("Publish a newer version or disable the currently published version")
         if not old and not enabled:
             raise ValueError("Catalog version is not published")
@@ -149,19 +184,31 @@ class Catalog:
         # immutable package. A new revision never inherits stale oracle results.
         if prepared_key is None and old and old["key"] == key:
             prepared_key = old.get("prepared_key")
-        if builtin and not prepared_key:
-            if enabled:
-                entries.pop(identity, None)
-            else:
-                entries[identity] = {"key": key, "version": version, "enabled": False}
-        else:
-            if builtin:
-                self.store.save(package)
-            entries[identity] = {"key": key, "version": version, "enabled": enabled}
-            if prepared_key:
-                entries[identity]["prepared_key"] = prepared_key
-        self._write(entries)
-        return {"status": "published" if enabled else "disabled", "problem": public_problem(package), **({"prepared_key": prepared_key} if prepared_key else {})}
+        if builtin:
+            self.store.save(package)
+        edition = {"key": key, "version": version, "enabled": enabled}
+        if prepared_key:
+            edition["prepared_key"] = prepared_key
+        revision = self._commit_edition(entries, identity, old, edition)
+        return {"status": "published" if enabled else "disabled", "problem": public_problem(package),
+                "publication_revision": revision, **({"prepared_key": prepared_key} if prepared_key else {})}
+
+    def rollback(self, problem_id, key, prepared_key, expected_revision, validate_prepared):
+        entries = self._entries()
+        old = entries.get(problem_id)
+        if not old or old.get("revision", 0) != expected_revision:
+            raise ValueError("Catalog publication changed. Refresh the revision history.")
+        target = next((e for e in old.get("history", []) if e["key"] == key and
+                       e.get("prepared_key") == prepared_key), None)
+        if target is None:
+            raise ValueError("Edition was not previously published")
+        package = self.package_for_key(key)
+        if package["manifest"]["id"] != problem_id:
+            raise ValueError("Edition belongs to a different problem")
+        if prepared_key:
+            validate_prepared(package, prepared_key)
+        revision = self._commit_edition(entries, problem_id, old, target)
+        return {"status": "published", "problem": public_problem(package), "publication_revision": revision}
 
 
 def _fields(data, keys):
