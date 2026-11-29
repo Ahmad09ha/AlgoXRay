@@ -54,6 +54,7 @@ async function importProblemStatement(url){
  try{
   const r=await api("/api/v4/packages/intake",{kind:"codeforces",url});
   $("statement").value=r.statement;$("manual-samples").value=JSON.stringify(r.samples,null,2);displayIntake(r);
+  $("catalog-tags").value=(r.tags||[]).join(", ");
   $("import-samples").hidden=false;msg("import-samples",JSON.stringify({source:r.source_url,samples:r.samples},null,2));
   msg("approval",r.warning);return r;
  }catch(e){msg("approval",e.message)}finally{setBusy(false)}

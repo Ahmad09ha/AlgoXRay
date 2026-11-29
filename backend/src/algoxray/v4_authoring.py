@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from .v4_contracts import validate_manifest
 from .v4_isolation import MAX_SOURCE
 from .v4_provider import ProviderError
+from .codeforces_tags import source_tags
 
 MAX_HTML=2*1024*1024
 VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
@@ -20,11 +21,12 @@ def normalize_url(value):
 
 class Parser(HTMLParser):
     def __init__(self):
-        super().__init__(convert_charrefs=True);self.stack=[];self.parts=[];self.samples={"input":[],"output":[]};self.current=None
+        super().__init__(convert_charrefs=True);self.stack=[];self.parts=[];self.samples={"input":[],"output":[]};self.current=None;self.tags=[];self.tag_parts=None
     def active(self,cls):return any(cls in c for _,c in self.stack)
     def inside(self):return self.active("problem-statement") and not any(t in ("script","style") for t,_ in self.stack)
     def handle_starttag(self,tag,attrs):
         classes=set(dict(attrs).get("class","").split())
+        if tag=="span" and "tag-box" in classes and not self.inside():self.tag_parts=[]
         if tag=="pre" and self.inside():
             mode=next((x for x in ("input","output") if self.active(x)),None)
             if mode:self.current=(mode,[])
@@ -33,6 +35,8 @@ class Parser(HTMLParser):
         if self.current and tag in ("div","br"):self.current[1].append("\n")
         if tag not in VOID:self.stack.append((tag,classes))
     def handle_endtag(self,tag):
+        if tag=="span" and self.tag_parts is not None and self.stack and "tag-box" in self.stack[-1][1]:
+            self.tags.append("".join(self.tag_parts));self.tag_parts=None
         if self.inside() and tag=="sup" and not self.current:self.parts.append(")")
         if self.inside() and tag in BLOCK:self.parts.append("\n")
         if self.current and tag=="div":self.current[1].append("\n")
@@ -41,6 +45,7 @@ class Parser(HTMLParser):
         for i in range(len(self.stack)-1,-1,-1):
             if self.stack[i][0]==tag:self.stack=self.stack[:i];break
     def handle_data(self,data):
+        if self.tag_parts is not None and not any(t in ("script","style") for t,_ in self.stack):self.tag_parts.append(data)
         if self.inside():
             self.parts.append(data)
             if self.current:self.current[1].append(data)
@@ -56,7 +61,8 @@ def parse_problem(html,url):
         pairs=[{"stdin":a,"stdout":b} for a,b in zip(p.samples["input"],p.samples["output"])]
         if len(pairs)>8:limitations.append("Only the first 8 sample pairs are retained.")
         if not pairs:limitations.append("No complete sample pairs extracted.")
-    return {"status":"imported_unreviewed","source_url":url,"statement":statement,"samples":pairs[:8],"limitations":limitations,
+    tags=source_tags(url,p.tags)
+    return {"status":"imported_unreviewed","source_url":url,"statement":statement,"samples":pairs[:8],"tags":tags,"limitations":limitations,
             "warning":"Review extracted text, especially math and formatting, against the original. Samples are not independent reference validation."}
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise ValueError("Redirect blocked; paste text manually")

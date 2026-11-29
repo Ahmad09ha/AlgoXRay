@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 from .v4_authoring import import_problem, normalize_url
 from .v4_isolation import MAX_INPUT
+from .codeforces_tags import source_tags
 
 KINDS=("codeforces","text","description")
 QUESTIONS=[
@@ -56,12 +57,13 @@ def validate_intake(record,statement):
 def prepare_problem(kind, *, text="", url="", samples=None, importer=import_problem):
     if kind not in KINDS:raise ValueError("Unsupported problem source")
     samples=[] if samples is None else validate_samples(samples)
-    source=None
+    source=None;tags=[]
     if kind=="codeforces":
         if text or samples:raise ValueError("Import first, then edit as manual text if needed")
         source=normalize_url(url)
         imported=importer(source)
         statement=imported["statement"]
+        tags=source_tags(source,imported.get("tags",[]))
         samples=validate_samples(imported["samples"])
         questions=list(imported.get("limitations",[]))
         questions.append("Review imported formatting and mathematical constraints against the original.")
@@ -78,5 +80,5 @@ def prepare_problem(kind, *, text="", url="", samples=None, importer=import_prob
             "clarifications":questions}
     validate_intake(record,statement)
     return {"status":"intake_unreviewed","statement":statement,"source_url":source,
-            "samples":samples,"intake":record,
+            "samples":samples,"tags":tags,"intake":record,
             "warning":"Review source and samples. These do not approve a grammar or reference."}

@@ -100,3 +100,20 @@ Additive V2 field constraints: fixed binary matrix with exact ones count, and al
 Real Qwen/Docker limited-budget smoke: 263A completed with 7 prepared tests and 339A with 8; zero invalid, six coverage levels in each, correct-solution replay and intentionally wrong solution detection, independent oracle comparisons, trace, tutoring and timing. Matrix mutation resolution was 0/7 for 263A and no confirmed pairs for 339A in this small-budget run; do not interpret smoke success as full mutation coverage. Neither had a verified witness fix; 339A reached the injected line, 263A did not. Live browser checks on both isolated stores: imported samples, legal boundary save, rejection of malformed input, reference approval 200, zero browser errors. Backend regression: 448 passed, existing Starlette deprecation warning. The cumulative corpus evidence is 17/20 across rounds, not a fresh 20-problem benchmark. Existing 71 archived tests in all three production packages revalidated twice using the pinned image; backup 29 files. Evidence in results/structured-domains-live/report.json, results/matrix-browser-live/report.json, results/expression-browser-live/report.json, results/structured-domains-full.log and results/structured-domains-compat.log. Reproduction: tools/verify_v3_corpus20.py and tools/verify_v3_structured_browser.py.
 
 Remaining source families: 110A exact integer bounds up to 10^18 (lossless browser JSON and numeric representation required), 116A row-count up to 1000 with cumulative occupancy and terminal balance, 977A positive final result after a bounded transition sequence. Keep these unsupported until exact declarative validation and construction are implemented. Diagnose complex algorithm/expression edits, matrix mutation coverage, complexity confidence, approved cross-problem knowledge and deferred UX-RECHECK separately. No publication or regeneration of existing user packages.
+
+
+## Source tag integrity checkpoint (2026-11-29)
+
+Audit of the running catalog: 7 of 13 visible rows had no tags because the
+development-corpus staging tools omitted catalog tags. Queried the official
+Codeforces problemset.problems API; all 41 requested source IDs matched.
+The checked snapshot is used only as display metadata fallback by canonical
+Codeforces URL. Existing curator-provided and built-in tags take precedence.
+Published package bytes, content keys, controls and saved suites are not
+rewritten. The original Codeforces page's tag-box labels are extracted during
+new imports, validated/deduplicated, projected outside the immutable intake
+record, and prefilled in the operator's tags field. Unrecognized sources are
+not assigned invented labels. Corpus staging requires nonempty source labels.
+24 local draft copies backfilled with original backups. Focused 26 tests,
+full backend 456 tests and wheel build passed. Source snapshot metadata only
+(no reference solutions, statements, or user data committed).
