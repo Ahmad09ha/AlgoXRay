@@ -382,7 +382,7 @@ def router_for(require_loopback,token):
             prepared = None
             if prepared_key and case is None:
                 try:
-                    prepared = preparation.artifact_for(package, prepared_key)
+                    prepared = preparation.artifact_for(package, prepared_key, allow_legacy_replay=True)
                 except (ValueError, OSError):
                     raise ValueError("Prepared suite unavailable or stale; operator must prepare a new revision") from None
             result = analyze_package(package, body.source, seed=body.seed, count=12, reduce_calls=16 if case is None else 0,
@@ -435,7 +435,7 @@ def router_for(require_loopback,token):
             prepared = None
             if prepared_key:
                 try:
-                    prepared = preparation.artifact_for(package, prepared_key)
+                    prepared = preparation.artifact_for(package, prepared_key, allow_legacy_replay=True)
                 except (ValueError, OSError):
                     raise ValueError("Prepared suite unavailable or stale; rerun analysis after publication") from None
             result = verify_repair(package, body.source, body.candidate, case, seed=body.seed, count=6,

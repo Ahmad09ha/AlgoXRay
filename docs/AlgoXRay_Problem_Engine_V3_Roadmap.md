@@ -51,3 +51,31 @@ Local AI reuses the existing provider's contract_draft transport and its consent
 - Verification: 437 passed in one full suite (including Z3 available), focused integration/learning/extended selection 50 passed; synthetic positive/falsified relation evidence, finite body isolation, tamper rejection, duplicate resampling, rights-aware retrieval and model quote validation. Live evidence `results/v3-state-live-v2/report.json`. No publication or change to the stable 8014 store. The V3 preparation files changed, so its engine fingerprint changed; old artifacts are not silently accepted. A compatibility/migration implementation, native V3 domain families, the representative 100-problem benchmark, UX-RECHECK and independent held-out evaluation remain open.
 
 - Live V3 preparation smoke on the previously reviewed 282A package: completed in 66.28 s using 92 of 96 worker calls and two productive Qwen steps. 16 distinct tests, zero invalid, two duplicates, all generated coverage levels present, four effective minimum tests although the exclusive minimum bucket is zero, all four legal tokens observed and isolated, two experimentally supported unreviewed relations (reverse-row aggregate and append-row additivity), two distinct confirmed mutation families (comparison and initialization), 32/32 matrix pairs resolved. This is a smaller-budget smoke, not a controlled comparison with the previous eight-step preparation, and it does not establish independent effectiveness. Evidence: `results/v3-quality-live/report.json` and `tools/verify_v3_quality_live.py`. No publication.
+
+
+## Unified local deployment and replay compatibility
+
+The operator approved consolidating the V3 release into the existing
+8014 worktree and data store, not copying or recreating the catalog. The preview
+branch remains a development branch, not a second user-facing deployment.
+
+- A replay-only compatibility certificate is bound to the exact current engine,
+  old artifact digest, immutable package digest and pinned image. Every archived
+  input is structurally checked and its original expected output reproduced
+  twice with the current isolated oracle before a certificate is written.
+- Certificates never authorize stale job resume, new publication or knowledge
+  approval. Strict current-engine validation remains the default. Old artifacts
+  and catalog entries remain intact. Future incompatible schema or worker image
+  changes fail closed; full preparation may still be required without re-entering
+  a problem.
+- The local launcher runs the preflight automatically for published suites.
+  Before an upgrade, run tools/revalidate_published_suites.py with --data-root
+  pointing to the existing results directory and --image to the pinned image,
+  using candidate code before stopping the active server.
+- 71A: 25, 231A: 23, 282A: 23 archived tests; all 71 matched on two isolated
+  oracle runs each. Three original published revisions and package/artifact keys
+  retained. Backup verified by SHA-256 before the change. Backup and
+  certificates are local and not committed.
+- Compatibility covers replay, not full V3 quality regeneration. New preparation
+  can produce improved evidence and new metrics. Native V3 complex grammar,
+  general algorithmic diagnosis, independent benchmarking and UX-RECHECK remain open.

@@ -140,9 +140,9 @@ class PreparationJobs:
             atomic_json(self._path(job_id), row)
             return row
 
-    def artifact_for(self, package, key):
+    def artifact_for(self, package, key, *, allow_legacy_replay=False):
         artifact = self.store.load(key)
-        return validate_artifact(package, artifact, self.image_factory())
+        return validate_artifact(package, artifact, self.image_factory(), allow_legacy_replay=allow_legacy_replay)
 
 
 def publication_readiness(package, artifact, *, cancelled=False):

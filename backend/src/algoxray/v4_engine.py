@@ -74,7 +74,7 @@ def analyze_package(p,source,seed=2026,count=6,reduce_calls=12,case=None,provide
     if prepared is not None:
         from .v4_preparation import validate_artifact
         from .v4_isolation import configured_image
-        validate_artifact(p, prepared, configured_image())
+        validate_artifact(p, prepared, configured_image(), allow_legacy_replay=True)
         if case is not None or generator != "catalog":
             raise ValueError("Prepared suites are only for catalog search")
     if prepared_suite not in ("core", "extended") or (prepared is None and prepared_suite != "extended"):

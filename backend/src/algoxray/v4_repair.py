@@ -23,7 +23,7 @@ def verify_repair(p,source,candidate,case,seed=2027,count=4,run=execute_stdio,*,
     prepared_key = None
     if prepared is not None:
         from .v4_preparation import validate_artifact
-        validate_artifact(p, prepared, configured_image())
+        validate_artifact(p, prepared, configured_image(), allow_legacy_replay=True)
         prepared_key = digest(prepared)
     ledger=RunLedger("repair",source,package=p,run_id=run_id,session_seconds=240,
         max_executions=60 + (len(prepared["extended"]) if prepared is not None else 0),

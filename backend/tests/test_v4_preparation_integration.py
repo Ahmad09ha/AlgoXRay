@@ -747,3 +747,51 @@ def test_duplicate_resample_reuses_model_tool_without_reexecuting_known_oracle(p
     assert a["quality"]["duplicate"]==1
     assert sum(src==package["reference"] and stdin.strip()=="8" for src,stdin in calls)==2
     assert len({r["id"] for r in a["tests"]})==len(a["tests"])
+
+
+def test_legacy_replay_requires_exact_current_oracle_certificate(package,tmp_path,monkeypatch):
+    from algoxray.v4_preparation import validate_artifact,LEVELS
+    from algoxray.v4_preparation_compatibility import revalidate,certificate_path
+    from algoxray.v4_preparation_suite import select_suite
+    from algoxray.v4_preparation_jobs import PreparationJobs
+    monkeypatch.setenv("ALGOXRAY_V4_PREPARATION_STORE",str(tmp_path))
+    monkeypatch.setenv("ALGOXRAY_V4_IMAGE",IMAGE)
+    worker,calls=worker_for(package)
+    artifact=prepare(package,limits=limits(),run=worker,image=IMAGE,provider=Planner())
+    artifact["engine_revision"]="a"*64
+    artifact["quality"].pop("coverage_levels")
+    artifact["quality"].pop("finite_body_coverage")
+    selection=select_suite(artifact["tests"],artifact["mutants"],artifact["observations"],artifact["relations"],LEVELS)
+    artifact.update(suite_selection=selection,core=selection["core"],extended=selection["extended"])
+    before=copy.deepcopy(artifact)
+    with pytest.raises(ValueError,match="revalidation"):
+        validate_artifact(package,artifact,IMAGE,allow_legacy_replay=True)
+    start=len(calls)
+    c=revalidate(package,artifact,IMAGE,tmp_path,run=worker)
+    assert artifact==before and len(c["observations"])==len(artifact["tests"])
+    assert len(calls)-start==2*len(artifact["tests"])
+    assert revalidate(package,artifact,IMAGE,tmp_path,run=lambda *a,**k:pytest.fail("unnecessary rerun"))==c
+    assert validate_artifact(package,artifact,IMAGE,allow_legacy_replay=True)==artifact
+    jobs=PreparationJobs(tmp_path,image_factory=lambda:IMAGE)
+    key=jobs.store.save(artifact)
+    assert jobs.artifact_for(package,key,allow_legacy_replay=True)==artifact
+    with pytest.raises(ValueError,match="environment"):
+        jobs.artifact_for(package,key)
+    with pytest.raises(ValueError,match="environment"):
+        validate_artifact(package,artifact,IMAGE,allow_partial=True,allow_legacy_replay=True)
+    altered=copy.deepcopy(artifact)
+    altered["tests"][0]["expected"]="forged"
+    with pytest.raises(ValueError,match="revalidation"):
+        validate_artifact(package,altered,IMAGE,allow_legacy_replay=True)
+    path=certificate_path(package,artifact,IMAGE,tmp_path)
+    path.write_text("{}",encoding="utf-8")
+    with pytest.raises(ValueError,match="revalidation"):
+        validate_artifact(package,artifact,IMAGE,allow_legacy_replay=True)
+    def disagree(src,stdin,**kwargs):
+        result=worker(src,stdin,**kwargs)
+        result["stdout"]="different"
+        return result
+    with pytest.raises(ValueError,match="disagrees"):
+        revalidate(package,artifact,IMAGE,tmp_path,run=disagree)
+    with pytest.raises(ValueError,match="revalidation"):
+        validate_artifact(package,artifact,IMAGE,allow_legacy_replay=True)

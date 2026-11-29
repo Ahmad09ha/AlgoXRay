@@ -917,14 +917,27 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
     return snapshot(stop, finished=True)
 
 
-def validate_artifact(package, artifact, image, *, allow_partial=False):
+def validate_artifact(package, artifact, image, *, allow_partial=False, allow_legacy_replay=False):
+    """Strict by default. Legacy suites may only replay after current-oracle revalidation."""
+    image_id=_image_id(image)
+    legacy=artifact.get("engine_revision")!=engine_revision()
+    if artifact.get("image_id")!=image_id:
+        raise ValueError("Prepared artifact environment changed")
+    if legacy:
+        if allow_partial or not allow_legacy_replay:
+            raise ValueError("Prepared artifact environment changed")
+        from .v4_preparation_compatibility import require_certificate
+        require_certificate(package,artifact,image_id)
+    return _validate_saved_artifact(package,artifact,allow_partial=allow_partial,legacy=legacy)
+
+
+def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=False):
+    """Structural verification only. Environment authority is checked by the caller."""
     validate_package(package)
     if artifact.get("version") != VERSION or artifact.get("package_sha256") != digest(package):
         raise ValueError("Prepared artifact does not match package")
     if artifact.get("policy", "model") not in PREPARATION_POLICIES:
         raise ValueError("Unknown prepared artifact policy")
-    if artifact.get("engine_revision") != engine_revision() or artifact.get("image_id") != _image_id(image):
-        raise ValueError("Prepared artifact environment changed")
     if not allow_partial and (artifact.get("status") != "completed" or artifact.get("quality", {}).get("mandatory_complete") is not True):
         raise ValueError("Partial preparation cannot be replayed as a completed suite")
     rows = artifact["tests"]
@@ -942,11 +955,13 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
             raise ValueError("Saved reviewed property conflict")
         seen.add(row["id"])
     q=artifact.get("quality",{})
-    covered=quality.coverage(package["manifest"],rows)
-    if q.get("coverage_levels")!=covered or q.get("missing_generated_levels")!=[x for x in GENERATED_LEVELS if not covered[x]]:
-        raise ValueError("Saved coverage differs from actual input extents")
-    if q.get("finite_body_coverage")!=quality.finite_coverage(package["manifest"],rows):
-        raise ValueError("Saved finite body coverage differs from observed inputs")
+    modern="coverage_levels" in q
+    if not legacy or modern:
+        covered=quality.coverage(package["manifest"],rows)
+        if q.get("coverage_levels")!=covered or q.get("missing_generated_levels")!=[x for x in GENERATED_LEVELS if not covered[x]]:
+            raise ValueError("Saved coverage differs from actual input extents")
+        if q.get("finite_body_coverage")!=quality.finite_coverage(package["manifest"],rows):
+            raise ValueError("Saved finite body coverage differs from observed inputs")
     mandatory = {sha(_canonical(package["manifest"], c["case"])) for c in [*package["controls"], *package["test_plan"].get("fixed", [])]}
     for c in package["controls"]:
         key = sha(_canonical(package["manifest"], c["case"]))
@@ -992,7 +1007,7 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
             row = by_test[obs["test_id"]]
             if judge_output(package, row["case"], obs.get("actual"), row["expected"])["status"] != "rejected":
                 raise ValueError("Confirmed mutation output does not disagree")
-    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS, manifest=package["manifest"])
+    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS, manifest=package["manifest"] if modern or not legacy else None)
     if artifact.get("suite_selection") != selection or artifact["core"] != selection["core"] or artifact["extended"] != selection["extended"]:
         raise ValueError("Saved suite selection differs from verified observations")
     for mutant in artifact["mutants"]:
@@ -1039,7 +1054,7 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
            run=execute_stdio, image=None, cancel=None):
     """Run saved materialized tests on a new source, without invoking the reference."""
     session = Session(limits, image, run, cancel)
-    validate_artifact(package, artifact, session.image)
+    validate_artifact(package, artifact, session.image, allow_legacy_replay=True)
     if suite not in ("core", "extended"):
         raise ValueError("Unknown suite")
     if type(source) is not str or not 0 < len(source.encode("utf-8")) <= MAX_SOURCE:

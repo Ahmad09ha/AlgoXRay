@@ -34,6 +34,12 @@ def main():
            "ALGOXRAY_V4_PACKAGE_STORE": str(ROOT / "results/v4-packages"),
            "ALGOXRAY_V4_PREPARATION_STORE": str(ROOT / "results/v4-preparation"),
            "ALGOXRAY_V4_REPAIR_STORE": str(ROOT / "results/v4-repairs")}
+    # Fail closed before serving a stale suite. Exact engine/package/image
+    # certificates avoid repeating the oracle checks on ordinary restarts.
+    if (ROOT / "results/v4-packages/.catalog.json").is_file():
+        subprocess.run([sys.executable, str(ROOT / "tools/revalidate_published_suites.py"),
+                        "--data-root", str(ROOT / "results"), "--image", image],
+                       cwd=ROOT, env=env, check=True)
     print(f"Operator: http://127.0.0.1:{args.port}/v4 | Student: http://127.0.0.1:{args.port}/v4/catalog", flush=True)
     raise SystemExit(subprocess.call([sys.executable, "-m", "algoxray.cli", "serve", "--port", str(args.port)], cwd=ROOT, env=env))
 
