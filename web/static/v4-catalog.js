@@ -236,7 +236,7 @@ function render(data, mode) {
   showEvent();
   window.CatalogPerformance.showAnalysis(data, witness, focusTrace);
   showEvidenceLinks(data);
-  shownHints = 0;
+  shownHints = 1;
   showHints();
   showModelHints(data.ai);
   by("repair-form").hidden = data.status !== "observed_mismatch";
@@ -407,8 +407,61 @@ function drawLanterns(witness) {
   }
 }
 
+// These are debugging questions about recorded values, not causal proofs.
+function boundaryHint(data, witness) {
+  if(data?.status!=="observed_mismatch" || witness?.student?.status!=="ok" ||
+     witness?.judgment?.status!=="rejected" || witness?.judgment?.reference_output_is_example) return null;
+  const lines=(data.student_source||"").split(/\r?\n/), events=witness.trace?.events||[];
+  const expected=(witness.reference?.stdout??witness.reference?.known_expected??"").trim().split(/\s+/);
+  const actual=(witness.student.stdout??"").trim().split(/\s+/);
+  const mismatch=expected.findIndex((v,i)=>v!==actual[i]);
+  const hits=[];
+  for(const [index,event] of events.entries()){
+    if(event.kind!=="line" || !event.locals)continue;
+    const source=lines[event.line-1]?.trim()||"";
+    const match=/^(?:if|elif|while)\s+(len\(([A-Za-z_]\w*)\)|([A-Za-z_]\w*))\s*(<=|>=|<|>)\s*(-?\d{1,12})\s*:/.exec(source);
+    if(!match)continue;
+    const [,expr,lengthName,scalarName,op,literal]=match;
+    const name=lengthName||scalarName;
+    if(!Object.prototype.hasOwnProperty.call(event.locals,name))continue;
+    const raw=event.locals[name], threshold=Number(literal);
+    // Snapshot strings are capped at 2000. Do not infer a truncated length.
+    if(lengthName && (typeof raw!=="string" || raw.length>=2000 || /^<.*>$/.test(raw)))continue;
+    const value=lengthName?Array.from(raw).length:raw;
+    if(!Number.isSafeInteger(value)||value!==threshold)continue;
+    // Require the recorded variable to match the differing expected token
+    // for the strongest hint. Numeric boundary matches remain questions.
+    const relevant=mismatch>=0 && String(raw)===expected[mismatch];
+    const next=events.slice(index+1).find(e=>e.frame_id===event.frame_id && e.kind==="line");
+    if(!next)continue;
+    hits.push({index,line:event.line,source,expr,name,op,threshold,raw,relevant,nextLine:next.line,
+      expected:expected[mismatch],actual:actual[mismatch]});
+  }
+  if(!hits.length)return null;
+  hits.sort((a,b)=>Number(b.relevant)-Number(a.relevant));
+  const h=hits[0];
+  const rawText=typeof h.raw==="string"?JSON.stringify(h.raw.slice(0,80)):String(h.raw);
+  const observed=h.expr===h.name?h.name+" = "+h.threshold:h.name+" = "+rawText+"، "+h.expr+" = "+h.threshold;
+  const equality=h.op==="<"||h.op===">"?"الشرط المكتوب لا يشمل حالة المساواة":"الشرط المكتوب يشمل حالة المساواة";
+  const output=h.relevant && h.expected!==undefined && h.actual!==undefined?
+    " في حالة الفشل: المتوقع "+JSON.stringify(h.expected.slice(0,80))+"، والفعلي "+JSON.stringify(h.actual.slice(0,80))+".":"";
+  const alternative=({"<":"<=",">":">=","<=":"<",">=":">"})[h.op];
+  return {index:h.index,line:h.line,
+    text:"راجع السطر "+h.line+": "+h.source+". في التتبع: "+observed+". "+equality+"؛ السطر التالي المرصود "+h.nextLine+"."+output+" هل المطلوب يشمل القيمة "+h.threshold+" أم يستثنيها؟ قارن "+h.op+" مع "+alternative+" قبل تعديل الشرط."};
+}
+
+function hintTraceButton(index,line){
+  const button=document.createElement("button");
+  button.type="button";
+  button.textContent="شاهد التتبع عند السطر "+line;
+  button.addEventListener("click",()=>focusTrace(index));
+  return button;
+}
+
 function showHints() {
-  const hints = current?.hints ?? [];
+  const targeted=boundaryHint(current,selectedWitness);
+  const original=current?.hints??[];
+  const hints=targeted?[{key:"boundary_observation",...targeted},...original.filter(h=>h.key!=="inspect_before_output"&&h.key!=="output_mismatch")]:original;
   const labels = {
     output_mismatch: "قارن خرج حلّك بالخرج المتوقع في تبويب النتيجة.",
     student_exception: "ابدأ من الاستثناء الظاهر في تبويب التتبّع.",
@@ -420,6 +473,12 @@ function showHints() {
   by("hint-list").replaceChildren();
   for (const hint of hints.slice(0, shownHints)) {
     const item = document.createElement("li");
+    if(hint.key==="boundary_observation"){
+      item.textContent=hint.text+" ";
+      item.append(hintTraceButton(hint.index,hint.line));
+      by("hint-list").append(item);
+      continue;
+    }
     item.textContent = hint.key === "largest_gap" ?
       "أكبر مسافة مطلوبة في هذا المدخل جاءت من " +
       hint.largest.map(key => components[key] + " (" + hint.components[key] + ")").join(" و") + "." :
@@ -447,23 +506,42 @@ function showModelHints(ai) {
   const status = statuses[ai.status] ?? "تعذّر الحصول على شرح من الموديل. التلميحات الأساسية متاحة.";
   text("ai-hint-status", status);
   text("trace-ai-status", status);
-  for (const suggestion of ai.suggestions) {
-    const item = document.createElement("li");
-    item.append(suggestion.text + " ");
-    const events = selectedWitness?.trace?.events ?? [];
-    const position = events.findIndex(event => event.line === suggestion.line && suggestion.event_ids.includes(event.event_id));
-    const anchor = position >= 0 ? position : events.findIndex(event => suggestion.event_ids.includes(event.event_id));
-    if (anchor >= 0) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "شاهد التتبّع عند السطر " + events[anchor].line;
-      button.addEventListener("click", () => focusTrace(anchor));
-      item.append(button);
-      const traceItem = item.cloneNode(true);
-      traceItem.querySelector("button").addEventListener("click", () => focusTrace(anchor));
-      traceList.append(traceItem);
+  const targeted=boundaryHint(current,selectedWitness);
+  if(targeted){
+    // Prefer the recorded boundary observation over unverified model prose.
+    text("ai-hint-status","تم تقديم تلميح مستند إلى التتبع في الأعلى. لا نعرض تفسيراً حراً قد يناقض القيم المرصودة.");
+    text("trace-ai-status","راجع الشرط والقيمة المرصودة في التلميح.");
+    const item=document.createElement("li");
+    item.append(targeted.text+" ",hintTraceButton(targeted.index,targeted.line));
+    traceList.append(item);
+    return;
+  }
+  let anchored=0;
+  for(const suggestion of ai.suggestions||[]){
+    const events=selectedWitness?.trace?.events??[];
+    const ids=Array.isArray(suggestion.event_ids)?suggestion.event_ids:[];
+    const anchor=events.findIndex(event=>event.line===suggestion.line&&ids.includes(event.event_id));
+    if(anchor<0)continue;
+    const event=events[anchor];
+    const source=(current.student_source||"").split(/\r?\n/)[event.line-1]?.trim();
+    if(!source)continue;
+    // Model chooses the location. Render the recorded source/values rather
+    // than treating its unchecked explanation as a verified diagnosis.
+    const values=Object.entries(event.locals||{}).filter(([name,value])=>
+      /^[A-Za-z_]\w*$/.test(name)&&["number","string","boolean"].includes(typeof value)&&
+      source.includes(name)).slice(0,3).map(([name,value])=>name+" = "+JSON.stringify(value).slice(0,80));
+    const label="موضع اقترحه الموديل للمراجعة (ليس سبباً مثبتاً): السطر "+event.line+": "+source.slice(0,180)+
+      (values.length?"؛ القيم المسجلة قبل التنفيذ: "+values.join("، "):"")+". هل هذه العملية مناسبة للمدخل الحالي؟";
+    for(const target of [list,traceList]){
+      const item=document.createElement("li");
+      item.append(label+" ",hintTraceButton(anchor,event.line));
+      target.append(item);
     }
-    list.append(item);
+    anchored++;
+  }
+  if(!anchored&&ai.status==="ok"){
+    text("ai-hint-status","لم يقدم الموديل موضعاً مدعوماً بتتبع صالح. راجع التلميحات المبنية على الأدلة.");
+    text("trace-ai-status","لا يوجد موضع إضافي مدعوم بالتتبع.");
   }
 }
 
