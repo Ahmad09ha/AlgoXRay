@@ -266,3 +266,18 @@ composed-consumers-full.log, composed-consumers-differential.json.
 CE-02 is still partially delivered. Do not treat the four internal source
 benchmarks as catalog-ready packages or change the cumulative full
 preparation corpus count merely because the shared helpers work.
+
+
+### CE-02b release and observed state
+
+Candidate 002e0d9 merged as ce5dd55 on feature/deep-problem-preparation.
+Engine revision 87bbdd2994a71e596bcce456d5d82704e3ecb1990941ca1c1ee09671165062b1.
+All 165 archived tests in ten prepared packages replayed successfully;
+141 original backup files verified unchanged. Server startup briefly
+preceded readiness; both original operator and student URLs then returned
+HTTP 200. All 13 catalog entries preserved, real browser filter 100/100
+transitions across nine tags, live Bit++ wrong/correct submissions returned
+observed_mismatch/no_witness_found on the prepared extended suite.
+CE-02b deployed and observed; CE-02c remains open. No new native problem
+publication or change to reference trust. All remaining ordered engines
+retain their previous closure status.
