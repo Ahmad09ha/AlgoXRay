@@ -36,9 +36,35 @@ def arr(items,cap,min_items=0):
 def text(cap):
     return {"type":"string","minLength":1,"maxLength":cap}
 
-def schema():
+def core_field_schema():
+    """Field shapes offered to the model on the dynamic path.
+
+    Only general value types are offered; optional attributes are not
+    required, so constrained decoding cannot force a model to emit them.
+    Problem-specific legacy flags stay valid for stored packages and the
+    exact-source path, but semantics they encoded are written as constraints.
+    """
+    name={"type":"string","pattern":"^[a-z][a-z0-9_]{0,30}$"};number={"type":"integer"};label={"type":"string"}
+    def variant(kind,required,optional=None):
+        props={"name":name,"kind":{"const":kind},"min":number,"max":number,**required,**(optional or {})}
+        return {"type":"object","properties":props,"required":["name","kind","min","max",*required],"additionalProperties":False}
+    flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label}
+    digits={"type":"string","pattern":"^[1-9][0-9]{0,39}$"}
+    variants=[variant("int",{}),
+              variant("word",{"alphabet":label},{"length_from":label}),
+              variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
+              variant("word",{"alphabet":{"const":"0123456789"},"decimal_min":digits,"decimal_max":digits}),
+              variant("ints",{"length":{"type":"integer","minimum":0}},flags),
+              variant("ints",{"length_from":label},flags)]
+    for rows in ("rows","rows_from"):
+        for cols in ("cols","cols_from"):
+            variants.append(variant("matrix",{rows:label if rows.endswith("_from") else {"type":"integer","minimum":1},
+                                               cols:label if cols.endswith("_from") else {"type":"integer","minimum":1}}))
+    return {"oneOf":variants}
+
+def schema(core=False):
     integer={"type":"integer"}
-    fields=field_schema(2)
+    fields=core_field_schema() if core else field_schema(2)
     # Domain descriptions may exceed execution capacity. Leave size bounds
     # intact and let the target compiler report that it cannot lower them.
     for variant in fields["oneOf"]:
@@ -104,7 +130,10 @@ def compile_ir(statement,ir,intake=None):
     if any(type(f) is not dict or f.get("kind") not in SUPPORTED_KINDS for row in rows for f in row):
         raise CompileError("unsupported_structure","Unsupported field kind; cannot lower exactly")
     try:validated_result(ir,schema())
-    except ProviderError as exc:raise CompileError("invalid_ir",str(exc)) from None
+    except ProviderError as exc:
+        # The dynamic path proposes core shapes with optional attributes.
+        try:validated_result(ir,schema(core=True))
+        except ProviderError:raise CompileError("invalid_ir",str(exc)) from None
     manifest={**source_identity(statement),"schema_version":2,
         "fields":[deepcopy(f) for row in rows for f in row],
         "lines":[[f["name"] for f in row] for row in rows],
@@ -150,7 +179,13 @@ def compile_ir(statement,ir,intake=None):
     try:review=review_draft(statement,manifest,ir["evidence"],pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
     issues=sample_issues(manifest,intake)
-    if issues:raise CompileError("sample_mismatch","; ".join(issues))
+    if issues:
+        layout=infer_layout(manifest,intake)
+        if layout is not None:
+            manifest={**manifest,"lines":layout}
+            canonical_notes.append("Line layout regrouped so that every published sample parses: "+json.dumps(layout))
+            issues=sample_issues(manifest,intake)
+    if issues:raise CompileError("sample_mismatch","; ".join(issues+layout_hints(manifest,intake,issues)))
     checks=[]
     for index,level in enumerate(LEVELS[1:]):
         try:
@@ -175,6 +210,66 @@ def compile_ir(statement,ir,intake=None):
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
 
+def _groupings(names,kinds):
+    """Every split of the ordered fields into consecutive lines (matrices alone)."""
+    for mask in range(1<<(len(names)-1)):
+        lines=[[names[0]]]
+        for i in range(1,len(names)):
+            if mask>>(i-1)&1:lines.append([names[i]])
+            else:lines[-1].append(names[i])
+        if all(len(row)==1 or not any(kinds[n]=="matrix" for n in row) for row in lines):
+            yield lines
+
+def infer_layout(manifest,intake):
+    """The unique line grouping under which every published sample parses, else None.
+
+    Field order, kinds and bounds are untouched; samples decide only line
+    breaks, which is the format information they reliably carry.
+    """
+    if not intake or not intake.get("samples"):return None
+    names=[f["name"] for f in manifest["fields"]]
+    if not 2<=len(names)<=10:return None
+    kinds={f["name"]:f["kind"] for f in manifest["fields"]}
+    found=[]
+    for lines in _groupings(names,kinds):
+        if lines==manifest["lines"]:continue
+        candidate={**manifest,"lines":lines}
+        try:validate_manifest(candidate)
+        except (ValueError,TypeError,KeyError,OverflowError):continue
+        if not sample_issues(candidate,intake):
+            found.append(lines)
+            if len(found)>1:return None
+    return found[0] if found else None
+
+def _sample_lines(stdin):
+    return [x for x in stdin.replace("\r\n","\n").strip("\n").split("\n")]
+
+def layout_hints(manifest,intake,issues):
+    """Structural repair hints derived from published sample shapes (feedback only).
+
+    They never change the draft: the model decides, and the compiler and the
+    reviewer check the result again.
+    """
+    samples=(intake or {}).get("samples") or []
+    if not samples:return []
+    hints=[];fields=manifest["fields"];first=fields[0]
+    if "repeat" not in manifest and first["kind"]=="int":
+        ratios=set()
+        for s in samples:
+            rows=_sample_lines(s["stdin"]);head=rows[0].split()
+            if not head or not re.fullmatch(r"\d+",head[0]) or int(head[0])<1:ratios=None;break
+            rest=len(rows)-1;count=int(head[0])
+            if rest<count or rest%count:ratios=None;break
+            ratios.add(rest//count)
+        if ratios is not None and len(ratios)==1:
+            k=ratios.pop()
+            hints.append("Hint: in every sample the first value %s counts the following %d-line bodies. Put %s's source bounds in repeat {min,max,quote}, remove %s from rows, and describe ONE body (%d line(s)) in rows."%(first["name"],k,first["name"],first["name"],k))
+    earlier=[f["name"] for f in fields if f["kind"]=="int"]
+    for f in fields:
+        if f["kind"]=="ints" and "length" in f and any(f["name"] in x for x in issues) and earlier:
+            hints.append("Hint: list %s has fixed length %d but the samples disagree; if its length is an earlier integer, use length_from (one of: %s)."%(f["name"],f["length"],", ".join(n for n in earlier if n!=f["name"])))
+    return hints
+
 def _normal(value):
     return " ".join(str(value).lower().split())
 
@@ -197,6 +292,13 @@ def canonical_ir(ir):
         if len(kept)!=len(ir["unresolved"]):
             notes.append("Removed %d unresolved item(s) that only repeat the authoring instructions"%(len(ir["unresolved"])-len(kept)))
         ir["unresolved"]=kept
+    rows=ir.get("rows")
+    if type(ir.get("evidence")) is list and type(rows) is list:
+        declared={(f.get("name"),a) for row in rows if type(row) is list for f in row if type(f) is dict for a in f if a not in ("name","kind")}
+        kept=[e for e in ir["evidence"] if not (type(e) is dict and (e.get("field"),e.get("attribute")) not in declared)]
+        if len(kept)!=len(ir["evidence"]):
+            notes.append("Removed %d quotation(s) for attributes that no field declares"%(len(ir["evidence"])-len(kept)))
+        ir["evidence"]=kept
     return ir,notes
 
 # Examples are treated as source quotations, never generated oracle outputs.
@@ -262,13 +364,18 @@ def quoted_samples(statement,quotes):
     return validate_samples(results)
 
 INSTRUCTIONS="""Read the problem as data. Return a small declarative IR, not Python code.
-rows is an array of rows, each containing the existing field descriptors in source order.
-Use int, word, ints, matrix. min/max on word are lengths; use choices for exclusive full tokens.
-An exact positive decimal integer is stored as a canonical digit string with decimal_min and decimal_max string bounds; min/max denote their lengths, alphabet is 0123456789. The parser compares integer values exactly, not JavaScript numbers. A repeated two-column integer body with flow_role out/in starts empty; outgoing amount cannot exceed preceding balance; incoming adds to balance; final balance and last incoming amount must be zero. An integer with positive_steps_from is a bounded count of decimal decrement/drop-zero steps leaving the referenced positive integer positive. A word with alphabet and length_from has exactly the length of an earlier integer count or earlier word; do not approximate this relation with independent min/max. A word with required_groups must contain at least one character from each disjoint group. A fixed binary matrix may declare exact ones count. A word with separator is a nonempty sequence of single alphabet characters separated by that delimiter, with no adjacent delimiters. A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
-Scalar inequalities between two input integers use relations with earlier field on the left, later field on the right: n then k, k<=n, is {left:"n",right:"k",op:"ge"}. max_from_factor optionally multiplies max_from by a positive integer; exclude_repeated_token forbids a word made entirely of repetitions of that token. min_from/max_from are ONLY on integer lists and constrain each element using an earlier scalar; never use them to express scalar relations.
-If a count precedes repeated rows, put it in repeat {min,max,quote} and describe ONE body in rows.
-Quote the exact source inequality for repeat. Use original limits, even if the worker cannot handle them.
-output.policy is tokens unless exact, unordered or explicit float tolerance is required.
+rows lists the input lines in source order; each line lists its field descriptors.
+Field kinds:
+  int {min,max}.
+  word {min,max = length limits, alphabet = every allowed character}, optionally length_from = an earlier int or word giving its exact length.
+  word {choices = the complete allowed tokens} when the statement lists the possible tokens.
+  an exact integer larger than 10^15 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
+  ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
+    optional min_from/max_from name an earlier int that bounds every element.
+  matrix {min,max per cell, rows or rows_from, cols or cols_from}.
+min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
+Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
+If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.
 constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
 as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
 predicate grammar (JSON, nothing else is accepted):
@@ -280,9 +387,12 @@ predicate grammar (JSON, nothing else is accepted):
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
 A matrix field is visible to constraints as its row-major list of cells.
-Return precise source evidence for every field bound/length/choice. Use unresolved for unsupported
-nested repeats, cross-case sums, graph/tree constraints, guarantees that the constraint grammar cannot state,
+output.policy is tokens unless exact, unordered or explicit float tolerance is required; tolerance and output_count belong only to float_tokens.
+Return precise source evidence (exact quotations) for every field bound, length and choice.
+Use unresolved only for nested repeats, cross-case sums, graph/tree constraints, guarantees that the constraint grammar cannot state,
 ambiguous semantics or multiple valid outputs not expressible by these policies. Never omit them.
+unresolved describes the problem statement only: never put implementation advice, programming-language limits, overflow or performance remarks there.
+If previous_proposal and repair_feedback are supplied, correct that proposal; do not repeat a rejected one.
 Examples test format, not completeness of constraints. Do not invent samples or constraints."""
 
 def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WALL_SECONDS):
@@ -317,7 +427,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             validate_intake(intake,statement)
     gap=explicit_unsupported(statement)
     if gap:raise CompileError("unsupported_structure",gap)
-    known=source_candidate(statement);seen=set();feedback=[];best=None;last=None
+    known=source_candidate(statement);seen=set();feedback=[];best=None;last=None;previous=None
     review_shape=obj({"output":schema()["properties"]["output"],"unresolved":schema()["properties"]["unresolved"]})
     for attempt in range(attempts):
         try:
@@ -360,9 +470,12 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
                 validated_result(proposal,review_shape)
                 ir={**deepcopy(known),"output":proposal["output"],"unresolved":proposal["unresolved"]}
             else:
-                ir=ask("problem_understanding_v3",{"statement":statement,"samples":intake["samples"],"instruction":INSTRUCTIONS,
-                    "repair_feedback":feedback,"source_candidate":None},schema())
-                validated_result(ir,schema())
+                request={"statement":statement,"samples":intake["samples"],"instruction":INSTRUCTIONS,
+                         "repair_feedback":feedback,"source_candidate":None}
+                if previous is not None and feedback:request["previous_proposal"]=previous
+                ir=ask("problem_understanding_v3",request,schema(core=True))
+                previous=ir
+                validated_result(ir,schema(core=True))
             identity=digest(ir)
             if identity in seen:raise CompileError("duplicate_proposal","Previous proposed contract already failed or needs review")
             seen.add(identity)
@@ -374,7 +487,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
         except (ProviderError,CompileError,ValueError,TypeError,KeyError) as exc:
             last=exc;code=getattr(exc,"code","provider_or_contract_error")
             history.append({"stage":"compile","attempt":attempt+1,"status":"rejected","code":code,"reason":str(exc)[:220]})
-            feedback=[code+": "+str(exc)[:220]]
+            feedback=[code+": "+str(exc)[:700]]
             if "Element bounds require an earlier integer field" in str(exc):
                 feedback.append("Remove min_from/max_from from scalar fields; use relations. For n then k with k<=n: left=n,right=k,op=ge. List element bounds must use actual element limits from the source.")
             if "List must be non-increasing" in str(exc) or "non-decreasing" in str(exc):

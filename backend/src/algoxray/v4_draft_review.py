@@ -16,6 +16,44 @@ MANUAL_REVIEWS=(
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
 )
 
+_SPACES=re.compile(r"[\s\u00a0\u2002-\u200b\u202f\u205f\u3000]+")
+
+def notation(text):
+    """Typographic normal form for quotation matching (meaning is unchanged).
+
+    Codeforces text uses thin/no-break spaces, TeX ``\\le`` and ``10^(9)``;
+    a model quoting the same sentence writes ordinary spaces, ``<=`` or
+    ``10^9``. Only spacing, inequality spelling, TeX delimiters and the
+    parentheses of a decimal exponent are normalized.
+    """
+    t=text.replace("$$$","")
+    t=re.sub(r"\\leq?(?![A-Za-z])|<=|\u2a7d","\u2264",t)
+    t=re.sub(r"\\geq?(?![A-Za-z])|>=|\u2a7e","\u2265",t)
+    t=re.sub(r"\^\s*\(\s*(\d{1,3})\s*\)",r"^\1",t)
+    return _SPACES.sub(" ",t).strip()
+
+def quote_in_source(quote,statement):
+    if quote in statement:return True
+    q=notation(quote)
+    # The normalized fallback must not start or end inside a number or word.
+    return len(q)>=3 and re.search(r"(?<![0-9A-Za-z])"+re.escape(q)+r"(?![0-9A-Za-z])",notation(statement)) is not None
+
+def element_bound_hints(manifest,evidence,covered):
+    """Actionable repair for a list bound quoted as an earlier field (0 <= a_i <= l)."""
+    fields={f["name"]:f for f in manifest["fields"]};order=[f["name"] for f in manifest["fields"]];hints=[]
+    for item in evidence:
+        f=fields.get(item.get("field")) if type(item) is dict else None
+        attr=item.get("attribute") if f else None
+        if not f or f["kind"]!="ints" or attr not in ("min","max") or (f["name"],attr) in covered or attr+"_from" in f:continue
+        parts=[x.strip() for x in re.split(r"\u2264|<",notation(item.get("quote","")))]
+        if len(parts)!=3:continue
+        bound=(parts[0] if attr=="min" else parts[2]).lower()
+        parent=fields.get(bound)
+        if parent and parent["kind"]=="int" and order.index(bound)<order.index(f["name"]):
+            hints.append("%s.%s: the quotation bounds every element by the earlier field %s; declare %s_from: \"%s\" and set %s to the %s of %s"%(
+                f["name"],attr,bound,attr,bound,attr,attr,bound))
+    return list(dict.fromkeys(hints))
+
 def literal_numbers(quote):
     """Extract explicit decimal/grouped integers and bounded powers from quotes."""
     normalized=quote.replace("\u2009"," ").replace("\u202f"," ").replace("\u00a0"," ")
@@ -176,7 +214,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         field,attr,quote=item["field"],item["attribute"],item["quote"]
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
-        value=fields[field][attr];found=quote in statement
+        value=fields[field][attr];found=quote_in_source(quote,statement)
         if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
             literal=True
         elif attr=="exclude_repeated_token" and found:
@@ -187,6 +225,12 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             f=fields[field];parent=fields.get(f["max_from"],{});factor=f["max_from_factor"]
             relation=re.fullmatch(r"1\s*(?:<=|\u2264)\s*[A-Za-z]i\s*(?:<=|\u2264)\s*(\d+)\s*([A-Za-z][A-Za-z0-9_]*)",quote)
             literal=bool(relation and int(relation[1])==factor and relation[2].lower()==f["max_from"] and f["max"]==factor*parent.get("max",-1))
+        elif attr in ("min","max") and found and (attr+"_from") in fields[field] and "max_from_factor" not in fields[field]:
+            # An element bound written as another field ("0 <= a_i <= l") is
+            # cited by that field's name; its absolute value is the parent's.
+            f=fields[field];parent=fields.get(f[attr+"_from"],{})
+            named=re.search(r"(?<![A-Za-z0-9_])"+re.escape(f[attr+"_from"])+r"(?![A-Za-z0-9_])",quote,re.I) is not None
+            literal=named and value==parent.get(attr)
         elif "decimal_min" in fields[field] and found and attr in ("min","max","alphabet","decimal_min","decimal_max"):
             f=fields[field];numbers=literal_numbers(quote)
             if attr=="alphabet":literal=value=="0123456789" and "integer" in quote
@@ -240,6 +284,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
     missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
              and not ("choices" in f and a in ("min","max"))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
+    pending=element_bound_hints(manifest,evidence,covered)+pending
     if manifest.get("schema_version")==2:
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
