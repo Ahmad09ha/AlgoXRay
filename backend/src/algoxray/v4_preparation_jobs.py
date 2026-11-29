@@ -168,7 +168,7 @@ def publication_readiness(package, artifact, *, cancelled=False):
         gaps.append("no_confirmed_logic_mutants")
     if quality["possible_pairs"] > quality["resolved_pairs"]:
         gaps.append("incomplete_mutation_matrix")
-    if any(not count for count in quality["levels"].values()):
+    if any(not count for count in quality.get("coverage_levels",quality["levels"]).values()):
         gaps.append("unobserved_test_levels")
     gaps.append("independent_quality_evaluation_required")
     return {"status": "review_required" if blockers else "ready_for_pilot",

@@ -612,7 +612,8 @@ def test_quality_driven_repeated_words_and_resume(package):
     a=prepare(package,limits=opts,run=worker,image=IMAGE,provider=WordPlanner())
     q=a["quality"]
     assert a["status"]=="completed"
-    assert all(q["levels"].values()),q
+    assert all(q["coverage_levels"].values()),q
+    assert q["levels"]["minimum"]==0 and q["coverage_levels"]["minimum"]>=1
     assert q["confirmed_wrong_answer_mutants"]==6
     assert q["matrix_unknown_pairs"]==0
     assert q["no_progress_model_actions"]==1
@@ -627,3 +628,122 @@ def test_quality_driven_repeated_words_and_resume(package):
     assert b["quality"]["duplicate"]-q["duplicate"]<=opts.model_steps
     assert len(b["relations"])==len(a["relations"])
     assert {r["id"] for r in a["tests"]}<={r["id"] for r in b["tests"]}
+
+
+def binary_quality_package(package, order_sensitive=False):
+    p=copy.deepcopy(package)
+    fields=[{"name":x,"kind":"int","min":0,"max":1} for x in ("a","b","c")]
+    m={"schema_version":2,"id":"binary_quality_order" if order_sensitive else "binary_quality_sum",
+       "title":"Binary test","statement":"Read n triples of binary integers and compute a result.",
+       "fields":fields,"lines":[["a","b","c"]],"repeat":{"min":1,"max":8},"output":"tokens"}
+    source=("n=int(input())\na=0\nfor i in range(n):\n    votes=list(map(int,input().split()))\n"
+            +("    if i==0:\n        a=sum(votes)\n" if order_sensitive else "    a += sum(votes)>=2\n")+"print(a)\n")
+    from algoxray.v4_contracts import parse_stdin
+    controls=[("1\n0 0 0\n","0"),("2\n0 0 0\n1 1 1\n","0" if order_sensitive else "1")]
+    p.update(manifest=m,reference=source,controls=[{"case":parse_stdin(m,x),"expected":y,"origin":"owner_reviewed"} for x,y in controls],test_plan={"version":1,"patterns":{}})
+    p["catalog"]["url"]=""
+    def worker(src,stdin,**kwargs):
+        rows=[list(map(int,line.split())) for line in stdin.strip().splitlines()[1:]]
+        value=sum(rows[0]) if order_sensitive else sum(sum(r)>=2 for r in rows)
+        # This explicitly artificial mutant result is not an evaluation of
+        # real mutation effectiveness; it tests orchestration/evidence only.
+        if src!=source:value+=1
+        return {"status":"ok","stdout":str(value),"source_sha256":sha(src),"input_sha256":sha(stdin),
+                "image_id":kwargs["image"],"cleanup_confirmed":True}
+    return p,worker
+
+def test_overlapping_boundary_coverage_finite_bodies_and_relation_evidence(package):
+    from algoxray.v4_preparation import validate_artifact
+    from algoxray.v4_preparation_quality import finite_coverage
+    p,worker=binary_quality_package(package)
+    class FinitePlanner:
+        model="test-double"
+        def propose(self,task,data,schema):
+            assert "finite_body_coverage" in data and "current_run_observations" in data
+            assert len(data["seen_input_ids"])==len(set(data["seen_input_ids"]))
+            return {"tool":"boundary","target":"general","reason":"additional mixed cases","level":"varied"}
+    opts=PreparationLimits(worker_calls=256,cases=32,mutants=4,model_steps=1,matrix_calls=220)
+    a=prepare(p,limits=opts,run=worker,image=IMAGE,provider=FinitePlanner())
+    q=a["quality"]
+    assert a["status"]=="completed",a["stop_reason"]
+    assert q["levels"]["minimum"]==0 and q["coverage_levels"]["minimum"]>=1
+    assert q["finite_body_coverage"]["covered"]==q["finite_body_coverage"]["isolated"]==8
+    assert not q["finite_body_coverage"]["missing"]
+    assert q["relation_observations"]["supported_on_observed_pair"]==3
+    assert {r["kind"] for r in a["relations"]}>={"reverse_rows_aggregate_invariant","swap_binary_columns_invariant","append_row_additive"}
+    assert all(r["student_verdict_allowed"] is False for r in a["relations"])
+    assert len(a["workers"])<=opts.worker_calls
+    assert len({r["id"] for r in a["tests"]})==len(a["tests"])
+    validate_artifact(p,a,IMAGE)
+    corrupt=copy.deepcopy(a);corrupt["quality"]["coverage_levels"]["minimum"]=999
+    with pytest.raises(ValueError,match="coverage"):validate_artifact(p,corrupt,IMAGE)
+    corrupt=copy.deepcopy(a);corrupt["relations"][0]["reference_observation"]="rejected"
+    with pytest.raises(ValueError,match="relation"):validate_artifact(p,corrupt,IMAGE)
+    assert finite_coverage(p["manifest"],a["tests"])==q["finite_body_coverage"]
+
+def test_aggregate_relation_can_be_falsified_and_never_becomes_verdict(package):
+    from algoxray.v4_preparation import validate_artifact
+    p,worker=binary_quality_package(package,order_sensitive=True)
+    class FinitePlanner:
+        model="test-double"
+        def propose(self,task,data,schema):
+            return {"tool":"boundary","target":"general","reason":"vary input","level":"varied"}
+    a=prepare(p,limits=PreparationLimits(worker_calls=256,cases=32,mutants=4,model_steps=1,matrix_calls=220),
+              run=worker,image=IMAGE,provider=FinitePlanner())
+    relation=next(r for r in a["relations"] if r["kind"]=="reverse_rows_aggregate_invariant")
+    assert relation["reference_observation"]=="rejected"
+    assert relation["authority"]=="unreviewed_candidate" and relation["student_verdict_allowed"] is False
+    assert a["quality"]["relation_observations"]["falsified_on_observed_pair"]>=1
+    validate_artifact(p,a,IMAGE)
+
+def test_finite_text_domain_coverage_is_distinct_from_sequence_exhaustiveness():
+    from algoxray.v4_preparation_quality import finite_cases,finite_coverage,coverage
+    m={"fields":[{"name":"op","kind":"word","min":3,"max":3,"choices":["++X","X++","--X","X--"]}],
+       "repeat":{"min":1,"max":150},"output":"tokens"}
+    rows=[{"level":"published","case":{"t":1,"cases":[{"op":"++X"}]}}]
+    assert coverage(m,rows)["minimum"]==1
+    cases=list(finite_cases(m,rows))
+    rows.extend({"level":"varied","case":c} for c in cases)
+    q=finite_coverage(m,rows)
+    assert q["possible"]==q["covered"]==q["isolated"]==4
+    assert "not complete sequences" in q["scope"]
+
+def test_reviewed_knowledge_quality_is_bounded_and_does_not_forward_raw_values():
+    from algoxray.v4_preparation_knowledge import sanitized_quality
+    q=sanitized_quality({"quality_summary":{"finite_body":{"possible":8,"covered":8,"missing":[{"secret":"input"}]},
+         "relations":{"supported_on_observed_pair":2,"falsified_on_observed_pair":1,"unexpected":"raw"},
+         "mutation_families":{"initialization":{"proposed":1,"confirmed":1},"comparison":{"proposed":2,"confirmed":1},"raw_source":{"proposed":2,"confirmed":1}}}})
+    assert q["finite_body"]=={"possible":8,"covered":8}
+    assert q["relations"]=={"supported_on_observed_pair":2,"falsified_on_observed_pair":1}
+    assert q["mutation_families"]=={"initialization":{"proposed":1,"confirmed":1},"comparison":{"proposed":2,"confirmed":1}}
+
+
+def test_mutation_families_include_initialization_membership_and_omission():
+    from algoxray.v4_preparation import mutation_candidates
+    source="n=int(input())\na=0\nfor _ in range(n):\n    s=input()\n    a+=1 if '+' in s else -1\nprint(a)\n"
+    candidates=mutation_candidates(source,12)
+    assert {"initialization","membership_position"}<={m["family"] for m in candidates}
+    assert any(m["family"]=="initialization" and "a = 1" in m["source"] for m in candidates)
+    source="n=int(input())\na=0\nfor _ in range(n):\n    a+=sum(map(int,input().split()))>=2\nprint(a)\n"
+    assert any(m["family"]=="aggregation_omission" for m in mutation_candidates(source,12))
+
+def test_duplicate_resample_reuses_model_tool_without_reexecuting_known_oracle(package,monkeypatch):
+    from algoxray import v4_preparation
+    worker,calls=worker_for(package)
+    invocations=[]
+    def resample(p,decision,rng):
+        invocations.append(decision["tool"])
+        yield {"w":8 if len(invocations)==1 else 37},"varied",2026
+    monkeypatch.setattr(v4_preparation,"_model_candidates",resample)
+    class Boundary:
+        model="test-double"
+        def propose(self,task,context,schema):
+            return {"tool":"boundary","level":"varied","target":"general","reason":"different case"}
+    a=prepare(package,limits=PreparationLimits(worker_calls=100,cases=20,mutants=2,model_steps=1),
+              run=worker,image=IMAGE,provider=Boundary())
+    assert len(invocations)==2 and all(t=="boundary" for t in invocations)
+    assert a["quality"]["dedup_recovered_actions"]==1
+    assert a["quality"]["dedup_resamples"]==1
+    assert a["quality"]["duplicate"]==1
+    assert sum(src==package["reference"] and stdin.strip()=="8" for src,stdin in calls)==2
+    assert len({r["id"] for r in a["tests"]})==len(a["tests"])

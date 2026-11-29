@@ -26,6 +26,7 @@ from .v4_run_report import sha
 from .v4_test_plan import LEVELS, construct, plan
 from . import v4_preparation_symbolic as symbolic
 from . import v4_preparation_structured as structured
+from . import v4_preparation_quality as quality
 from .v4_preparation_suite import select_suite
 from .v4_preparation_properties import property_observations, relation_observation, transform
 from .v4_preparation_knowledge import context as knowledge_context_for
@@ -93,15 +94,26 @@ def mutation_candidates(source, limit):
                   ast.FloorDiv: ast.Div, ast.Mod: ast.FloorDiv}
     boolean = {ast.And: ast.Or, ast.Or: ast.And}
     nodes = list(ast.walk(tree))
+    accumulators={n.target.id for n in nodes if isinstance(n,ast.AugAssign)
+                  and isinstance(n.target,ast.Name) and isinstance(n.op,(ast.Add,ast.Sub))}
     families = {}
     def offer(family, index, attr, slot, replacement, label):
         if len(families.setdefault(family, [])) < 128:
             families[family].append((index, attr, slot, replacement, label))
     for index,node in enumerate(nodes):
+        if (isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name)
+            and node.targets[0].id in accumulators and isinstance(node.value,ast.Constant) and type(node.value.value) is int
+            and -100<=node.value.value<=100):
+            for label,delta in (("initial_plus_one",1),("initial_minus_one",-1)):
+                offer("initialization",index,"value",None,ast.Constant(node.value.value+delta),label)
         if isinstance(node,ast.Compare):
             for i,op in enumerate(node.ops):
                 if type(op) in comparison:
                     offer("comparison",index,"ops",i,comparison[type(op)](),type(op).__name__+"_to_"+comparison[type(op)].__name__)
+        if isinstance(node,ast.Compare) and len(node.ops)==1 and isinstance(node.ops[0],ast.In) and isinstance(node.left,ast.Constant) and type(node.left.value) is str and node.left.value:
+            width=len(node.left.value)
+            for name,sl in (("prefix",ast.Slice(upper=ast.Constant(width))),("suffix",ast.Slice(lower=ast.Constant(-width)))):
+                offer("membership_position",index,"comparators",0,ast.Subscript(value=copy.deepcopy(node.comparators[0]),slice=sl,ctx=ast.Load()),"membership_"+name+"_only")
         if isinstance(node,ast.BoolOp) and type(node.op) in boolean:
             offer("boolean",index,"op",None,boolean[type(node.op)](),type(node.op).__name__+"_to_"+boolean[type(node.op)].__name__)
         if isinstance(node,(ast.BinOp,ast.AugAssign)) and type(node.op) in arithmetic:
@@ -110,6 +122,10 @@ def mutation_candidates(source, limit):
             if node.func.id in ("min","max"):
                 other="max" if node.func.id=="min" else "min"
                 offer("aggregation",index,"func",None,ast.Name(id=other,ctx=ast.Load()),node.func.id+"_to_"+other)
+            if node.func.id=="sum" and len(node.args)==1 and not node.keywords and not isinstance(node.args[0],ast.Starred):
+                for name,sl in (("first",ast.Slice(lower=ast.Constant(1))),("last",ast.Slice(upper=ast.Constant(-1)))):
+                    values=ast.Call(func=ast.Name(id="list",ctx=ast.Load()),args=[copy.deepcopy(node.args[0])],keywords=[])
+                    offer("aggregation_omission",index,"args",0,ast.Subscript(value=values,slice=sl,ctx=ast.Load()),"sum_skip_"+name)
             if node.func.id=="range" and 1<=len(node.args)<=3 and not node.keywords and not any(isinstance(a,ast.Starred) for a in node.args):
                 slot=0 if len(node.args)==1 else 1
                 for delta,op in (("minus_one",ast.Sub()),("plus_one",ast.Add())):
@@ -127,7 +143,7 @@ def mutation_candidates(source, limit):
             offer("condition",index,"test",None,ast.UnaryOp(op=ast.Not(),operand=copy.deepcopy(node.test)),"condition_negated")
     # Round-robin across different categories and then lines. A bounded number
     # of candidates should not be consumed by the first long expression.
-    priority=("comparison","loop_bound","index","arithmetic","aggregation","boolean","condition","literal")
+    priority=("comparison","initialization","membership_position","aggregation_omission","loop_bound","index","arithmetic","aggregation","boolean","condition","literal")
     ordered=[]
     for offset in range(max((len(v) for v in families.values()),default=0)):
         for family in priority:
@@ -419,7 +435,8 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         # a fresh retrieval snapshot so withdrawn evidence is not reintroduced.
 
     def snapshot(reason, finished=False):
-        selection = select_suite(rows, candidates, matrix, relations, LEVELS)
+        covered=quality.coverage(manifest,rows)
+        selection = select_suite(rows, candidates, matrix, relations, LEVELS, manifest=manifest)
         planned = model_successes > 0 or (policy == "fixed" and any(d.get("status") == "executed" for d in decisions))
         return {
             "version": VERSION, "package_sha256": digest(package), "problem_id": manifest["id"],
@@ -436,10 +453,19 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             "workers": prior_workers + session.calls,
             "quality": {**stats, "mandatory_complete": mandatory <= seen,
                         "levels": {level: sum(r["level"] == level for r in rows) for level in LEVELS},
+                        "coverage_levels":covered,
+                        "coverage_scope":"minimum/maximum from actual input extents; other levels from generation strategy; overlapping coverage, not test count",
+                        "finite_body_coverage":quality.finite_coverage(manifest,rows),
+                        "relation_observations":quality.relation_summary(relations),
+                        "mutation_families":quality.mutation_summary(candidates),
+                        "local_observation_summary":quality.action_summary(decisions),
+                        "dedup_resamples":sum(d.get("dedup_resamples",0) for d in decisions),
+                        "dedup_recovered_actions":sum(d.get("dedup_recovered",False) for d in decisions),
+                        "knowledge_review_eligible":bool(finished and reason=="planned_steps_finished" and planned and mandatory<=seen),
                         "model_successes": model_successes, "model_errors": model_errors,
                         "productive_model_actions": sum(d.get("status")=="executed" and bool(d.get("new_tests") or d.get("new_kills")) for d in decisions) if policy!="fixed" else 0,
                         "no_progress_model_actions": sum(d.get("status")=="executed" and not d.get("new_tests") and not d.get("new_kills") for d in decisions) if policy!="fixed" else 0,
-                        "missing_generated_levels": [level for level in GENERATED_LEVELS if not any(r["level"]==level for r in rows)],
+                        "missing_generated_levels": [level for level in GENERATED_LEVELS if not covered[level]],
                         "matrix_unknown_pairs": selection["unknown_pairs"],
                         "confirmed_wrong_answer_mutants": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
                         "unresolved_mutants": sum(m["status"] == "UNRESOLVED" for m in candidates),
@@ -499,7 +525,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         if phase in ("adaptive_search","quality_refinement") and limits.matrix_calls:
             # Reserve enough global worker calls to resolve current and proposed
             # pairs conservatively (two calls for a reproducible mismatch).
-            unresolved_pairs=select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]
+            unresolved_pairs=select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]
             required=2*(1+int("reference_alt" in package))+2*(unresolved_pairs+len(candidates))
             if limits.worker_calls-len(session.calls)<required:
                 return "matrix_capacity_deferred"
@@ -556,7 +582,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                     try:probe(row,mutant,expand=True)
                     finally:matrix_extra_calls+=len(session.calls)-before
                     save_checkpoint()
-            if select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]:
+            if select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]:
                 matrix_stop="inconclusive_pairs"
         except StopPreparation as exc:
             matrix_stop=str(exc)
@@ -581,13 +607,16 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             complete_matrix()
         phase="oracle_and_boundaries"
         for level in GENERATED_LEVELS:
-            if any(r["level"]==level for r in rows):continue
+            if quality.coverage(manifest,rows)[level]:continue
             for _ in range(12):
                 case_seed=rng.getrandbits(32)
                 case=construct(manifest,case_seed,level,package["test_plan"]["patterns"])
                 if sha(_canonical(manifest,case)) in seen:continue
                 if add(case,"reference_derived",level,"catalog",case_seed)=="accepted":break
         phase="quality_refinement"
+        for case in quality.finite_cases(manifest,rows):
+            if quality.identity(manifest,case) not in seen:
+                add(case,"reference_derived","varied","finite_body_coverage",seed)
         for proposal in structured.word_boundary_cases(package,seed):
             if sha(_canonical(manifest,proposal["case"])) not in seen:
                 add(proposal["case"],"reference_derived","near_limits",proposal["kind"],seed)
@@ -625,25 +654,47 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             if len(rows)+1>=limits.cases or limits.worker_calls-len(session.calls)<needed or session.remaining()<5:
                 break
             add(proposal["case"],"reference_derived","varied","competing_graph_routes",seed)
-        # Repeated bodies may be independent, or may share state. Test the
-        # hypothesis of reversing their output lines, but never use it to judge
-        # a student or claim it is a reviewed property.
-        phase="quality_refinement"
-        if "repeat" in manifest and "checker" not in package and policy not in ("without_relations","fixed") and not any(r.get("kind")=="reverse_repeated_output_lines" for r in relations):
-            for row in list(rows):
-                case=row["case"];lines=row["expected"].splitlines()
-                if case["t"]<2 or len(lines)!=case["t"]:continue
-                follow_case={**case,"cases":list(reversed(case["cases"]))}
-                follow=sha(_canonical(manifest,follow_case))
-                if follow==row["id"] or any(r["source_test"]==row["id"] and r["followup_test"]==follow for r in relations):continue
-                add(follow_case,"reference_derived","varied","repeat_reverse_probe",seed)
+        def probe_repeated_relations(max_new=1, preferred_target=None, selected_by_model=False):
+            if "repeat" not in manifest or "checker" in package or policy in ("without_relations","fixed"):return []
+            added=[]
+            # Only one observation per hypothesis family per artifact; a
+            # negative observation is evidence, not a reason to delete it.
+            for proposal in quality.relation_proposals(manifest,list(rows),relations):
+                if any(r["kind"]==proposal["kind"] for r in relations):continue
+                base=proposal["source"];case=proposal["case"];follow=proposal["follow"]
+                outcome="already_observed" if follow in seen else add(case,"model_guided" if selected_by_model else "reference_derived","varied","metamorphic_probe",seed,preferred_target)
                 target=next((r for r in rows if r["id"]==follow),None)
                 if target is None:continue
-                relations.append({"kind":"reverse_repeated_output_lines","field":"cases","source_test":row["id"],"followup_test":follow,
-                                  "reference_observation":judge_output(package,follow_case,target["expected"],"\n".join(reversed(lines)))["status"],
-                                  "authority":"unreviewed_candidate","student_verdict_allowed":False})
+                relation={"kind":proposal["kind"],"field":"cases","source_test":base["id"],"followup_test":follow,
+                          "reference_observation":judge_output(package,case,target["expected"],proposal["predicted"])["status"],
+                          "authority":"unreviewed_candidate","student_verdict_allowed":False,
+                          **{k:proposal[k] for k in ("columns","addend_test") if k in proposal}}
+                relations.append(relation)
+                added.append({**relation,"outcome":outcome})
                 save_checkpoint()
-                break
+                if len(added)>=max_new:break
+            return added
+        phase="quality_refinement"
+        # Preserve existing line-wise relation warmup; aggregate cases get
+        # a bounded set of different hypotheses, not an unbounded scan.
+        if "repeat" in manifest:
+            aggregate=any(r["case"]["t"]>1 and quality._integer_output(r) is not None for r in rows)
+            probe_repeated_relations(3 if aggregate else 1)
+        if limits.matrix_calls and mutation_feedback and policy=="model" and len(candidates)<limits.mutants-1:
+            families={m["family"] for m in candidates}
+            known={m["id"] for m in candidates}
+            pool=[m for m in mutation_candidates(reference,limits.mutants*4) if m["id"] not in known]
+            pool.sort(key=lambda m:m["family"] in families)
+            unknown=select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]
+            # A model still has room to propose a new mutation; never consume
+            # the remaining matrix capacity just to maximize mutation count.
+            if pool and 2*(unknown+len(rows))+8<=min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls):
+                extra=pool[0]
+                candidates.append(extra)
+                for row in rows:
+                    probe(row,extra)
+                    if extra["status"]!="UNRESOLVED":break
+                save_checkpoint()
         # Real tool selection is driven by the local model, not a fixed sequence
         # of all tools. The deterministic warm-up protects known controls.
         phase = "adaptive_search"
@@ -664,11 +715,13 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                     available.append("symbolic_predicate")
                 if structured.supported(package):
                     available.append("structured_cases")
-                if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants and (not limits.matrix_calls or 2*(len(rows)+select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]) <= min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls)):
+                if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants and (not limits.matrix_calls or 2*(len(rows)+select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]) <= min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls)):
                     available.append("semantic_mutation")
                 if alive and policy != "fixed" and manifest.get("schema_version") == 2:
                     available.append("hypothesis_target")
-                if policy not in ("without_relations", "fixed") and "repeat" not in manifest and "checker" not in package and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]):
+                if policy not in ("without_relations", "fixed") and "checker" not in package and (
+                    ("repeat" in manifest and any(quality.relation_proposals(manifest,rows,relations))) or
+                    ("repeat" not in manifest and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]))):
                     available.append("metamorphic_probe")
                 # Keep the model in control, but avoid repeatedly choosing an
                 # exhausted strategy for the same target if alternatives exist.
@@ -687,15 +740,20 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 data = {"manifest": manifest, "reference": reference,
                         "survivors": [{k: m[k] for k in ("id", "line", "change")} for m in alive],
                         "observed_cases": [_case_summary(r) for r in rows[-8:]],
-                        "quality_gaps": {"missing_levels":[level for level in GENERATED_LEVELS if not any(r["level"]==level for r in rows)],
-                                         "unknown_pairs":select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"],
+                        "seen_input_ids": [r["id"] for r in rows[-16:]],
+                        "finite_body_coverage":quality.finite_coverage(manifest,rows),
+                        "relation_observations":quality.relation_summary(relations),
+                        "mutation_families":quality.mutation_summary(candidates),
+                        "current_run_observations":quality.action_summary(decisions),
+                        "quality_gaps": {"missing_levels":[level for level in GENERATED_LEVELS if not quality.coverage(manifest,rows)[level]],
+                                         "unknown_pairs":select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"],
                                          "remaining_worker_calls":limits.worker_calls-len(session.calls),
                                          "remaining_case_slots":limits.cases-len(rows)},
                         "patterns_available": bool(package["test_plan"]["patterns"]),
                         "mutant_slots": limits.mutants - len(candidates) if mutation_feedback else 0, "allowed_tools": available,
                         "retrieved_knowledge": knowledge,
                         "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
-                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries targets scalar integer constants or word-length comparisons (including repeated words). For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
+                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries targets scalar integer constants or word-length comparisons (including repeated words). For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings or repeated-row output relations; equality/additivity is a hypothesis, not assumed. Prefer missing finite combinations or a new mutation family over already represented tests. No expected outputs. Avoid duplicates and use recent_feedback."}
                 started = time.monotonic()
                 try:
                     if policy == "fixed":
@@ -752,6 +810,10 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                             outcome = add(generated["case"], action_origin, "varied", "structured_cases",
                                           preferred_target=proposal["target"])
                             record["outcomes"].append({"kind":generated["kind"], "field":generated["field"], "outcome":outcome})
+                    elif proposal["tool"]=="metamorphic_probe" and "repeat" in manifest:
+                        observed=probe_repeated_relations(1,proposal["target"],True)
+                        if not observed:raise ValueError("No new legal repeated-row relation within budget")
+                        record["outcomes"].extend(observed)
                     elif proposal["tool"] == "metamorphic_probe":
                         # Reordering is a hypothesis only. Both inputs receive
                         # independent verified oracle results; only the normal
@@ -793,6 +855,22 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         for case, level, case_seed in generated:
                             outcome = add(case, action_origin, level, proposal["tool"], case_seed, proposal["target"])
                             record["outcomes"].append(outcome)
+                        # Resample only stochastic tools the model actually
+                        # selected. Never silently replace a targeted case
+                        # or create more worker executions for duplicates.
+                        if (policy=="model" and proposal["tool"] in ("boundary","hypothesis","pattern")
+                            and record["outcomes"] and all(x=="duplicate" for x in record["outcomes"])):
+                            record["dedup_resamples"]=0
+                            for _ in range(3):
+                                session.check()
+                                record["dedup_resamples"]+=1
+                                for case,level,case_seed in _model_candidates(package,proposal,rng):
+                                    if sha(_canonical(manifest,case)) in seen:continue
+                                    outcome=add(case,action_origin,level,proposal["tool"],case_seed,proposal["target"])
+                                    record["outcomes"].append(outcome)
+                                    if outcome=="accepted":record["dedup_recovered"]=True
+                                    break
+                                if record.get("dedup_recovered") or record["outcomes"][-1] in ("case_budget_deferred","matrix_capacity_deferred"):break
                     if policy != "fixed":
                         model_successes += 1
                     record["status"] = "executed"
@@ -817,7 +895,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             for mutant in mutation_candidates(reference,limits.mutants*3):
                 if len(candidates)>=limits.mutants:break
                 if mutant["id"] in known:continue
-                unknown=select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]
+                unknown=select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]
                 if 2*(unknown+len(rows))>min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls):break
                 candidates.append(mutant);known.add(mutant["id"])
                 for row in rows:
@@ -863,6 +941,12 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
         if row.get("reviewed_properties") != expected_properties or any(x["status"] != "satisfied" for x in expected_properties):
             raise ValueError("Saved reviewed property conflict")
         seen.add(row["id"])
+    q=artifact.get("quality",{})
+    covered=quality.coverage(package["manifest"],rows)
+    if q.get("coverage_levels")!=covered or q.get("missing_generated_levels")!=[x for x in GENERATED_LEVELS if not covered[x]]:
+        raise ValueError("Saved coverage differs from actual input extents")
+    if q.get("finite_body_coverage")!=quality.finite_coverage(package["manifest"],rows):
+        raise ValueError("Saved finite body coverage differs from observed inputs")
     mandatory = {sha(_canonical(package["manifest"], c["case"])) for c in [*package["controls"], *package["test_plan"].get("fixed", [])]}
     for c in package["controls"]:
         key = sha(_canonical(package["manifest"], c["case"]))
@@ -874,6 +958,7 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
     required = mandatory & seen if allow_partial else mandatory
     if artifact["extended"] != [r["id"] for r in rows] or not required <= set(artifact["core"]) <= seen or len(set(artifact["core"])) != len(artifact["core"]):
         raise ValueError("Invalid saved suite membership")
+    by_relation_test={row["id"]:row for row in rows}
     for relation in artifact.get("relations", []):
         if (relation["source_test"] not in seen or relation["followup_test"] not in seen
                 or relation.get("student_verdict_allowed") is not False):
@@ -887,6 +972,15 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
                 raise ValueError("Invalid reviewed relation evidence")
         elif relation.get("authority") != "unreviewed_candidate":
             raise ValueError("Unknown relation authority")
+        elif relation.get("kind") in quality.AGGREGATE_RELATIONS:
+            try:
+                predicted=quality.verified_relation_prediction(relation,by_relation_test)
+                target=by_relation_test[relation["followup_test"]]
+                observed=judge_output(package,target["case"],target["expected"],predicted)["status"]
+            except (ValueError,KeyError,TypeError,OverflowError) as exc:
+                raise ValueError("Invalid aggregate relation evidence") from exc
+            if observed!=relation["reference_observation"]:
+                raise ValueError("Aggregate relation observation differs from saved outputs")
     by_test = {row["id"]: row for row in rows}
     mutant_ids = {m["id"] for m in artifact["mutants"]}
     if len(mutant_ids) != len(artifact["mutants"]):
@@ -898,7 +992,7 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
             row = by_test[obs["test_id"]]
             if judge_output(package, row["case"], obs.get("actual"), row["expected"])["status"] != "rejected":
                 raise ValueError("Confirmed mutation output does not disagree")
-    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS)
+    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS, manifest=package["manifest"])
     if artifact.get("suite_selection") != selection or artifact["core"] != selection["core"] or artifact["extended"] != selection["extended"]:
         raise ValueError("Saved suite selection differs from verified observations")
     for mutant in artifact["mutants"]:

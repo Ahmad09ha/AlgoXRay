@@ -2,7 +2,7 @@
 import math
 
 
-def select_suite(rows, mutants, observations, relations, levels):
+def select_suite(rows, mutants, observations, relations, levels, *, manifest=None):
     order = [row["id"] for row in rows]
     known = set(order)
     confirmed = {m["id"] for m in mutants if m["status"] == "KILLED_WRONG_ANSWER"}
@@ -18,11 +18,16 @@ def select_suite(rows, mutants, observations, relations, levels):
             coverage[test].add(mutant)
     # Preserve reviewed controls, all observed levels and paired relation inputs.
     core = {r["id"] for r in rows if r["mandatory"]}
+    if manifest is not None:
+        from .v4_preparation_quality import row_levels
+        actual={r["id"]:row_levels(manifest,r) for r in rows}
+    else:actual={r["id"]:{r["level"]} for r in rows}
     for level in levels:
-        first = next((r["id"] for r in rows if r["level"] == level), None)
+        first = next((r["id"] for r in rows if level in actual[r["id"]]), None)
         if first:
             core.add(first)
     core.update(test for rel in relations for test in (rel["source_test"], rel["followup_test"]))
+    core.update(rel["addend_test"] for rel in relations if "addend_test" in rel)
     if not core <= known:
         raise ValueError("Unknown mandatory relation input")
     cost = {r["id"]: 1 + math.log2(1 + len(r["stdin"].encode("utf-8")) / 64) for r in rows}

@@ -816,7 +816,14 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
     "، أخطاء منطقية مثبتة: " + job.quality.confirmed_wrong_answer_mutants);
    const q=job.quality;
    const total=q.possible_pairs||0;
-   msg("deep-matrix-summary","مصفوفة الأخطاء: "+q.resolved_pairs+" / "+total+" زوج محسوم ("+(total?Math.round(100*q.resolved_pairs/total):0)+"%)؛ غير محسومة: "+(total-q.resolved_pairs)+". المستويات: "+Object.entries(q.levels||{}).map(([level,count])=>({published:"المنشورة",minimum:"الدنيا",maximum:"القصوى",near_limits:"قرب الحدود",middle:"الوسطى",varied:"المتنوعة"}[level]||level)+": "+count).join("، "));
+   msg("deep-matrix-summary","مصفوفة الأخطاء: "+q.resolved_pairs+" / "+total+" زوج محسوم ("+(total?Math.round(100*q.resolved_pairs/total):0)+"%)؛ غير محسومة: "+(total-q.resolved_pairs)+". تغطية المستويات (قد يغطي الاختبار أكثر من مستوى): "+Object.entries(q.coverage_levels||q.levels||{}).map(([level,count])=>({published:"المنشورة",minimum:"الدنيا",maximum:"القصوى",near_limits:"قرب الحدود",middle:"الوسطى",varied:"المتنوعة"}[level]||level)+": "+count).join("، "));
+   const finite=q.finite_body_coverage, rel=q.relation_observations;
+   const detail=[];
+   if(finite?.applicable)detail.push("تركيبات المدخل المحدودة: "+finite.covered+"/"+finite.possible+"؛ معزولة عند الحد الأدنى: "+finite.isolated+"/"+finite.possible);
+   if(rel)detail.push("فرضيات العلاقات: "+rel.supported_on_observed_pair+" مدعومة تجريبياً، "+rel.falsified_on_observed_pair+" مرفوضة بالشاهد؛ ليست قواعد حكم.");
+   if(q.mutation_families)detail.push("عائلات الأخطاء المثبتة: "+Object.values(q.mutation_families).filter(x=>x.confirmed>0).length);
+   if(q.knowledge_review_eligible)detail.push("ملخص تطوير محلي محفوظ؛ السجلات المسترجعة المراجعة: "+q.knowledge_records+" (الاسترجاع بين المسائل يتطلب اعتماد الحقوق).");
+   if(detail.length)msg("deep-matrix-summary",$("deep-matrix-summary").textContent+" — "+detail.join(" | "));
    const timing = job.quality.reference_performance;
    $("deep-reference-timing").hidden = !timing?.measured_cases;
    if (timing?.measured_cases) msg("deep-reference-timing", "زمن المرجع داخل العامل · الوسيط " +

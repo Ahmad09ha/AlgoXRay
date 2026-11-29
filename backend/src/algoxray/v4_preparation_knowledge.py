@@ -16,6 +16,19 @@ HASH = re.compile(r"[a-f0-9]{64}")
 STRATEGIES = {"targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries",
               "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe", "structured_cases"}
 KINDS = {"int", "word", "ints", "matrix", "edges", "graph"}
+MUTATION_FAMILIES={"comparison","initialization","membership_position","aggregation_omission","loop_bound","index","arithmetic","aggregation","boolean","condition","literal","model_semantic"}
+RELATION_COUNTS={"supported_on_observed_pair","falsified_on_observed_pair","inconclusive"}
+
+def sanitized_quality(evidence):
+    q=evidence.get("quality_summary",{})
+    finite=q.get("finite_body",{})
+    relation=q.get("relations",{})
+    families=q.get("mutation_families",{})
+    def count(x):return type(x) is int and 0<=x<=2000
+    finite={k:v for k,v in finite.items() if k in ("possible","covered","isolated") and count(v)}
+    relation={k:v for k,v in relation.items() if k in RELATION_COUNTS and count(v)}
+    families={k:v for k,v in families.items() if k in MUTATION_FAMILIES and isinstance(v,dict) and set(v)=={"proposed","confirmed"} and all(count(n) for n in v.values()) and v["confirmed"]<=v["proposed"]}
+    return {"finite_body":finite,"relations":relation,"mutation_families":families}
 GUIDANCE = (
     "Preserve reviewed constraints and controls; validate every proposed input and run the reviewed oracle.",
     "Prefer distinct tests that expose a surviving mutation or a missing boundary or branch; do not infer correctness from coverage alone.",
@@ -48,8 +61,11 @@ def summary(package, artifact):
         s["executed"] += int(r["status"] == "executed")
         s["new_tests"] += max(0, int(r.get("new_tests", 0)))
         s["new_kills"] += max(0, int(r.get("new_kills", 0)))
+    q=artifact["quality"]
+    extra=sanitized_quality({"quality_summary":{"finite_body":q.get("finite_body_coverage",{}),
+                               "relations":q.get("relation_observations",{}),"mutation_families":q.get("mutation_families",{})}})
     return {"package_sha256": digest(package), "artifact_sha256": digest(artifact),
-            "shape": shape(package), "actions": actions, "scope": "reviewed development observation",
+            "shape": shape(package), "actions": actions, "quality_summary":extra, "scope": "reviewed development observation",
             "training_approved": False}
 
 
@@ -152,7 +168,7 @@ class KnowledgeStore:
                         "shape": {"kinds": [k for k in source["kinds"] if k in KINDS],
                                   "dependent": bool(source["dependent"]), "repeated": bool(source["repeated"]),
                                   "schema_version": 2 if source["schema_version"] == 2 else 1},
-                        "actions": actions, "scope": "historical development evidence; not proof of transfer"}))
+                        "actions": actions, "quality_summary":sanitized_quality(e), "scope": "historical development evidence; not proof of transfer"}))
             except (ValueError, KeyError, TypeError, OSError, AttributeError):
                 continue
         # Prevent multiple revisions of one package from dominating the prompt.

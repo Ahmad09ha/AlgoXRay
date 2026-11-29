@@ -8,6 +8,7 @@ import ast
 import difflib
 import json
 import secrets
+import re
 import threading
 import time
 from copy import deepcopy
@@ -20,6 +21,7 @@ from .v4_gemini import provider_for
 from .v4_catalog_diagrams import diagram_choices
 from .v4_preparation import mutation_candidates
 from .v4_dataflow import evaluate
+from .v4_run_report import sha
 
 CATEGORIES=("boundary","loop","index","calculation","state","condition","algorithm","exception","other")
 OPS={ast.Lt:"<",ast.LtE:"<=",ast.Gt:">",ast.GtE:">="}
@@ -31,6 +33,125 @@ def hint(level,text,*,event=None,line=None,authority="observed",**extra):
     return {"level":level,"text":text,"authority":authority,
             **({"event_id":event["event_id"],"line":event["line"]} if event else {}),
             **({"line":line} if line else {}),**extra}
+
+def initialization_candidate(data,events):
+    """A bounded counterfactual for an integer accumulator printed at the end.
+
+    An output offset suggests an initial-state error, but only isolated replay
+    can support that hypothesis for the witnessed input. Restrict the AST
+    pattern to a top-level integer initialization, additive updates, and a
+    single final print of that variable. Do not run arbitrary model source.
+    """
+    w=data.get("witness") or {}
+    if (data.get("status")!="observed_mismatch" or w.get("student",{}).get("status")!="ok"
+        or w.get("judgment",{}).get("status")!="rejected" or w.get("judgment",{}).get("reference_output_is_example")):
+        return None
+    try:
+        actual=w["student"]["stdout"].strip();expected=w["reference"]["stdout"].strip()
+        if not actual or not expected or max(len(actual),len(expected))>18:return None
+        if not all(x.lstrip("-+").isascii() and x.lstrip("-+").isdigit() for x in (actual,expected)):return None
+        a,b=int(actual),int(expected)
+        if a==b:return None
+        tree=ast.parse(data["student_source"])
+        last=tree.body[-1]
+        if not (isinstance(last,ast.Expr) and isinstance(last.value,ast.Call) and isinstance(last.value.func,ast.Name)
+                and last.value.func.id=="print" and len(last.value.args)==1 and not last.value.keywords and isinstance(last.value.args[0],ast.Name)):return None
+        name=last.value.args[0].id
+        prints=[n for n in ast.walk(tree) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="print"]
+        if len(prints)!=1:return None
+        initial=[n for n in tree.body[:-1] if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name) and n.targets[0].id==name
+                 and isinstance(n.value,ast.Constant) and type(n.value.value) is int]
+        if len(initial)!=1:return None
+        init=initial[0]
+        writes=[n for n in ast.walk(tree) if isinstance(n,ast.Name) and n.id==name and isinstance(n.ctx,(ast.Store,ast.Del))]
+        updates=[n for n in ast.walk(tree) if isinstance(n,ast.AugAssign) and isinstance(n.target,ast.Name) and n.target.id==name and isinstance(n.op,(ast.Add,ast.Sub))]
+        if not updates or {id(n) for n in writes}!={id(init.targets[0]),*(id(n.target) for n in updates)}:return None
+        # The offset is meaningful only with a recorded initialization and
+        # final scalar output, in the same execution frame.
+        starts=[(i,e) for i,e in enumerate(events) if e["line"]==init.lineno]
+        if len(starts)!=1:return None
+        i,anchor=starts[0]
+        frame=anchor.get("frame_id")
+        if frame is None:return None
+        after=next((e for e in events[i+1:] if e.get("frame_id")==frame),None)
+        final=next((e for e in reversed(events) if e.get("frame_id")==frame and e["line"]==last.lineno),None)
+        old=init.value.value;new=old+b-a
+        if after is None or final is None or type(after["locals"].get(name)) is not int or after["locals"][name]!=old:return None
+        if type(final["locals"].get(name)) is not int or final["locals"][name]!=a:return None
+        if abs(new)>10**9:return None
+        changed=deepcopy(tree);target=changed.body[tree.body.index(init)];target.value=ast.Constant(value=new)
+        source=ast.unparse(ast.fix_missing_locations(changed))+"\n"
+        compile(source,"<initial-state-probe>","exec")
+        return {"id":sha(source),"source":source,"line":init.lineno,"change":"initial_accumulator_offset","family":"initialization",
+                "variable":name,"initial":old,"proposed":new,"actual":a,"expected":b,"delta":b-a,"anchor":anchor,"after":after,"final":final}
+    except (ValueError,TypeError,KeyError,AttributeError,SyntaxError,RecursionError,IndexError,OverflowError):
+        return None
+
+def experiment_outcome(data,probe,candidate):
+    try:
+        replay=probe(candidate["source"])
+        witness=replay.get("witness") or replay.get("example_observation",{}).get("witness") or {}
+        if replay.get("status")=="no_witness_found" and witness.get("judgment",{}).get("status")=="accepted" and witness.get("stdin")==data["witness"]["stdin"]:
+            return "witness_passed"
+        if replay.get("status")=="observed_mismatch" and witness.get("stdin")==data["witness"]["stdin"]:
+            return "witness_still_fails"
+    except (HTTPException,ValueError,OSError,KeyError,TypeError):
+        pass
+    return "inconclusive"
+
+def state_hints(observations,candidate,outcome,review=None):
+    name=candidate["variable"];old=candidate["initial"];new=candidate["proposed"]
+    anchor=candidate["anchor"]
+    prefix="راجع القيمة الابتدائية للمتغير "+name+" قبل تنفيذ الحلقة. "
+    explanation=("تحقق المحرك من أن تغيير التهيئة وحدها جعل الخرج يطابق المتوقع في شاهد الفشل. " if outcome=="witness_passed" else "جرّب مراجعة التهيئة؛ فرق الخرج وحده لا يثبت سبب الخطأ. ")
+    if review:
+        focus={"initialization":"ما نقطة البداية التي يحددها النص؟",
+               "output_offset":"لماذا بقي فرق الخرج عند نهاية التنفيذ؟",
+               "updates":"هل تحديثات المتغير صحيحة لكن نقطة البداية مختلفة؟"}[review["focus"]]
+        explanation+=" "+focus
+        if review["source_quote"]:
+            explanation+=" اقتباس اختاره الموديل من نص المسألة: «"+review["source_quote"]+"»."
+    result=observations+[hint(4,prefix+explanation,event=anchor,authority="witness_verified" if outcome=="witness_passed" else "candidate")]
+    if outcome=="witness_passed":
+        result.append(hint(5,"نجحت تجربة تغيير القيمة الابتدائية على المدخل الفاشل. لم تُغيّر شروط الحلقة أو عملياتها. أعد فحص الحل كاملاً قبل اعتبار التصحيح صحيحاً لجميع الحالات.",event=anchor,authority="witness_verified",
+                           before=name+" = "+str(old),after=name+" = "+str(new)))
+    else:
+        result.append(hint(5,"لم تثبت تجربة التهيئة إصلاح الشاهد. راجع التهيئة وتحديثات المتغير معاً.",event=anchor,authority="unverified"))
+    return result
+
+def review_verified_state(data,state,provider,result):
+    """Let the model select a pedagogical emphasis and exact source quote.
+
+    The executable experiment is already verified. A model failure cannot
+    hide the evidence or promote a different suspected line to a proven cause.
+    """
+    statement=data["problem"]["statement"]
+    schema={"type":"object","properties":{
+        "focus":{"type":"string","enum":["initialization","output_offset","updates"]},
+        "source_quote":{"type":"string","maxLength":240}},
+        "required":["focus","source_quote"],"additionalProperties":False}
+    feedback=[]
+    for _ in range(2):
+        result["attempts"]+=1
+        try:
+            proposal=bounded_propose(provider,"diagnosis",{"stage":"review_verified_initial_state","statement":short(statement,2600),
+                "observed":{"variable":state["variable"],"initial":state["initial"],"final":state["actual"],
+                            "expected":state["expected"],"tested_initial":state["proposed"],"line":state["line"],"event_id":state["anchor"]["event_id"]},
+                "instruction":"The isolated experiment changed only the initial value and passed one witness. Choose one pedagogical focus: initialization, output_offset, or updates. If the source explicitly states an initial value, copy one short exact quote about it; otherwise use an empty source_quote. Do not invent facts or generalize beyond the observed witness. Return just focus and source_quote as defined by the schema.",
+                "repair_feedback":feedback},schema,cancel=threading.Event(),deadline=40)
+            proposal=validated_result(proposal,schema)
+            quote=proposal["source_quote"]
+            if quote and (quote not in statement or not re.search(r"(?i)\b(?:initial(?:ly)?|start(?:s|ing)?|begin(?:s|ning)?)\b",quote)
+                          or str(state["proposed"]) not in re.findall(r"(?<!\w)[+-]?\d+(?!\w)",quote)):
+                raise ValueError("Copy an exact initialization quotation with the tested value, or return an empty quote.")
+            result["status"]="ok"
+            result["model_review"]={"status":"source_quote_matched" if quote else "focus_selected",**proposal}
+            return proposal
+        except (ProviderError,ValueError,TypeError,KeyError) as exc:
+            result["model_review"]={"status":"rejected_or_unavailable","reason":short(exc,160)}
+            feedback=[short(exc,160)]
+            if str(exc) in ("local_model_unavailable","model_busy","inference_deadline","inference_cancelled","cloud_consent_required"):break
+    return None
 
 def evidence(data):
     """Derive observations only from the server's actual analysis response."""
@@ -46,6 +167,12 @@ def evidence(data):
         result.append(hint(1,"قارن الخرج المتوقع «"+short(expected.strip(),100)+"» مع خرج برنامجك «"+short(actual.strip(),100)+"». ما الحالة التي لم يعالجها الحل؟"))
     else:
         result.append(hint(1,"راجع حالة الفشل المسجلة: "+short(w.get("student",{}).get("detail") or w.get("student",{}).get("status") or w.get("kind"))+".",authority="observed"))
+    state=initialization_candidate(data,events)
+    if state:
+        name=state["variable"]
+        result.extend([hint(2,"القيمة المسجلة بعد التهيئة: "+name+" = "+str(state["initial"])+"؛ وقبل الطباعة "+name+" = "+str(state["actual"])+". الفرق (المتوقع - الفعلي) = "+str(state["delta"])+".",event=state["after"]),
+                       hint(3,"راجع تهيئة "+name+" في السطر "+str(state["line"])+" قبل الحلقة. ما القيمة التي يجب أن يبدأ بها المتغير حسب نص المسألة؟",event=state["anchor"],authority="candidate")])
+        return result,events
     loc=data.get("localization",{})
     try:tree=ast.parse(source)
     except (ValueError,SyntaxError,RecursionError):tree=None
@@ -102,11 +229,12 @@ def evidence(data):
         if 1<=e["line"]<=len(lines):result.append(hint(3,"راجع السطر "+str(e["line"])+": "+short(lines[e["line"]-1].strip())+"؛ كيف يساهم في حساب الخرج؟",event=e,authority="candidate"))
     return result,events
 
-def candidate_pool(source, observations):
+def candidate_pool(source, observations, state=None):
     try:
         priority={h.get("line") for h in observations if h.get("line")}
         items=mutation_candidates(source,32)
         items.sort(key=lambda m:(m["line"] not in priority,m["family"] not in ("comparison","loop_bound","index","arithmetic")))
+        if state is not None:items=[state]+[m for m in items if m["id"]!=state["id"]]
         return {f"edit{i+1}":m for i,m in enumerate(items[:12])}
     except (ValueError,SyntaxError,RecursionError,TypeError):return {}
 
@@ -162,9 +290,21 @@ def tutor(data,provider,probe):
     observations,events=evidence(data)
     result={"status":"unavailable_or_invalid","suggestions":[],"learning_hints":observations,"attempts":0,"experiments":[]}
     if not events:return result
-    source=data["student_source"];pool=candidate_pool(source,observations)
+    source=data["student_source"];state=initialization_candidate(data,events);pool=candidate_pool(source,observations,state)
+    state_outcome=None
+    if state is not None:
+        state_outcome=experiment_outcome(data,probe,state)
+        result["experiments"].append({"line":state["line"],"change":state["change"],"candidate_sha256":state["id"],"status":state_outcome})
+        if state_outcome=="witness_passed":
+            result["category"]="state"
+            review=review_verified_state(data,state,provider,result)
+            result["learning_hints"]=state_hints(observations,state,state_outcome,review)
+            return result
     try:context=context_for(data,observations,events,pool);schema=schema_for(pool,context)
     except (ValueError,TypeError,KeyError,RecursionError):return result
+    if state is not None:
+        context["prechecked_experiment"]={"line":state["line"],"variable":state["variable"],"initial":state["initial"],"proposed":state["proposed"],"status":state_outcome}
+        context["instruction"]+=" If a prechecked experiment passed, prioritize that evidence and the initialization line. Do not diagnose an unrelated condition as the proven cause."
     feedback=[]
     for attempt in range(2):
         result["attempts"]+=1
@@ -184,15 +324,7 @@ def tutor(data,provider,probe):
             hint(5,"لم يثبت المحرك تعديلاً يصلح الشاهد تلقائياً. راجع الفرضية وعدّل الحل ثم استخدم إعادة التحقق.",authority="unverified")]
         candidate=pool.get(proposal["candidate_id"])
         if candidate is not None and candidate["line"]==h["line"] and candidate["id"] not in {r["candidate_sha256"] for r in result["experiments"]}:
-            try:
-                replay=probe(candidate["source"])
-                witness=replay.get("witness") or replay.get("example_observation",{}).get("witness") or {}
-                # Require the actual witness verdict, not absence of a failure.
-                if replay.get("status")=="no_witness_found" and witness.get("judgment",{}).get("status")=="accepted" and witness.get("stdin")==data["witness"]["stdin"]:
-                    outcome="witness_passed"
-                elif replay.get("status")=="observed_mismatch":outcome="witness_still_fails"
-                else:outcome="inconclusive"
-            except (HTTPException,ValueError,OSError,KeyError):outcome="inconclusive"
+            outcome=experiment_outcome(data,probe,candidate)
             result["experiments"].append({"line":candidate["line"],"change":candidate["change"],"candidate_sha256":candidate["id"],"status":outcome})
             if outcome=="witness_passed":
                 before=ast.unparse(ast.parse(source)).splitlines()

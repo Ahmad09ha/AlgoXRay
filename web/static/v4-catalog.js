@@ -476,7 +476,7 @@ function showHints() {
     const item = document.createElement("li");
     if(hint.key==="learning_evidence"){
       const title=document.createElement("strong");
-      title.textContent=({1:"حالة الفشل",2:"القيم المرصودة",3:"موضع المراجعة",4:"تحليل الذكاء الاصطناعي",5:"تجربة التصحيح"}[hint.level]||"التلميح")+" — ";
+      title.textContent=({1:"حالة الفشل",2:"القيم المرصودة",3:"موضع المراجعة",4:hint.authority==="witness_verified"?"تحليل مدعوم بتجربة":"تحليل الذكاء الاصطناعي",5:"تجربة التصحيح"}[hint.level]||"التلميح")+" — ";
       item.append(title, hint.text+" ");
       const events=selectedWitness?.trace?.events??[];
       const index=events.findIndex(e=>e.event_id===hint.event_id);

@@ -91,3 +91,58 @@ def test_loop_and_arithmetic_candidate_selection():
         r=tutor(d,Select(),probe)
         assert r["category"]==category and len(observed)==1
         assert r["learning_hints"][-1]["authority"]=="witness_verified"
+
+
+def accumulator_data():
+    source="t = int(input())\nans = 1\nfor _ in range(t):\n    s = input().strip()\n    if s[1] == '+':\n        ans += 1\n    else:\n        ans -= 1\nprint(ans)\n"
+    def event(i,line,**values):return {"event_id":"E"+str(i),"kind":"line","frame_id":"F","line":line,"locals":values}
+    d=data();d["student_source"]=source;d["problem"]["statement"]="Initially x is 0. Apply each increment or decrement."
+    d["witness"].update(stdin="1\n++X\n",student={"status":"ok","stdout":"2"},reference={"stdout":"1"},
+        trace={"events":[event(1,2,t=1),event(2,3,t=1,ans=1),event(3,4,t=1,ans=1,_=0),
+                        event(4,5,t=1,ans=1,s="++X"),event(5,6,t=1,ans=1,s="++X"),event(6,3,t=1,ans=2,s="++X"),event(7,9,t=1,ans=2,s="++X")]})
+    return d
+
+def test_accumulator_initialization_probe_precedes_ai_and_rejects_invented_quote():
+    d=accumulator_data()
+    probes=[]
+    class AI:
+        calls=0
+        def propose(self,task,context,schema):
+            self.calls+=1
+            assert context["stage"]=="review_verified_initial_state"
+            assert context["observed"]["tested_initial"]==0
+            return {"focus":"initialization","source_quote":"Invented initial value 0" if self.calls==1 else "Initially x is 0."}
+    def probe(source):
+        probes.append(source)
+        assert "ans = 0" in source and "if s[1] == '+':" in source
+        return {"status":"no_witness_found","witness":{"stdin":d["witness"]["stdin"],"judgment":{"status":"accepted"}}}
+    ai=AI();r=tutor(d,ai,probe)
+    assert len(probes)==1 and ai.calls==2
+    assert r["category"]=="state" and r["status"]=="ok"
+    assert r["model_review"]["status"]=="source_quote_matched"
+    assert [h["level"] for h in r["learning_hints"]]==[1,2,3,4,5]
+    assert r["learning_hints"][-1]["line"]==2
+    assert r["learning_hints"][-1]["before"]=="ans = 1"
+    assert r["learning_hints"][-1]["after"]=="ans = 0"
+
+def test_state_probe_not_proof_when_model_unavailable_or_replay_inconclusive():
+    from algoxray.v4_provider import ProviderError
+    class Offline:
+        def propose(self,*args):raise ProviderError("local_model_unavailable")
+    d=accumulator_data()
+    rejected=tutor(d,Offline(),lambda source:{"status":"no_witness_found"})
+    assert rejected["experiments"][0]["status"]=="inconclusive"
+    assert not any(h["authority"]=="witness_verified" for h in rejected["learning_hints"])
+    accepted=tutor(d,Offline(),lambda source:{"status":"no_witness_found","witness":{"stdin":d["witness"]["stdin"],"judgment":{"status":"accepted"}}})
+    assert accepted["status"]!="ok"
+    assert accepted["learning_hints"][-1]["authority"]=="witness_verified"
+
+def test_state_requires_real_snapshot_and_rejects_unrelated_output_or_assignment():
+    from algoxray.learning_hints import initialization_candidate
+    d=accumulator_data()
+    ev=d["witness"]["trace"]["events"]
+    assert initialization_candidate(d,ev)["proposed"]==0
+    ev[-1]["locals"]["ans"]=4
+    assert initialization_candidate(d,ev) is None
+    d=accumulator_data();d["student_source"]=d["student_source"].replace("    ans -= 1","    ans = 1")
+    assert initialization_candidate(d,d["witness"]["trace"]["events"]) is None

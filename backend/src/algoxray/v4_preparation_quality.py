@@ -1,0 +1,205 @@
+"""Bounded, observable quality of a prepared suite.
+
+Origin, generation strategy and actual domain coverage are distinct. All
+proposed inputs still pass the normal reviewed contract and repeated oracle.
+Relation hypotheses are never new student-verdict authorities.
+"""
+from copy import deepcopy
+from itertools import product
+from math import prod
+from .v4_contracts import parse_stdin, serialize
+from .v4_spec_v2 import bounds, element_bounds
+from .v4_run_report import sha
+
+LEVELS=("published","minimum","maximum","near_limits","middle","varied")
+
+def identity(manifest, case):
+    return sha(serialize(manifest,case))
+
+def extent_matches(manifest, case, side):
+    """Whole input at conditional lower/upper bounds, not just one field."""
+    minimum=side=="minimum"
+    bodies=case["cases"] if "repeat" in manifest else [case]
+    if "repeat" in manifest and case["t"]!=manifest["repeat"]["min" if minimum else "max"]:
+        return False
+    for body in bodies:
+        for f in manifest["fields"]:
+            name=f["name"];v=body[name];kind=f["kind"]
+            lo,hi=f["min"],f["max"]
+            if kind=="int":
+                lo,hi=bounds(manifest,f,body)
+                if v!=(lo if minimum else hi):return False
+            elif kind=="word":
+                if len(v)!=(lo if minimum else hi):return False
+            elif kind=="ints":
+                lo,hi=element_bounds(f,body)
+                if f.get("unique"):
+                    expected=range(lo,lo+len(v)) if minimum else range(hi-len(v)+1,hi+1)
+                    if sorted(v)!=list(expected):return False
+                elif any(x!=(lo if minimum else hi) for x in v):return False
+            elif kind=="matrix":
+                if any(x!=(lo if minimum else hi) for row in v for x in row):return False
+            else:return False
+    return True
+
+def row_levels(manifest,row):
+    # Minimum/maximum require actual values, even when a generator intended
+    # a different level. Other labels describe strategies, not full semantics.
+    out={row["level"]} if row["level"] not in ("minimum","maximum") else set()
+    for level in ("minimum","maximum"):
+        if extent_matches(manifest,row["case"],level):out.add(level)
+    return out
+
+def coverage(manifest, rows):
+    result=dict.fromkeys(LEVELS,0)
+    for row in rows:
+        for level in row_levels(manifest,row):result[level]+=1
+    return result
+
+def finite_bodies(manifest, cap=16):
+    """Exact Cartesian product for small scalar/finite-token bodies only."""
+    names=[];domains=[]
+    for f in manifest["fields"]:
+        if f["kind"]=="int" and f["max"]-f["min"]+1<=cap:
+            domain=list(range(f["min"],f["max"]+1))
+        elif f["kind"]=="word" and "choices" in f:
+            domain=list(f["choices"])
+        else:return []
+        names.append(f["name"]);domains.append(domain)
+        if prod(map(len,domains))>cap:return []
+    if not domains:return []
+    out=[]
+    for values in product(*domains):
+        body=dict(zip(names,values))
+        # For repeated inputs, per-body validity is verified again on the
+        # fully assembled count/body input. Never ignore scalar relations.
+        if any(not bounds(manifest,f,body)[0]<=body[f["name"]]<=bounds(manifest,f,body)[1]
+               for f in manifest["fields"] if f["kind"]=="int"):continue
+        out.append(body)
+    return out
+
+def finite_coverage(manifest,rows):
+    bodies=finite_bodies(manifest)
+    if not bodies:return {"applicable":False}
+    seen=set();isolated=set()
+    repeated="repeat" in manifest
+    for row in rows:
+        items=row["case"]["cases"] if repeated else [row["case"]]
+        keys=[tuple((k,body[k]) for k in bodies[0]) for body in items]
+        seen.update(keys)
+        if (not repeated or row["case"]["t"]==manifest["repeat"]["min"]) and len(set(keys))==1:
+            isolated.add(keys[0])
+    missing=[b for b in bodies if tuple(b.items()) not in seen]
+    missing_isolated=[b for b in bodies if tuple(b.items()) not in isolated]
+    return {"applicable":True,"scope":"distinct legal scalar body combinations; isolation uses minimum repeat count; not complete sequences",
+            "possible":len(bodies),"covered":len(bodies)-len(missing),"missing":missing,
+            "isolated":len(bodies)-len(missing_isolated),"missing_isolated":missing_isolated}
+
+def finite_cases(manifest,rows):
+    """Test each small-domain body in isolation, then ensure mixed coverage."""
+    info=finite_coverage(manifest,rows)
+    if not info["applicable"]:return
+    if "repeat" not in manifest:
+        yield from info["missing"]
+        return
+    low,high=manifest["repeat"]["min"],manifest["repeat"]["max"]
+    for body in info["missing_isolated"]:
+        yield {"t":low,"cases":[deepcopy(body) for _ in range(low)]}
+    missing=info["missing"]
+    for i in range(0,len(missing),high):
+        group=deepcopy(missing[i:i+high])
+        group.extend(deepcopy(group[-1]) for _ in range(max(0,low-len(group))))
+        yield {"t":len(group),"cases":group}
+
+def relation_proposals(manifest,rows,existing):
+    """Propose falsifiable transformations from small, already saved inputs."""
+    if "repeat" not in manifest:return
+    seen={(r["kind"],r["source_test"],r["followup_test"]) for r in existing}
+    kinds={r["kind"] for r in existing}
+    ordered=sorted(rows,key=lambda r:(r["case"]["t"],r["id"]))
+    aggregate=manifest["output"]=="tokens" and any(r["case"]["t"]>1 and _integer_output(r) is not None for r in ordered)
+    singleton=next((r for r in ordered if r["case"]["t"]==1 and _integer_output(r) is not None),None) if aggregate else None
+    for r in ordered:
+        case=r["case"];bodies=case["cases"];n=case["t"]
+        lines=r["expected"].splitlines()
+        candidates=[]
+        if n>=2 and len(lines)==n and "reverse_repeated_output_lines" not in kinds:
+            candidates.append(("reverse_repeated_output_lines",{"t":n,"cases":list(reversed(bodies))},"\n".join(reversed(lines)),{}))
+        if aggregate and n>=2 and _integer_output(r) is not None and "reverse_rows_aggregate_invariant" not in kinds:
+            candidates.append(("reverse_rows_aggregate_invariant",{"t":n,"cases":list(reversed(bodies))},r["expected"],{}))
+        # A column swap is only proposed when all body fields have identical
+        # binary scalar domains. Validation checks any additional constraints.
+        fields=manifest["fields"]
+        if aggregate and _integer_output(r) is not None and len(fields)>=2 and all(f["kind"]=="int" and f["min"]==0 and f["max"]==1 for f in fields) and "swap_binary_columns_invariant" not in kinds:
+            a,b=fields[0]["name"],fields[-1]["name"]
+            swapped=[{**body,a:body[b],b:body[a]} for body in bodies]
+            candidates.append(("swap_binary_columns_invariant",{"t":n,"cases":swapped},r["expected"],{"columns":[a,b]}))
+        # Additivity is a hypothesis, tested against a separately executed
+        # single-row input; no semantic assumption about the reference.
+        if singleton and _integer_output(r) is not None and n<manifest["repeat"]["max"] and "append_row_additive" not in kinds:
+            c={"t":n+1,"cases":[*bodies,*singleton["case"]["cases"]]}
+            candidates.append(("append_row_additive",c,str(_integer_output(r)+_integer_output(singleton)),{"addend_test":singleton["id"]}))
+        for kind,c,expected,extra in candidates:
+            if c==case:continue
+            try:
+                stdin=serialize(manifest,c)
+                if parse_stdin(manifest,stdin)!=c:continue
+            except (ValueError,TypeError,KeyError,OverflowError):continue
+            follow=sha(stdin)
+            if (kind,r["id"],follow) in seen:continue
+            yield {"kind":kind,"source":r,"case":c,"follow":follow,"predicted":expected,**extra}
+
+def verified_relation_prediction(relation,by_test):
+    """Reconstruct the observed transformation/prediction for new relation kinds."""
+    base=by_test[relation["source_test"]];follow=by_test[relation["followup_test"]]
+    n=base["case"]["t"];bodies=base["case"]["cases"];kind=relation["kind"]
+    if kind=="reverse_rows_aggregate_invariant":
+        case={"t":n,"cases":list(reversed(bodies))};prediction=base["expected"]
+    elif kind=="swap_binary_columns_invariant":
+        a,b=relation["columns"]
+        if a==b:raise ValueError("Duplicate column in relation")
+        case={"t":n,"cases":[{**body,a:body[b],b:body[a]} for body in bodies]};prediction=base["expected"]
+    elif kind=="append_row_additive":
+        extra=by_test[relation["addend_test"]]
+        if extra["case"]["t"]!=1:raise ValueError("Addend must be a single-body observation")
+        case={"t":n+1,"cases":[*bodies,*extra["case"]["cases"]]}
+        x,y=_integer_output(base),_integer_output(extra)
+        if x is None or y is None:raise ValueError("Non-scalar relation output")
+        prediction=str(x+y)
+    else:return None
+    if case!=follow["case"] or base["case"]==case:raise ValueError("Relation transformation does not match saved input")
+    return prediction
+
+AGGREGATE_RELATIONS={"reverse_rows_aggregate_invariant","swap_binary_columns_invariant","append_row_additive"}
+
+def _integer_output(row):
+    text=row["expected"].strip()
+    if len(text)>100 or not text.lstrip("-+").isdigit():return None
+    try:return int(text)
+    except ValueError:return None
+
+def relation_summary(relations):
+    candidates=[r for r in relations if r["authority"]=="unreviewed_candidate"]
+    return {"supported_on_observed_pair":sum(r["reference_observation"]=="accepted" for r in candidates),
+            "falsified_on_observed_pair":sum(r["reference_observation"]=="rejected" for r in candidates),
+            "inconclusive":sum(r["reference_observation"] not in ("accepted","rejected") for r in candidates),
+            "scope":"finite observations; no independent verdict authority"}
+
+def mutation_summary(candidates):
+    families={}
+    for m in candidates:
+        r=families.setdefault(m["family"],{"proposed":0,"confirmed":0})
+        r["proposed"]+=1;r["confirmed"]+=int(m["status"]=="KILLED_WRONG_ANSWER")
+    return families
+
+def action_summary(decisions):
+    """Current-run feedback, not cross-problem approved knowledge."""
+    out={}
+    for d in decisions:
+        tool=d.get("decision",{}).get("tool")
+        if not tool or d.get("status") not in ("executed","rejected_or_unavailable"):continue
+        r=out.setdefault(tool,{"attempts":0,"new_tests":0,"new_kills":0,"no_progress":0})
+        r["attempts"]+=1
+        r["new_tests"]+=d.get("new_tests",0);r["new_kills"]+=d.get("new_kills",0)
+        r["no_progress"]+=int(not(d.get("new_tests") or d.get("new_kills")))
+    return out
