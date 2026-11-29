@@ -73,6 +73,31 @@ def test_rehearsal_runs_both_arms_in_alternating_order(experiment):
     assert trials[0]["worker_seconds"] == [.5]
     assert trials[0]["witness"]["original_stdin"]
     assert rows[-1]["arms"]["catalog"]["defective"]["programs_with_witness"] == 1
+    report = evaluation.summarize_log(output)
+    assert report["log_complete"] and report["planned_pairs"] == 2
+    assert report["paired"] == rows[-1]["paired"]
+    assert report["paired"]["outcomes_by_label"] == {
+        "correct": {"neither_witness": 1}, "defective": {"both_witnesses": 1},
+    }
+
+    # Retain the already written arm of an interrupted comparison.
+    truncated = root / "truncated.jsonl"
+    truncated.write_text("\n".join(json.dumps(row) for row in rows[:4]) + '\n{"kind":', encoding="utf-8")
+    pending = evaluation.summarize_log(truncated)
+    assert not pending["log_complete"]
+    assert pending["planned_pairs"] == 2
+    assert pending["paired"]["pairs_with_both_arms"] == 0
+    assert pending["paired"]["outcomes_by_label"]["defective"] == {"incomplete": 1}
+    truncated.write_text("\n".join(json.dumps(row) for row in [*rows[:4], rows[-1]]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="incomplete set"):
+        evaluation.summarize_log(truncated)
+    one_sided = evaluation.summarize_pairs([trials[0], {**trials[1], "status": "no_witness_found"}])
+    assert one_sided["outcomes_by_label"]["defective"] == {"catalog_only": 1}
+
+    with pytest.raises(ValueError, match="duplicate arm"):
+        evaluation.summarize_pairs([trials[0], trials[0]])
+    with pytest.raises(ValueError, match="source"):
+        evaluation.summarize_pairs([trials[0], {**trials[1], "source_sha256": "f" * 64}])
     with pytest.raises(FileExistsError):
         evaluation.run(frozen, checksum, output)
 
@@ -107,6 +132,9 @@ def test_worker_limit_records_inconclusive_trials(experiment):
     output = root / "budget.jsonl"
     evaluation.run(frozen, checksum, output)
     rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["paired"]["outcomes_by_label"] == {
+        "correct": {"unresolved": 1}, "defective": {"unresolved": 1},
+    }
     for result in rows[3:-1]:
         assert result["worker_calls"] == 1
         assert result["status"] == "inconclusive"

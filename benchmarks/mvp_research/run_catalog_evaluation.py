@@ -238,6 +238,94 @@ def summarize(rows):
     return arms
 
 
+def summarize_pairs(rows):
+    """Match attempts within a single run, keeping unfinished pairs visible."""
+    groups = {}
+    for row in rows:
+        key = (row["problem"], row["problem_version"], row["program"], row["seed"])
+        group = groups.setdefault(key, {})
+        arm = row["arm"]
+        if arm not in ARMS or arm in group:
+            raise ValueError("Unknown or duplicate arm for a matched pair")
+        group[arm] = row
+
+    outcomes = {label: Counter() for label in ("correct", "defective")}
+    pairs = []
+    for (problem, version, program, seed), group in groups.items():
+        trial = next(iter(group.values()))
+        if len(group) == len(ARMS):
+            catalog, random = (group[arm] for arm in ARMS)
+            same_fields = ("label", "family", "source_sha256", "package_sha256")
+            if any(catalog[field] != random[field] for field in same_fields):
+                raise ValueError("Paired arms differ in label, family, source, or package")
+            statuses = tuple(row["status"] for row in (catalog, random))
+            decided = {"observed_mismatch", "no_witness_found"}
+            if not all(status in decided for status in statuses):
+                outcome = "unresolved"
+            else:
+                outcome = {
+                    ("observed_mismatch", "observed_mismatch"): "both_witnesses",
+                    ("observed_mismatch", "no_witness_found"): "catalog_only",
+                    ("no_witness_found", "observed_mismatch"): "uniform_random_only",
+                    ("no_witness_found", "no_witness_found"): "neither_witness",
+                }[statuses]
+        else:
+            outcome = "incomplete"
+        outcomes[trial["label"]][outcome] += 1
+        pairs.append({
+            "problem": problem, "problem_version": version, "program": program, "seed": seed,
+            "family": trial["family"], "label": trial["label"], "outcome": outcome,
+            "arms": {
+                arm: {field: row[field] for field in ("status", "stop_reason", "worker_calls", "worker_statuses")}
+                for arm, row in group.items()
+            },
+        })
+    return {
+        "pairs_observed": len(pairs),
+        "pairs_with_both_arms": sum(pair["outcome"] != "incomplete" for pair in pairs),
+        "outcomes_by_label": {label: dict(counts) for label, counts in outcomes.items()},
+        "pairs": pairs,
+    }
+
+
+def summarize_log(path):
+    """Read a single evaluation JSONL, including a log stopped between arms."""
+    with path.open(encoding="utf-8") as file:
+        protocol = json.loads(next(file, "{}"))
+        if protocol.get("kind") != "protocol":
+            raise ValueError("Evaluation log must start with its protocol")
+        rows = []
+        finished = False
+        for line_number, line in enumerate(file, start=2):
+            # A crash during a write can leave the last line unfinished.
+            if not line.endswith("\n"):
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    break
+            else:
+                entry = json.loads(line)
+            if finished:
+                raise ValueError("Unexpected row after summary")
+            if entry["kind"] == "trial":
+                rows.append(entry)
+            elif entry["kind"] == "summary":
+                finished = True
+            elif entry["kind"] != "worker_probe":
+                raise ValueError(f"Unexpected record on line {line_number}")
+
+    paired = summarize_pairs(rows)
+    expected = protocol.get("planned_pairs")
+    if finished and (paired["pairs_observed"] != paired["pairs_with_both_arms"]
+                     or (expected is not None and expected != paired["pairs_observed"])):
+        raise ValueError("Final summary follows an incomplete set of trials")
+    return {
+        "kind": "summary", "split": protocol["split"], "experiment_id": protocol["experiment_id"],
+        "freeze_sha256": protocol["freeze_sha256"], "log_complete": finished,
+        "planned_pairs": expected, "arms": summarize(rows), "paired": paired,
+    }
+
+
 def run(freeze_path, fingerprint_value, output):
     frozen, problems = load_freeze(freeze_path, fingerprint_value)
     config = frozen["config"]
@@ -254,6 +342,7 @@ def run(freeze_path, fingerprint_value, output):
             "host_system": frozen["host_system"], "cache": frozen["cache"],
             "search_mode": frozen["search_mode"], "replays": frozen["replays"],
             "arm_order": frozen["arm_order"],
+            "planned_pairs": sum(len(programs) for _, _, programs in problems) * len(budget["seeds"]),
         })
         for mode, trace_limit in (("benchmark_uninstrumented", 0), ("trace_profile", 16)):
             probe = worker("print(42)", "", seconds=budget["execution_seconds"], trace_limit=trace_limit, mode=mode)
@@ -270,7 +359,7 @@ def run(freeze_path, fingerprint_value, output):
                         row = trial(task, package, program, seed, arm, budget, worker)
                         rows.append(row)
                         write_row(file, row)
-        write_row(file, {"kind": "summary", "arms": summarize(rows)})
+        write_row(file, {"kind": "summary", "arms": summarize(rows), "paired": summarize_pairs(rows)})
 
 
 def main():
@@ -283,12 +372,16 @@ def main():
     execute.add_argument("freeze", type=Path)
     execute.add_argument("--sha256", required=True)
     execute.add_argument("--out", type=Path, required=True)
+    report = commands.add_parser("summarize", help="Compare results by matched program and seed")
+    report.add_argument("log", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "freeze":
             print(freeze(args.manifest, args.out))
-        else:
+        elif args.command == "run":
             run(args.freeze, args.sha256, args.out)
+        else:
+            print(json.dumps(summarize_log(args.log), ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Evaluation stopped: {error}\n")
 
