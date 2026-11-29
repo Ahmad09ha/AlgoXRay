@@ -241,7 +241,7 @@ function render(data, mode) {
   text("trace-time", Number.isFinite(profile?.execution_wall_ns) ?
     "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
   window.CatalogVariableChart.reset();
-  window.CatalogDiagrams.setInput(data.diagram, events, data.trace_tables);
+  window.CatalogDiagrams.setInput(data.diagram, events, data.trace_tables, data.vertex_overlays);
   showEvent();
   window.CatalogPerformance.showAnalysis(data, witness, focusTrace);
   showEvidenceLinks(data);

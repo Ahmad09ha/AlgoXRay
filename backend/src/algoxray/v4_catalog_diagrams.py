@@ -165,6 +165,55 @@ def input_diagram(package, witness):
             "function": config.get("function", "<module>")}
 
 
+NONFINITE = {"unavailable": True, "kind": "nonfinite_float"}
+
+
+def _vertex_values(value, size):
+    """A complete snapshot of `size` scalar cells (int, bool, None, finite or infinite float)."""
+    items = value if type(value) is list else None
+    if (type(value) is dict and value.get("kind") in ("list", "tuple") and value.get("truncated") is False
+            and type(value.get("items")) is list and len(value["items"]) == value.get("size")):
+        items = value["items"]
+    if items is None or len(items) != size:
+        return None
+    if not all(_number(cell) or type(cell) is bool or cell is None or cell == NONFINITE for cell in items):
+        return None
+    return items
+
+
+def vertex_overlays(diagram, events, *, limit=4):
+    """Trace locals that hold one value per vertex and change while the program runs.
+
+    The choice uses only shape and change: a scalar list of length n (position i
+    is vertex base+i) or n+1 (position v is vertex v). Variable names play no
+    part, and the result says what was observed, not what the list means.
+    """
+    if not diagram or diagram.get("kind") != "graph" or diagram.get("too_large"):
+        return []
+    vertices = diagram["vertices"]; n = len(vertices); base = vertices[0] if vertices else 0
+    alignments = {n: "position", n + 1: "label"}
+    last, changes = {}, Counter()
+    for event in events:
+        function = event.get("function")
+        if type(function) is not str or type(event.get("locals")) is not dict:
+            continue
+        for name, value in event["locals"].items():
+            for size in alignments:
+                cells = _vertex_values(value, size)
+                if cells is None:
+                    continue
+                identity = (function, name, size)
+                comparable = tuple("inf" if cell == NONFINITE else str(cell) if type(cell) is bool else cell for cell in cells)
+                if identity in last and last[identity] != comparable:
+                    changes[identity] += 1
+                last[identity] = comparable
+    ranked = sorted((identity for identity, count in changes.items() if count),
+                    key=lambda identity: (-changes[identity], identity[0], identity[1], identity[2]))
+    return [{"function": function, "name": name, "size": size, "alignment": alignments[size],
+             "vertex_base": base, "observed_changes": changes[(function, name, size)], "label": "observed"}
+            for function, name, size in ranked[:limit]]
+
+
 def diagram_choices(structure, witness, tables=()):
     choices = [structure["kind"]] if structure and not structure.get("too_large") else []
     numeric = any(

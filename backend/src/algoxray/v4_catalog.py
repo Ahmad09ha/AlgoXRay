@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import FIELD_KINDS, effective_visualization, input_diagram, trace_tables, validate_diagram
+from .v4_catalog_diagrams import (FIELD_KINDS, effective_visualization, input_diagram, trace_tables, validate_diagram,
+                                  vertex_overlays)
 from .v4_run_report import sha
 from .codeforces_tags import source_tags
 
@@ -287,6 +288,9 @@ def student_analysis(package, result):
         drawn = input_diagram(package, raw or result.get("partial_observation", {}).get("witness") or result.get("detail"))
         if drawn:
             public["diagram"] = drawn
+            overlays = vertex_overlays(drawn, raw["student"].get("events", [])) if raw else []
+            if overlays:
+                public["vertex_overlays"] = overlays
     return public
 
 

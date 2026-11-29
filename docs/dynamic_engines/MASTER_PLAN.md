@@ -72,7 +72,8 @@ run journeys, fix generic gaps, report.
 - [x] G1 edges kind · [x] G2 consumers + probe · [~] G4 diagram (browser check pending)
 - [~] 1.1 code done (`436c5cd`: schema, instructions, derived endpoint range, graph citations + review reminder, implied size guarantees); held-out graph statements measured in 1.5
 - [x] 1.2 default graph drawing: `effective_visualization` draws exactly one `edges` field as a graph when the package is left on "execution" with no visual config; stored packages and digests unchanged; repeated input drawn only when the witness has one case; diagram verified in the student result end to end (603 passed, 537/537 fingerprints)
-- [ ] 1.3 · [ ] 1.4 · [ ] 1.5
+- [x] 1.3 trace overlay: `vertex_overlays` picks scalar lists of length n (position i = vertex base+i) or n+1 (position v = vertex v) that change during the trace, by shape and change only (renaming test; an unchanging list named `visited` is not chosen); bools, None and `inf` kept; student result carries `vertex_overlays` labelled "observed"; the page shows the latest snapshot at or before the step and says so. Tests on real BFS / recursive DFS / Dijkstra traces; two mutations caught (609 passed, 537/537)
+- [ ] 1.4 · [ ] 1.5
 - [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5
 - [ ] 3.1 · [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
 - [ ] 4.1 · [ ] 4.2

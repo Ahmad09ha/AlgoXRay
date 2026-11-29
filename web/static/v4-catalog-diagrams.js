@@ -9,7 +9,8 @@ window.CatalogDiagrams = (() => {
   const info = by("diagram-state");
   const graph = by("diagram-graph");
   const tableVariable = by("trace-table-variable");
-  let structure, hint, touched, event, vertices, tables = [], selectedEvents = [], selectedPosition = 0;
+  const overlaySelect = by("diagram-overlay");
+  let structure, hint, touched, event, vertices, tables = [], overlays = [], selectedEvents = [], selectedPosition = 0;
 
   function svg(tag, attrs, label) {
     const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -75,6 +76,43 @@ window.CatalogDiagrams = (() => {
     return null;
   }
 
+  // A complete snapshot of one value per vertex, as the backend chose it (shape and change only).
+  function overlayCells(binding, sample) {
+    if (!binding || sample?.function !== binding.function || !Object.hasOwn(sample.locals ?? {}, binding.name)) return null;
+    const value = sample.locals[binding.name];
+    const cells = Array.isArray(value) ? value : value && ["list", "tuple"].includes(value.kind) &&
+      value.truncated === false && Array.isArray(value.items) ? value.items : null;
+    return cells?.length === binding.size ? cells : null;
+  }
+
+  function shown(cell) {
+    if (cell === null) return "None";
+    if (typeof cell === "boolean") return cell ? "True" : "False";
+    if (cell?.kind === "nonfinite_float") return "∞";
+    return typeof cell === "number" ? String(cell) : "";
+  }
+
+  function paintOverlay() {
+    const binding = overlays[Number(overlaySelect.value)];
+    if (!binding) return null;
+    // The latest snapshot at or before this step; other frames may not hold the variable.
+    let at = -1, cells = null;
+    for (let i = Math.min(selectedPosition, selectedEvents.length - 1); i >= 0 && !cells; i--) {
+      cells = overlayCells(binding, selectedEvents[i]);
+      at = i;
+    }
+    const byVertex = new Map();
+    if (cells) structure.vertices.forEach((id, i) => {
+      const index = binding.alignment === "label" ? id : i;
+      if (index >= 0 && index < cells.length) byVertex.set(id, cells[index]);
+    });
+    for (const [id, node] of vertices) node.querySelector(".graph-distance").textContent = cells ? shown(byVertex.get(id)) : "";
+    if (!cells) return "قيم " + binding.name + " · لم تُرصد بعد عند هذه الخطوة";
+    const source = selectedEvents[at];
+    return "قيم " + binding.name + " (" + binding.function + ") كما رُصدت عند " + source.event_id +
+      (at === selectedPosition ? "" : " · آخر لقطة قبل هذه الخطوة") + " · بدون تفسير لمعناها";
+  }
+
   function paintGraph() {
     const locals = event?.function === structure.function ? (event.locals ?? {}) : {};
     const pick = role => Object.hasOwn(locals, structure.trace[role] ?? "") ? locals[structure.trace[role]] : undefined;
@@ -104,13 +142,21 @@ window.CatalogDiagrams = (() => {
       const known = structure.vertices.flatMap((id, i) => typeof distances[i] === "number" ? [id + ": " + distances[i]] : []);
       if (known.length) rows.push("المسافات المسجّلة · " + known.join(" | "));
     }
+    if (!distances) {
+      const observed = paintOverlay();
+      if (observed) rows.push(observed);
+    }
     info.replaceChildren(...rows.map(row => Object.assign(document.createElement("li"), {textContent: row})));
     by("diagram-note").textContent = rows.length ? "الحالة عند " + event.event_id + " · السطر " + event.line :
       "العقد والحواف من المدخل. حالة الزيارة تظهر عند وجود قيم مرصودة للخطوة.";
   }
 
-  function setInput(diagram, events, traceTables = []) {
+  function setInput(diagram, events, traceTables = [], vertexOverlays = []) {
     structure = diagram;
+    overlays = Array.isArray(vertexOverlays) ? vertexOverlays : [];
+    overlaySelect.replaceChildren(...overlays.map((binding, index) =>
+      new Option(binding.name + " · " + binding.function + " · " + binding.observed_changes + " تغيّر", String(index))));
+    by("diagram-overlay-picker").hidden = !overlays.length || diagram?.kind !== "graph";
     event = hint = null;
     touched = false;
     input.hidden = true;
@@ -228,6 +274,7 @@ window.CatalogDiagrams = (() => {
       (comparable ? " · خلايا مختلفة عن اللقطة " + prior.event_id + ": " + changes : "");
   }
   tableVariable.addEventListener("change", () => paintTable(selectedEvents, selectedPosition));
+  overlaySelect.addEventListener("change", () => render(selectedEvents, selectedPosition));
 
   function render(events, position) {
     selectedEvents = events;
