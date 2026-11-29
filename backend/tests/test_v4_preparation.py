@@ -142,3 +142,33 @@ def test_replay_budget_cannot_report_pass(package):
     result = replay(package, artifact, "student", limits=limits(worker_calls=1), run=worker, image=IMAGE)
     assert result["status"] == "inconclusive"
     assert result["executed"] == 1 < result["planned"]
+
+
+def test_mutation_errors_timeouts_and_matching_cases_do_not_count_as_logic_defects(package):
+    candidates = mutation_candidates(package["reference"], 3)
+    outcomes = dict(zip((row["source"] for row in candidates), ("ok", "timeout", "exception"), strict=True))
+    worker, calls = worker_for(package)
+
+    def run(source, stdin, **options):
+        result = worker(source, stdin, **options)
+        if source in outcomes:
+            result.update(status=outcomes[source], stdout="YES" if int(stdin) >= 4 and int(stdin) % 2 == 0 else "NO")
+        return result
+
+    class PlannerWithInvalidEdit(Planner):
+        def propose(self, task, data, schema):
+            if task == "preparation_mutant":
+                return {"line": 2, "replacement": "if :", "reason": "An invalid edit fixture"}
+            if not self.calls:
+                self.calls.append(data)
+                return {"tool": "semantic_mutation", "target": "general", "reason": "Exercise validation"}
+            return super().propose(task, data, schema)
+
+    artifact = prepare(package, provider=PlannerWithInvalidEdit(), limits=limits(mutants=5), run=run, image=IMAGE)
+    assert artifact["status"] == "completed"
+    assert artifact["quality"]["confirmed_wrong_answer_mutants"] == 0
+    assert artifact["quality"]["unresolved_mutants"] == 3
+    assert {row["outcome"] for row in artifact["observations"]} == {"match", "timeout", "exception"}
+    assert artifact["decisions"][0]["status"] == "rejected_or_unavailable"
+    assert "invalid syntax" in artifact["decisions"][0]["detail"]
+    assert not any("if :" in source for source in calls)

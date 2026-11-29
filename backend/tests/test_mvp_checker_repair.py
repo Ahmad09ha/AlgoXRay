@@ -83,3 +83,44 @@ def test_repair_cancel_preserves_scope():
     cancel=threading.Event();cancel.set()
     r=verify_repair(P,"bad","primary",C,run=fake,cancel=cancel)
     assert r["status"]=="cancelled" and not r["checks"] and r["executions"]==0
+
+
+def test_prepared_suite_and_repair_accept_distinct_semantic_answers(monkeypatch):
+    from algoxray.v4_preparation import prepare, replay
+    from algoxray.v4_run_report import sha
+
+    image = "sha256:" + "a" * 64
+    package = {**P, "catalog": {"version": 1, "url": "", "reference_language": "python",
+                                "reference_origin": "Original development fixture",
+                                "trust_basis": "development_reference", "visualization": "execution"},
+               "test_plan": {"version": 1, "patterns": {}}}
+    package["controls"] = [{**row, "origin": "independent_calculation"} for row in P["controls"]]
+
+    class Planner:
+        model = "test-double"
+
+        def propose(self, task, data, schema):
+            return {"tool": "targeted_case", "target": "general", "reason": "duplicated valid pairs",
+                    "case": {"n": 4, "k": 5, "a": [0, 5, 1, 4]}}
+
+    calls = []
+    def worker(source, stdin, **options):
+        calls.append(source)
+        result = fake(source, stdin, **options)
+        return {**result, "source_sha256": sha(source), "input_sha256": sha(stdin),
+                "image_id": options["image"], "cleanup_confirmed": True}
+
+    artifact = prepare(package, provider=Planner(), run=worker, image=image)
+    assert artifact["status"] == "completed"
+    checks = [row for row in artifact["tests"] if row["case"] == C]
+    assert checks[0]["expected"] == "1 2"
+    assert fake("alternative", checks[0]["stdin"])["stdout"] == "3 4"
+    calls.clear()
+    result = replay(package, artifact, "alternative", suite="extended", run=worker, image=image)
+    assert result["status"] == "passed_selected_suite"
+    assert calls == ["alternative"] * len(artifact["extended"])
+    monkeypatch.setenv("ALGOXRAY_V4_IMAGE", image)
+    repair = verify_repair(package, "bad", "alternative", C, run=worker, prepared=artifact)
+    assert repair["status"] == "passed_named_tests"
+    assert repair["checks"][0]["expected"] == "1 2"
+    assert repair["checks"][0]["actual"] == "3 4"

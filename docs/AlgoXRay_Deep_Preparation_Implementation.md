@@ -192,3 +192,20 @@ The reviewed logic contract now includes minimum, maximum and membership for a s
 The operator's publication step puts deep preparation first. Existing publications and rollback share the catalog management disclosure. Quick publication with current reviewed tests is available in its own disclosure.
 
 Run `tools/verify_v4_preparation_resume.py --image <pinned-image> --output <new-private-directory>` to verify checkpoint reuse across two fresh API processes. It applies a small worker budget to the first process, restarts with the same private store, then verifies publication and the absence of repeated primary-reference work for saved inputs.
+
+### Tool qualification on CPython 3.12
+
+| Tool and version | Verified observation | Integration decision |
+|---|---|---|
+| [Hypothesis 6.170.17](https://pypi.org/project/hypothesis/6.170.17/) | Checked the pinned dependency and exercised the structured grammar in backend regression. It is used under its [MPL 2.0 notice](https://github.com/HypothesisWorks/hypothesis/blob/master/LICENSE.txt). | Keep as the primary search adapter. Validate generated stdin and materialize cases before publication. |
+| [Z3 4.16.0.0](https://pypi.org/project/z3-solver/4.16.0.0/) | Verified the optional pinned dependency and bounded proposals for supported scalar constraints. | Keep the AST-to-SMT adapter. Execute and verify each stdin proposal independently. |
+| [CrossHair 0.0.111](https://pypi.org/project/crosshair-tool/0.0.111/) | In a temporary environment with both the resolver's Z3 and the project's pinned Z3, a pair of authored typed functions differing at an inclusive boundary produced the same witness `used=0, capacity=0`. [Tool constraints](https://crosshair.readthedocs.io/en/latest/diff_behavior.html) and [source license](https://github.com/pschanely/CrossHair/blob/main/LICENSE) apply. | Candidate for isolated function-level work. The experiment verifies the typed boundary witness, with no qualified full-program adapter. |
+| [Pynguin 0.48.0](https://pypi.org/project/pynguin/0.48.0/) | Generated three tests for those authored functions under seed 2026. Replaying generated tests yielded one pass and two expected failures. Generated inputs included a dictionary and non-integer Python objects outside the typed stdin contract. Pynguin's release declares MIT and marks Python 3.12 support experimental. | Candidate for isolated module search. Generated arguments would need typed projection and revalidation. Assertions reflect observations from the module under test. [Execution behavior](https://pynguin.readthedocs.io/latest/user/quickstart.html). |
+
+The qualification ran only the authored two-function fixture. No new dependency is required for the product. Third-party tool licenses do not establish rights for reference code, test corpora, or candidate solutions.
+
+### Current local release evidence
+
+- At `eb54417`, all six disclosed original problem families prepared and replayed successfully under the pinned Docker worker and local Qwen. Their extended suites detected all twelve authored faults and accepted all six separate correct programs. The exported development corpus passed the mechanical audit on the same engine fingerprint.
+- At `770c1e1`, the restart check retained one validated test from the five-call checkpoint and published nineteen tests after resumption. The browser checks verified publication rollback, the prepared student analysis, an execution table on mobile and prepared-suite repair rechecking. The existing guided-workspace browser test passed all nine journeys.
+- The final backend suite passed 383 tests. A Python wheel built successfully. Review [the current package status](AlgoXRay_Deep_Preparation_AI_Orchestration_Plan_AR.md#جدول-الإنجاز-الحالي) before an independent release.
