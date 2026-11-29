@@ -270,3 +270,14 @@ def test_a_permissive_sentence_is_never_cited_for_a_flag():
     c = compile_ir(permissive, uncited)["compiler"]
     assert "Review uncited or unmatched attribute: e.simple" in c["blockers"]
     assert not any("graph flag cited" in x for x in c["canonicalization"])
+
+
+def test_at_most_one_connection_between_two_vertices_states_simple():
+    # 601A: "at most one railway connecting any two towns".
+    s = ("Input\nThe first line contains n and m (2 ≤ n ≤ 50, 1 ≤ m ≤ 50). Then m lines contain u and v (1 ≤ u, v ≤ n). "
+         "You may assume that there is at most one railway connecting any two towns.\nOutput\nx\n")
+    m = graph_manifest(simple=True)
+    ev = GRAPH_EV + [{"field": "e", "attribute": "simple", "quote": "You may assume that there is at most one railway connecting any two towns."}]
+    checks = review_draft(s, m, ev, [])["checks"]
+    assert any(c["attribute"] == "simple" and c["status"] == "literal_present_requires_semantic_review" for c in checks)
+    assert coverage(s, m, ev)["unmapped"] == []

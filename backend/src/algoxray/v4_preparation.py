@@ -257,6 +257,9 @@ def _case_summary(row):
 # than this share of the worker limit cannot separate a correct solution from
 # a slow one (938D: the correct solution became "inconclusive").
 TIME_HEADROOM = 0.5
+# Worker limits the trusted reference can reach on a generated case: time, and
+# output size (825E: n = 10^5 labels printed for a 31-byte input).
+RESOURCE_LIMITS = ("timeout", "output_limit")
 
 
 def _beyond_headroom(result, seconds):
@@ -595,14 +598,14 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         # Repeat complete oracle (including known controls and alternative reference).
         first = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
         optional = key not in published and key not in mandatory
-        if optional and (first.get("status") == "timeout" or
+        if optional and (first.get("status") in RESOURCE_LIMITS or
                          (first.get("status") == "ok" and _beyond_headroom(first, limits.worker_seconds))):
             time_capacity.append(key)
             return "reference_time_capacity"
         if first.get("status") != "ok":
             raise StopPreparation("oracle_unavailable")
         second = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
-        if optional and (second.get("status") == "timeout" or
+        if optional and (second.get("status") in RESOURCE_LIMITS or
                          (second.get("status") == "ok" and _beyond_headroom(second, limits.worker_seconds))):
             time_capacity.append(key)
             return "reference_time_capacity"

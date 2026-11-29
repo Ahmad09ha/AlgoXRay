@@ -142,6 +142,19 @@ def test_a_generated_case_without_time_headroom_is_capacity(package):
     assert all(int(t["stdin"]) != 100 for t in artifact["tests"])
 
 
+def test_a_generated_case_whose_output_exceeds_the_worker_cap_is_capacity(package):
+    base, _ = worker_for(package)
+    def run(source, stdin, **kwargs):
+        result = base(source, stdin, **kwargs)
+        if source == package["reference"] and int(stdin) == 100:
+            result = {**result, "status": "output_limit", "stdout": ""}
+        return result
+    artifact = prepare(package, provider=Planner(), limits=limits(), run=run, image=IMAGE)
+    assert artifact["stop_reason"] != "oracle_unavailable"
+    assert artifact["quality"]["reference_time_capacity_cases"]
+    assert all(int(t["stdin"]) != 100 for t in artifact["tests"])
+
+
 def test_reference_timeout_on_a_published_example_still_stops(package):
     artifact = prepare(package, provider=Planner(), limits=limits(), run=timing_out(package, -1), image=IMAGE)
     assert artifact["status"] == "partial" and artifact["stop_reason"] == "oracle_unavailable"
