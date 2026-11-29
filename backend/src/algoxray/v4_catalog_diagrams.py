@@ -106,13 +106,41 @@ def validate_diagram(manifest, kind, config):
         raise ValueError("Specify a Python function name for the graph trace")
 
 
-def input_diagram(package, witness):
+def effective_visualization(package):
+    """The configured drawing, or a graph for an edge-list package left on the default.
+
+    "execution" without a visual configuration is what the operator form stores
+    when nothing was chosen, so it is treated as unconfigured. The default comes
+    from the field kind alone (exactly one `edges` field), never from names.
+    Stored packages are not rewritten, so their digests stay the same.
+    """
     meta = package["catalog"]
-    kind = meta["visualization"]
+    kind, config = meta["visualization"], meta.get("visual_config")
+    manifest = package["manifest"]
+    if kind != "execution" or config is not None or type(manifest) is not dict:
+        return kind, config
+    edges = [field["name"] for field in manifest.get("fields", ()) if field.get("kind") == "edges"]
+    if len(edges) != 1:
+        return kind, config
+    return "graph", {"field": edges[0]}
+
+
+def _single_case(package, case):
+    """The one drawable case: the input itself, or the only case of a repeated input."""
+    if "repeat" not in package["manifest"]:
+        return case
+    cases = case.get("cases")
+    return cases[0] if type(cases) is list and len(cases) == 1 and type(cases[0]) is dict else None
+
+
+def input_diagram(package, witness):
+    kind, config = effective_visualization(package)
     if kind not in FIELD_KINDS or not witness or not witness.get("case"):
         return None
-    config = meta["visual_config"]
-    values = witness["case"][config["field"]]
+    case = _single_case(package, witness["case"])
+    if case is None or config["field"] not in case:
+        return None
+    values = case[config["field"]]
     if kind == "array":
         return {"kind": kind, "values": values[:64], "size": len(values)}
     if kind == "grid":
@@ -120,7 +148,7 @@ def input_diagram(package, witness):
     field = next((f for f in package["manifest"]["fields"] if f["name"] == config["field"]), {})
     if field.get("kind") == "edges":
         # Vertices come from the witness's actual n, not the declared maximum.
-        base = field.get("base", 1); n = witness["case"][field["vertices_from"]]
+        base = field.get("base", 1); n = case[field["vertices_from"]]
         if n > 24 or len(values) > 96:
             return {"kind": kind, "size": n, "edge_count": len(values), "too_large": True}
         result = {"kind": kind, "vertices": list(range(base, base + n)), "edges": [[u, v] for u, v, *_ in values],

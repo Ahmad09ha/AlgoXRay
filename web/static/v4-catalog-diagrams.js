@@ -131,7 +131,9 @@ window.CatalogDiagrams = (() => {
       if (diagram.kind === "graph") {
         buildGraph();
         edges.hidden = false;
-        by("diagram-edge-list").textContent = diagram.edges.map(([a, b]) => a + " → " + b).join("\n") || "—";
+        const joiner = diagram.directed === false ? " — " : " → ";
+        by("diagram-edge-list").textContent = diagram.edges.map(([a, b], i) => a + joiner + b +
+          (Array.isArray(diagram.weights) && diagram.weights[i] !== undefined ? " · " + diagram.weights[i] : "")).join("\n") || "—";
       } else if (diagram.kind === "array") {
         const nodes = diagram.values.map((value, index) => {
           const cell = document.createElement("li");

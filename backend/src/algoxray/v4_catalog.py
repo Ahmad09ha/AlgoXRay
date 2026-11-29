@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import FIELD_KINDS, input_diagram, trace_tables, validate_diagram
+from .v4_catalog_diagrams import FIELD_KINDS, effective_visualization, input_diagram, trace_tables, validate_diagram
 from .v4_run_report import sha
 from .codeforces_tags import source_tags
 
@@ -283,7 +283,7 @@ def student_analysis(package, result):
     if report["parameters"].get("ai_requested"):
         public["ai"] = public_explanation(report["parameters"]["model"], result)
     if raw or public.get("partial_observation") or public.get("detail"):
-        public["visualization"] = package["catalog"]["visualization"]
+        public["visualization"] = effective_visualization(package)[0]
         drawn = input_diagram(package, raw or result.get("partial_observation", {}).get("witness") or result.get("detail"))
         if drawn:
             public["diagram"] = drawn
