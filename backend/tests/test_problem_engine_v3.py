@@ -238,3 +238,45 @@ def test_state_dependent_guarantee_outside_input_is_not_silently_weakened():
     assert "state-dependent" in explicit_unsupported(text)
     with pytest.raises(CompileError) as exc:understand(text,None,Sequence([]),attempts=1)
     assert exc.value.code=="unsupported_structure"
+
+
+def dependent_word_statements():
+    return [
+        ("Input\nEach of the first two lines contains a bought string. The strings' lengths range from 1 to 100 inclusive. It is guaranteed that the strings are of the same length and also consist of uppercase and lowercase Latin letters.\nOutput\nPrint comparison.\nExamples\nInput\nab\naB\nOutput\n0",
+         "first","second","ab\naB","a\nbb"),
+        ("Input\nThe first line contains integer n (1 <= n <= 50) - the number of stones on the table.\nThe next line contains string s, which represents the colors of the stones. We'll consider the stones in the row numbered from 1 to n from left to right. Then the i-th character s equals \"R\", if the i-th stone is red, \"G\", if it's green and \"B\", if it's blue.\nOutput\nPrint the answer.\nExamples\nInput\n3\nRRG\nOutput\n1",
+         "n","s","3\nRRG","3\nRG"),
+    ]
+
+def test_dependent_word_grammar_source_and_all_generation_paths():
+    from algoxray.v4_contracts import parse_stdin,serialize,validate_manifest,validate_case,generate,smaller
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    for statement,parent,name,good,bad in dependent_word_statements():
+        ir=source_candidate(statement);assert ir
+        d=understand(statement,None,Sequence([{"output":{"policy":"tokens"},"unresolved":[]}]),attempts=1)
+        assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+        assert not d["constraint_review"]["uncited_attributes"]
+        m=d["manifest"];validate_manifest(m)
+        assert m["fields"][1]["length_from"]==parent
+        example=parse_stdin(m,good)
+        with pytest.raises(ValueError,match="Dependent word length"):parse_stdin(m,bad)
+        cases=[*generate(m,2026,12),*hypothesis_cases(m,3,10),
+            *[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")],*smaller(m,example)]
+        pkg={"manifest":m,"reference":"s=input()\nprint(len(s)<10)\n"}
+        cases.extend(p["case"] for p in word_boundary_cases(pkg,2026))
+        for c in cases:
+            validate_case(m,c)
+            expected=len(c[parent]) if type(c[parent]) is str else c[parent]
+            assert len(c[name])==expected
+            assert parse_stdin(m,serialize(m,c))==c
+        assert any(len(c[name])<len(example[name]) for c in smaller(m,example))
+        assert any(len(c[name])==m["fields"][1]["max"] for c in cases)
+        for update in ({"length_from":name},{"length_from":"unknown"},{"min":0}):
+            wrong=copy.deepcopy(m);wrong["fields"][1].update(update)
+            with pytest.raises(ValueError):validate_manifest(wrong)
+    # Do not erase constraints in an unknown source variant.
+    text=dependent_word_statements()[0][0].replace("Latin letters.","Latin letters. The strings contain distinct letters.")
+    from algoxray.problem_engine_source import explicit_unsupported
+    assert explicit_unsupported(text)

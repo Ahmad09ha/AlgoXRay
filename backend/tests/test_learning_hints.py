@@ -31,9 +31,11 @@ def test_tutor_rejects_unknown_anchor():
     class Bad(Planner):
         def propose(self,*args):
             p=super().propose(*args);p["hypotheses"][0]["event_ids"]=["invented"];return p
-    r=tutor(data(),Bad(),lambda source:1/0)
+    r=tutor(data(),Bad(),lambda source:{"status":"no_witness_found"})
     assert r["status"]=="unavailable_or_invalid" and r["attempts"]==2
-    assert not r["experiments"]
+    assert len(r["experiments"])==1 and r["experiments"][0]["selected_by"]=="deterministic_recovery"
+    assert r["experiments"][0]["status"]=="inconclusive"
+    assert not any(h["authority"]=="witness_verified" for h in r["learning_hints"])
 def test_evidence_for_loop_omissions_and_no_verdict_on_success():
     d=data();d["student_source"]="for i in range(n-1):\n    print(a[i])"
     d["witness"]["trace"]["events"][0].update(line=1,locals={"i":0,"n":2,"a":[1,2]})
@@ -146,3 +148,50 @@ def test_state_requires_real_snapshot_and_rejects_unrelated_output_or_assignment
     assert initialization_candidate(d,ev) is None
     d=accumulator_data();d["student_source"]=d["student_source"].replace("    ans -= 1","    ans = 1")
     assert initialization_candidate(d,d["witness"]["trace"]["events"]) is None
+
+
+def test_conditional_expression_boundary_and_recovery_with_offline_model():
+    from algoxray.v4_provider import ProviderError
+    d=data();d["student_source"]="s=input()\nprint(s if len(s)<10 else s[0]+str(len(s)-2)+s[-1])\n"
+    d["witness"]["trace"]["events"]=[{"event_id":"E1","kind":"line","frame_id":"F","line":2,"locals":{"s":"abcdefghij"}}]
+    class Offline:
+        def propose(self,*args):raise ProviderError("local_model_unavailable")
+    def probe(source):
+        assert "len(s) <= 10" in source
+        return {"status":"no_witness_found","witness":{"stdin":d["witness"]["stdin"],"judgment":{"status":"accepted"}}}
+    r=tutor(d,Offline(),probe)
+    assert r["status"]!="ok" and r["recovery"]["line"]==2
+    assert r["learning_hints"][-1]["authority"]=="witness_verified"
+    assert r["learning_hints"][-1]["line"]==2
+
+def test_no_arbitrary_offset_for_wrong_accumulator_logic():
+    from algoxray.learning_hints import initialization_candidate
+    d=accumulator_data();d["problem"]["statement"]="Count rows with at least two ones."
+    assert initialization_candidate(d,d["witness"]["trace"]["events"]) is None
+    assert not any(x["family"]=="initialization" for x in candidate_pool(d["student_source"],[]).values())
+    assert not any(x["family"]=="literal" and x["line"]==2 for x in candidate_pool(d["student_source"],[]).values())
+
+def test_arithmetic_rounding_and_grouped_candidate():
+    from algoxray.learning_recovery import arithmetic_candidates,stated_initial_value
+    def event(line,**env):return {"kind":"line","line":line,"locals":env}
+    assert stated_initial_value("The initial value of x is 0.",0)
+    for text in ("Initially x is 0.5.","Initially x is 0 or 1.","Initially x is 0. Initially y is 1."):
+        assert not stated_initial_value(text,0)
+    candidates=arithmetic_candidates("print(x//5)\n",[event(1,x=6)])
+    assert len(candidates)==1 and "(x + 5 - 1) // 5" in candidates[0]["source"]
+    assert not arithmetic_candidates("print(x//5)\n",[event(1,x=10)])
+    assert not arithmetic_candidates("print(f()//5)\n",[event(1)])
+    candidates=arithmetic_candidates("print((n//a+1)*(m//a+1))\n",[event(1,n=4,m=4,a=2)])
+    assert [c["edit_count"] for c in candidates]==[2,1,1]
+
+def test_recovery_budget_and_exact_witness():
+    from algoxray.learning_recovery import recover
+    events=[{"kind":"line","line":2}]
+    pool={str(i):{"id":str(i),"line":2,"change":"test","family":"comparison"} for i in range(5)}
+    history=[]
+    assert recover(pool,events,history,lambda c:"witness_still_fails") is None
+    assert len(history)==3
+    history=[]
+    assert recover(pool,events,history,lambda c:"inconclusive") is None
+    assert len(history)==1
+    assert recover(pool,events,history,lambda c:1/0) is None

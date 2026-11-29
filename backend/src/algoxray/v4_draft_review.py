@@ -7,6 +7,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: scalar relations and their direction.",
     "Manual semantic review: list ordering and uniqueness.",
     "Manual semantic review: exhaustive text choices.",
+    "Manual semantic review: dependent word lengths.",
 )
 
 def literal_numbers(quote):
@@ -170,6 +171,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         value=fields[field][attr];found=quote in statement
         if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
             literal=True
+        elif attr=="length_from" and fields[field]["kind"]=="word" and found:
+            literal=str(value) in quote or (len(fields)==2 and fields.get(value,{}).get("kind")=="word"
+                and re.fullmatch(r"the strings are of the same length",quote,re.I) is not None)
+        elif attr=="alphabet" and fields[field]["kind"]=="word" and found and re.fullmatch(r'Then the i-th character [A-Za-z_]\w* equals "[A-Za-z]", if the i-th [A-Za-z ]+ is [A-Za-z]+, "[A-Za-z]", if it\'s [A-Za-z]+ and "[A-Za-z]", if it\'s [A-Za-z]+\.',quote):
+            literal=set(re.findall(r'"([A-Za-z])"',quote))==set(value)
         elif attr=="choices":
             parsed=explicit_token_choices(quote)
             literal=found and parsed is not None and sorted(value)==parsed
@@ -185,6 +191,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
+        if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
@@ -225,6 +232,7 @@ def field_schema(version=1):
             variants.append(variant("matrix",{rows:{"type":"string"} if rows.endswith("_from") else {"type":"integer","minimum":1,"maximum":32},
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
     if version==2:
+        variants.append(variant("word",{"alphabet":{"type":"string"},"length_from":{"type":"string"}}))
         for variant in variants:
             if variant["properties"]["kind"].get("const")=="ints":
                 variant["properties"].update(sorted={"type":"boolean"}, descending={"type":"boolean"}, unique={"type":"boolean"},

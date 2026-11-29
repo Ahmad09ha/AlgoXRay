@@ -3,7 +3,7 @@ import random
 
 from .v4_contracts import dimension, parse_stdin, serialize
 from .v4_run_report import sha
-from .v4_spec_v2 import bounds, element_bounds
+from .v4_spec_v2 import bounds, element_bounds, word_bounds
 
 
 VERSION = 1
@@ -103,7 +103,7 @@ def construct(manifest, seed, level, patterns=None):
             if kind == "int":
                 value = _position(*bounds(manifest, field, case), level, rng)
             elif kind == "word":
-                size = _position(lo, hi, level, rng)
+                size = _position(*word_bounds(field,case), level, rng)
                 from .v4_contracts import word_value
                 if "choices" in field:
                     choices=sorted(field["choices"],key=lambda v:(len(v),v))

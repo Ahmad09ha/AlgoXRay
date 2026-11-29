@@ -22,6 +22,7 @@ from .v4_catalog_diagrams import diagram_choices
 from .v4_preparation import mutation_candidates
 from .v4_dataflow import evaluate
 from .v4_run_report import sha
+from .learning_recovery import arithmetic_candidates,rank_candidates,recover,stated_initial_value,MAX_PROBES
 
 CATEGORIES=("boundary","loop","index","calculation","state","condition","algorithm","exception","other")
 OPS={ast.Lt:"<",ast.LtE:"<=",ast.Gt:">",ast.GtE:">="}
@@ -78,7 +79,7 @@ def initialization_candidate(data,events):
         old=init.value.value;new=old+b-a
         if after is None or final is None or type(after["locals"].get(name)) is not int or after["locals"][name]!=old:return None
         if type(final["locals"].get(name)) is not int or final["locals"][name]!=a:return None
-        if abs(new)>10**9:return None
+        if abs(new)>10**9 or not stated_initial_value(data.get('problem',{}).get('statement',''),new):return None
         changed=deepcopy(tree);target=changed.body[tree.body.index(init)];target.value=ast.Constant(value=new)
         source=ast.unparse(ast.fix_missing_locations(changed))+"\n"
         compile(source,"<initial-state-probe>","exec")
@@ -185,7 +186,7 @@ def evidence(data):
                          (isinstance(n,ast.alias) and (n.asname or n.name.split(".")[0])=="len")
                          for n in ast.walk(tree))
         for node in ast.walk(tree):
-            if not isinstance(node,(ast.If,ast.While)):continue
+            if not isinstance(node,(ast.If,ast.While,ast.IfExp)):continue
             test=node.test
             if not isinstance(test,ast.Compare) or len(test.ops)!=1 or type(test.ops[0]) not in OPS:continue
             rhs=test.comparators[0]
@@ -206,12 +207,11 @@ def evidence(data):
                 if type(value) is not int or value!=rhs.value:continue
                 op=OPS[type(test.ops[0])]
                 nxt=next((n for n in events[events.index(e)+1:] if n.get("frame_id")==e.get("frame_id")),None)
-                if nxt is None:continue
-                boundaries.append((relevant,e,description,op,ast.unparse(test),rhs.value,nxt["line"]))
+                boundaries.append((relevant,e,description,op,ast.unparse(test),rhs.value,nxt["line"] if nxt else None))
     if boundaries:
         _,e,desc,op,expr,value,nxt=max(boundaries,key=lambda b:b[0])
         result.extend([hint(2,"في التتبع: "+desc+"؛ هذه حالة مساواة مع الحد "+str(value)+".",event=e),
-                       hint(3,"راجع الشرط "+expr+" في السطر "+str(e["line"])+"؛ السطر التالي المرصود "+str(nxt)+". هل يجب شمول المساواة أم استبعادها؟",event=e)])
+                       hint(3,"راجع الشرط "+expr+" في السطر "+str(e["line"])+("؛ السطر التالي المرصود "+str(nxt) if nxt is not None else "")+". هل يجب شمول المساواة أم استبعادها؟",event=e)])
         return result,events
     for row in loc.get("loop_bounds",[]):
         e=next((by_id[x] for x in row.get("event_ids",[]) if x in by_id),None)
@@ -229,11 +229,17 @@ def evidence(data):
         if 1<=e["line"]<=len(lines):result.append(hint(3,"راجع السطر "+str(e["line"])+": "+short(lines[e["line"]-1].strip())+"؛ كيف يساهم في حساب الخرج؟",event=e,authority="candidate"))
     return result,events
 
-def candidate_pool(source, observations, state=None):
+def candidate_pool(source, observations, state=None, events=()):
     try:
-        priority={h.get("line") for h in observations if h.get("line")}
-        items=mutation_candidates(source,32)
-        items.sort(key=lambda m:(m["line"] not in priority,m["family"] not in ("comparison","loop_bound","index","arithmetic")))
+        items=rank_candidates(arithmetic_candidates(source,events)+mutation_candidates(source,48),events,observations)
+        # An arbitrary accumulator offset can mask a wrong update. Only allow
+        # initialization changes through the source-backed state experiment.
+        tree=ast.parse(source)
+        updated={n.target.id for n in ast.walk(tree) if isinstance(n,ast.AugAssign) and isinstance(n.target,ast.Name)}
+        init_lines={n.lineno for n in ast.walk(tree) if isinstance(n,ast.Assign) and
+                    any(isinstance(t,ast.Name) and t.id in updated for t in n.targets)}
+        items=[m for m in items if m["family"]!="initialization" and
+               not (m["family"]=="literal" and m["line"] in init_lines)]
         if state is not None:items=[state]+[m for m in items if m["id"]!=state["id"]]
         return {f"edit{i+1}":m for i,m in enumerate(items[:12])}
     except (ValueError,SyntaxError,RecursionError,TypeError):return {}
@@ -290,7 +296,7 @@ def tutor(data,provider,probe):
     observations,events=evidence(data)
     result={"status":"unavailable_or_invalid","suggestions":[],"learning_hints":observations,"attempts":0,"experiments":[]}
     if not events:return result
-    source=data["student_source"];state=initialization_candidate(data,events);pool=candidate_pool(source,observations,state)
+    source=data["student_source"];state=initialization_candidate(data,events);pool=candidate_pool(source,observations,state,events)
     state_outcome=None
     if state is not None:
         state_outcome=experiment_outcome(data,probe,state)
@@ -323,7 +329,7 @@ def tutor(data,provider,probe):
         result["learning_hints"]=observations+[hint(4,"فرضية الموديل (ليست سبباً مثبتاً): "+h["text"]+" — القيم المطابقة للتتبع: "+verified_values+".",event=anchor,authority="model_hypothesis"),
             hint(5,"لم يثبت المحرك تعديلاً يصلح الشاهد تلقائياً. راجع الفرضية وعدّل الحل ثم استخدم إعادة التحقق.",authority="unverified")]
         candidate=pool.get(proposal["candidate_id"])
-        if candidate is not None and candidate["line"]==h["line"] and candidate["id"] not in {r["candidate_sha256"] for r in result["experiments"]}:
+        if candidate is not None and candidate["line"]==h["line"] and len(result["experiments"])<MAX_PROBES and candidate["id"] not in {r["candidate_sha256"] for r in result["experiments"]}:
             outcome=experiment_outcome(data,probe,candidate)
             result["experiments"].append({"line":candidate["line"],"change":candidate["change"],"candidate_sha256":candidate["id"],"status":outcome})
             if outcome=="witness_passed":
@@ -339,7 +345,26 @@ def tutor(data,provider,probe):
                 return result
             feedback=["The selected deterministic edit did not resolve the witness: "+outcome+". Reconsider the cause; do not repeat this edit."]
             if attempt==0:continue
-        return result
+        break
+    w=data.get("witness",{})
+    if (w.get("student",{}).get("status")=="ok" and w.get("judgment",{}).get("status")=="rejected"
+        and not w.get("judgment",{}).get("reference_output_is_example")):
+        candidate=recover(pool,events,result["experiments"],lambda c:experiment_outcome(data,probe,c))
+        if candidate is not None:
+            anchor=next(e for e in events if e["line"]==candidate["line"])
+            before=ast.unparse(ast.parse(source)).splitlines()
+            after=candidate["source"].splitlines()
+            diff=list(difflib.unified_diff(before,after,n=0,lineterm=""))
+            removed=[x[1:].strip() for x in diff if x.startswith("-") and not x.startswith("---")]
+            added=[x[1:].strip() for x in diff if x.startswith("+") and not x.startswith("+++")]
+            vals=[f"{k} = {short(v,55)}" for k,v in anchor["locals"].items() if type(v) in (int,str,bool,list)][:4]
+            result["recovery"]={"status":"witness_passed","line":candidate["line"],"selected_by":"deterministic_recovery"}
+            result["learning_hints"]=[observations[0],
+                hint(2,"قيم مرصودة قبل تنفيذ موضع التجربة: "+("؛ ".join(vals) or "لا توجد قيم بسيطة مسجلة.")+".",event=anchor),
+                hint(3,"راجع الحساب أو الشرط في السطر "+str(candidate["line"])+" الذي اختبره المحرك.",event=anchor,authority="candidate"),
+                hint(4,"وجد المحرك تجربة تعديل نجحت على شاهد الفشل؛ هذا لا يثبت أن الموضع هو السبب الوحيد.",event=anchor,authority="witness_verified"),
+                hint(5,"أصبح شاهد الفشل مقبولاً بعد التعديل المقترح. أعد فحص بقية الاختبارات قبل اعتماده.",event=anchor,authority="witness_verified",
+                     before=short(" / ".join(removed),400),after=short(" / ".join(added),400))]
     return result
 
 def router_for_learning(base_router,require_loopback):

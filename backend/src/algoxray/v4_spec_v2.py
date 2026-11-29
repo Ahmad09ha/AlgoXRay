@@ -13,7 +13,7 @@ OPS={"le","lt","ge","gt","eq"}
 
 def legacy_body(m):
     return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS} for f in m["fields"]]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k=="length_from")} for f in m["fields"]]}
 
 def bounds(m,f,values):
     low,high=f["min"],f["max"]
@@ -23,6 +23,24 @@ def bounds(m,f,values):
         if op in ("le","lt","eq"):low=max(low,x+(op=="lt"))
         if op in ("ge","gt","eq"):high=min(high,x-(op=="gt"))
     return low,high
+
+def word_bounds(field,values):
+    """A word may depend on an earlier scalar or word's exact length."""
+    if "length_from" not in field:return field["min"],field["max"]
+    v=values[field["length_from"]]
+    n=len(v) if type(v) is str else v
+    return n,n
+
+def reflow_words(fields,case):
+    """Synchronize only deterministic transformations, never raw model inputs."""
+    case=dict(case)
+    for f in fields:
+        if f["kind"]=="word" and "length_from" in f:
+            n,_=word_bounds(f,case)
+            if not f["min"]<=n<=f["max"]:raise ValueError("Dependent word length out of range")
+            old=case[f["name"]]
+            case[f["name"]]=old[:n]+f["alphabet"][0]*max(0,n-len(old))
+    return case
 
 def element_bounds(field, values):
     low, high = field["min"], field["max"]
@@ -47,6 +65,13 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
+        if f["kind"]=="word" and "length_from" in f:
+            name=f["length_from"]
+            src=prior.get(name) if type(name) is str else None
+            if not src or src["kind"] not in ("int","word") or "alphabet" not in f:
+                raise ValueError("Dependent word length requires an earlier integer or word and an alphabet")
+            if (low,high)!=(src["min"],src["max"]):
+                raise ValueError("Dependent word length bounds must equal the source domain")
         for key in ELEMENT_BOUNDS:
             if key not in f:
                 continue
@@ -125,6 +150,9 @@ def validate_body(m,c):
             if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+f["name"])
             if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+f["name"])
             if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+f["name"])
+        if f["kind"]=="word" and "length_from" in f:
+            lo,hi=word_bounds(f,c)
+            if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
         if f["kind"]=="int":
             lo,hi=bounds(m,f,c)
             if not lo<=v<=hi:raise ValueError("Scalar relation violated: "+f["name"])
@@ -160,7 +188,7 @@ def generate(m,seed,count):
             if kind=="int":v=number(*bounds(m,f,c),i)
             elif kind=="word":
                 from .v4_contracts import word_value
-                v=word_value(f,rng,number(lo,hi,i))
+                v=word_value(f,rng,number(*word_bounds(f,c),i))
             elif kind=="matrix":
                 v=[[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
             else:
@@ -189,7 +217,9 @@ def strategy(m):
         for f in m["fields"]:
             lo,hi=f["min"],f["max"];kind=f["kind"];numbers=st.integers(lo,hi)
             if kind=="int":v=draw(st.integers(*bounds(m,f,c)))
-            elif kind=="word":v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
+            elif kind=="word":
+                lo,hi=word_bounds(f,c)
+                v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
             elif kind=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
                 v=draw(st.lists(st.lists(numbers,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
@@ -251,7 +281,7 @@ def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
+                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],

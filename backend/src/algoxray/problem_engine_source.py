@@ -152,6 +152,31 @@ def bounded_word_candidate(statement,base):
         {"field":"s","attribute":"max","quote":m[2]},
         {"field":"s","attribute":"alphabet","quote":"lowercase "+m[1]+" letters"}]
 
+def dependent_words_candidate(statement,base):
+    section=input_section(statement)
+    pair=re.fullmatch(r"Each of the first two lines contains a bought string\. The strings' lengths range from (\d+) to (\d+) inclusive\. It is guaranteed that (the strings are of the same length) and also consist of (uppercase and lowercase Latin letters)\.",section)
+    if pair:
+        lo,hi=int(pair[1]),int(pair[2])
+        if not 1<=lo<=hi<=100:return None
+        fields=[{"name":name,"kind":"word","min":lo,"max":hi,"alphabet":string.ascii_letters} for name in ("first","second")]
+        fields[1]["length_from"]="first"
+        evidence=[{"field":f["name"],"attribute":a,"quote":q} for f in fields for a,q in (("min",pair[1]),("max",pair[2]),("alphabet",pair[4]))]
+        evidence.append({"field":"second","attribute":"length_from","quote":pair[3]})
+        return {**base,"fields":fields,"lines":[["first"],["second"]]},evidence
+    indexed=re.fullmatch(r'The first line contains integer ('+_ID+r') \(([^()]+)\) \s*[\u2014\u2013-]\s*the number of ([A-Za-z]+)s on the table\.\nThe next line contains string ('+_ID+r'), which represents the colors of the \3s\. (We\'ll consider the \3s in the row numbered from 1 to \1 from left to right\.) (Then the i-th character \4 equals "([A-Za-z])", if the i-th \3 is [A-Za-z]+, "([A-Za-z])", if it\'s [A-Za-z]+ and "([A-Za-z])", if it\'s [A-Za-z]+\.)',section)
+    if not indexed:return None
+    n,bound,_,name,length_quote,alphabet_quote,a,b,c=indexed.groups()
+    if n==name or len({a,b,c})!=3:return None
+    parsed=chain_fields(bound,[n])
+    if not parsed:return None
+    fields,relations=parsed
+    count=fields[0]
+    if not 1<=count["min"]<=count["max"]<=100:return None
+    f={"name":name.lower(),"kind":"word","min":count["min"],"max":count["max"],"alphabet":a+b+c,"length_from":n.lower()}
+    evidence=[{"field":x["name"],"attribute":k,"quote":bound} for x in (count,f) for k in ("min","max")]
+    evidence.extend([{"field":f["name"],"attribute":"alphabet","quote":alphabet_quote},{"field":f["name"],"attribute":"length_from","quote":length_quote}])
+    return {**base,"fields":[count,f],"lines":[[count["name"]],[f["name"]]]},evidence
+
 def explicit_unsupported(statement):
     """Known unrepresentable source constructs; never erase a detected constraint."""
     s=input_section(statement)
@@ -162,11 +187,11 @@ def explicit_unsupported(statement):
         return "Positive-result guarantee after repeated operations requires a cross-field state-dependent predicate"
     if re.search(r"10\s*\^\s*\(?18\)?",s) and re.search(r"\binteger\b",s,re.I):
         return "Integer domain exceeds the exact numeric capacity of the current parser and UI"
-    if re.search(r"\bThe next line contains string\b",s,re.I) and re.search(r"\bi-th character\b",s,re.I):
+    if re.search(r"\bThe next line contains string\b",s,re.I) and re.search(r"\bi-th character\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "String length depends on a preceding scalar; dependent word length is not supported"
     if re.search(r"\bnumber of people who exit at a given stop\b",s,re.I):
         return "Cumulative state and final-state constraints require a cross-row grammar"
-    if re.search(r"\bstrings are of the same length\b",s,re.I):
+    if re.search(r"\bstrings are of the same length\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "Equal length of separate string fields requires a dependent word-length grammar"
     if re.search(r"\bmatrix consists of \d+ zeroes and a single number one\b",s,re.I):
         return "Exact matrix value cardinality requires a global matrix constraint"

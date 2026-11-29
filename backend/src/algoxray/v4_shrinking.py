@@ -40,7 +40,7 @@ def numeric_values(value, low, high):
             yield v
 
 def candidates(manifest, case):
-    from .v4_spec_v2 import bounds, element_bounds
+    from .v4_spec_v2 import bounds, element_bounds, reflow_words
 
     validate_case(manifest, case)
     fields = manifest["fields"]
@@ -73,7 +73,7 @@ def candidates(manifest, case):
                 return seq[:start] + seq[stop:]
             for f in dependents:
                 v = case[f["name"]]
-                if f["kind"] == "ints":
+                if f["kind"] in ("ints","word"):
                     v = cut(v)
                 else:
                     if f.get("rows_from") == name:
@@ -81,6 +81,8 @@ def candidates(manifest, case):
                     if f.get("cols_from") == name:
                         v = [cut(row) for row in v]
                 d[f["name"]] = v
+            try:d=reflow_words(fields,d)
+            except ValueError:continue
             candidate = valid(d)
             if candidate is not None:
                 yield candidate
@@ -128,7 +130,9 @@ def candidates(manifest, case):
                             yield v[:i]+[y]+v[i+1:]
             options = arrays()
         for x in options:
-            candidate = valid({**case,name:x})
+            try:d=reflow_words(fields,{**case,name:x})
+            except ValueError:continue
+            candidate = valid(d)
             if candidate is not None:
                 yield candidate
 

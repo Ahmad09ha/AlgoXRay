@@ -6,7 +6,7 @@ existing reviewed oracle runs it. No algorithm classification is assumed.
 import ast
 import random
 from .v4_contracts import parse_stdin, serialize
-from .v4_spec_v2 import element_bounds
+from .v4_spec_v2 import element_bounds, reflow_words
 from .v4_test_plan import construct
 
 def supported(package):
@@ -149,6 +149,18 @@ def word_boundary_cases(package, seed, *, max_cases=4):
         sizes=sizes[:24]
         def word(n):
             return "".join(rng.choice(alphabet) for _ in range(n))
+        def resized(base,n):
+            by_name={x["name"]:x for x in m["fields"]}
+            root=f
+            while "length_from" in root:root=by_name[root["length_from"]]
+            name_root=root["name"]
+            if root["kind"]=="int":base={**base,name_root:n}
+            elif root["kind"]=="word" and "alphabet" in root:
+                base={**base,name_root:"".join(rng.choice(root["alphabet"]) for _ in range(n))}
+            elif name_root!=name:return base
+            base[name]=word(n)
+            try:return reflow_words(m["fields"],base)
+            except ValueError:return base
         if "repeat" in m:
             low,high=m["repeat"]["min"],m["repeat"]["max"]
             for offset in range(0,len(sizes),high):
@@ -156,11 +168,11 @@ def word_boundary_cases(package, seed, *, max_cases=4):
                 if not group:continue
                 while len(group)<low:group.append(group[-1])
                 base=construct(m,rng.getrandbits(32),"minimum")["cases"][0]
-                offer({"t":len(group),"cases":[{**base,name:word(n)} for n in group]},name)
+                offer({"t":len(group),"cases":[resized(dict(base),n) for n in group]},name)
                 if len(output)>=max_cases:return output
         else:
             for n in sizes:
                 base=construct(m,rng.getrandbits(32),"minimum")
-                offer({**base,name:word(n)},name)
+                offer(resized(base,n),name)
                 if len(output)>=max_cases:return output
     return output
