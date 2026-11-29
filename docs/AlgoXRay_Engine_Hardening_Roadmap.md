@@ -74,3 +74,101 @@ deployed and observed; CE-02 remains open. No claim that the first engine,
 all 40 problems, or the research benchmark is complete. Next work begins
 with a compositional domain compiler and integration contract, not with
 a new problem-specific recognition rule.
+
+## CE-02a — composed integer-domain compiler and first legacy migration
+
+Implemented on top of CE-01:
+- v4_domain_grammar.py compiles a closed, immutable tree of ordered line
+  records and counted repeats. Names have lexical prefix scope: child
+  records may refer to earlier ancestor values; local values cannot leak
+  to siblings or later enclosing records. Native fields admit exact
+  disjoint integer interval unions, fixed/dependent lists, upper bounds
+  referring to earlier scalar values or cached list sums, and constructive
+  nonnegative list sum ceilings. Each admitted prefix has a legal extension.
+- One traversal handles decode, concrete validation, canonical encoding,
+  generation and explicitly bounded shrink repair. Five generation levels
+  choose only legal values. Native Hypothesis uses bounded seed-based
+  construction, not full native Hypothesis shrink. The compiler enforces
+  2 MiB wire, 250000 primitive items, 150000 repeated records, 150000
+  list items, 128 nodes, and bounded depth, before allocating cases.
+  Conservative admission may reject feasible correlated domains; there
+  is no arbitrary predicate execution, silent clipping or guessed bounds.
+- v4_domain_codec.py is shared with the legacy parser. v4_domain_adapter.py
+  projects only the exact simple V2 integer/scalar/counted-list subset into
+  the composed runtime for parsing, validation, and encoding. Other existing
+  semantics retain their established implementation; unsupported projection
+  never drops attributes. No public schema/version, persisted case format,
+  source review, seed policy, or package identity was changed. Empty list
+  slots in multi-field lines retain exact legacy serialization.
+- Inventory: 11 of 45 stored/staged manifest instances use this projection
+  (four stored copies, seven staged copies); these are not 11 independent
+  published problems. CE-01 differential: 537 exact case/wire fingerprints
+  across 48 manifest instances remain unchanged.
+- 17 new regression tests passed, including exhaustive independent finite
+  aggregate-domain enumeration, nested lexical scope, structural/size
+  rejection, union gaps, immutable snapshots, bounded shrinking, and
+  differential old/new encoding and validity including empty list slots.
+  Final backend suite 479 passed (one pre-existing Starlette warning),
+  wheel build succeeded.
+
+Source-reviewed internal development fixtures (not automatic authoring):
+| ID | Exact input domain supported internally | Max input bytes | Max output bytes | Docker min/max/varied |
+|---|---|---:|---:|---|
+| 230A | header s,n then n pairs | 12011 | 3 | matched |
+| 427A | n event values in {-1} union [1,10] | 300007 | 2 | matched |
+| 474B | n and m up to 100000, sum(a)<=1000000, q<=sum(a) | 1002716 | 700000 | matched |
+| 706B | n prices and q independent rows, n,q up to 100000 | 1800014 | 700000 | matched |
+
+All four source fixtures preserve exact bounds, passed all five generation
+levels, three additional varied cases each, seven published examples and
+16 invalid-input probes. Twelve real pinned Docker reference executions
+matched an independent calculation and confirmed cleanup. Development
+references are authored Python code, not verified Accepted submissions.
+Native grammar shrinking was tested independently; no full preparation
+suite or automatic model review is claimed for these four new domains.
+Reproduction: tools/verify_v4_composed_grammar_live.py, the differential
+tool, test_v4_domain_grammar.py. Private evidence in results/composed-final-live,
+composed-final-differential.json, composed-final-full.log,
+composed-migration-inventory.json. The initial internal validation test
+caught a missing case argument and the implementation was fixed before
+the successful final runs; an empty-list wire-format edge was also fixed.
+
+### CE-02b integration boundary (open)
+
+The next work is native grammar admission and downstream adapters, not a
+second problem-specific engine. The four newly representable domains
+remain unavailable to ordinary authoring/publication. Existing V1/V2
+remain authoritative for their full feature set, and native words,
+matrices, scalar relations, graph/tree/permutation/set constraints,
+additional aggregate families and browser projection remain open.
+
+Consumer audit of the current source found direct flat-manifest consumers
+in problem_engine_v3/source, v4_contracts/spec_v2, v4_draft_review/guidance,
+v4_test_plan, v4_preparation and its jobs/quality/structured/symbolic/
+properties/knowledge modules, v4_shrinking, v4_observation, v4_catalog,
+v4_checker, v4_package_audit, v4_block_complexity and v4_catalog_diagrams.
+Do not activate a native public manifest merely because parsing works.
+Introduce a common domain capability interface with explicit native
+operations and failure/unsupported states, then a versioned native
+envelope and lossless review/provenance projection. Integrate source
+evidence, structured/model proposals, coverage, shrinking, case identity,
+safe size summaries, checker, catalog and actual browser/author/student
+journeys. Existing proof and shape capabilities should be adapted into
+the new tree instead of independently reimplemented. Keep unsupported
+model/symbolic/diagram operations explicit rather than falling back to
+fabricated flat fields. Require complete candidate preparation, replay,
+and publication gates before exposing a native source package.
+
+CE-02 as a whole is PARTIALLY DELIVERED. Do not advance to a claim of
+completed Constraint Engine or completed 40-problem coverage.
+
+
+### CE-02a migrated source journeys
+
+Real automatic authoring and reduced-budget preparation on 144A and 160A
+both passed after the integer-subset migration. Each retained eight legal
+tests, all six levels, one productive local model step and correct/wrong
+student replay. Both reached the injected faulty line; only 160A had a
+witness-verified fix. 144A had no confirmed wrong-answer mutant, while
+160A had one; reduced-budget pair resolution 8/8 in both. No new
+publication. Reports: results/composed-migrated-live/report.json.

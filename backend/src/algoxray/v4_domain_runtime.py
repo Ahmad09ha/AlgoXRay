@@ -67,6 +67,8 @@ class DomainRuntime:
     def __init__(self,manifest):
         self._manifest=deepcopy(manifest)
         self._base=legacy_body(self._manifest)
+        from .v4_domain_adapter import project_simple_v2
+        self._composed=project_simple_v2(self._manifest)
         self.fields=tuple(self._manifest["fields"])
         self.repeat=self._manifest.get("repeat")
         self.flow=flow_fields(self._manifest)
@@ -109,6 +111,7 @@ class DomainRuntime:
         return c
 
     def validate(self,c):
+        if self._composed is not None:return self._composed.validate(c)
         if self.repeat is None:return self.validate_body(c)
         if type(c) is not dict or set(c)!={"t","cases"} or type(c["t"]) is not int or type(c["cases"]) is not list:
             raise ValueError("Repeated case requires t and cases")
@@ -119,6 +122,7 @@ class DomainRuntime:
         return c
 
     def serialize(self,c):
+        if self._composed is not None:return self._composed.serialize(c)
         from .v4_contracts import _format_body
         from .v4_isolation import MAX_INPUT
         self.validate(c)
