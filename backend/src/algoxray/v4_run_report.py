@@ -10,6 +10,7 @@ STAGES={
     "observe":("validation","student","structure"),
     "codeforces_samples":("validation","import","student","structure","diagnosis"),
     "benchmark":("validation","measurement"),
+    "optimization":("controls","paired_measurement"),
     "repair":("validation","reproduce","regression"),
 }
 class BudgetExhausted(RuntimeError):pass

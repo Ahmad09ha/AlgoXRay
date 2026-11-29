@@ -9,6 +9,8 @@ from .v4_contracts import PackageStore, parse_stdin, validate_package, validate_
 from .v4_engine import review,analyze_package
 from .v4_catalog import Catalog, public_explanation, student_analysis
 from .v4_catalog_diagrams import diagram_choices
+from .v4_block_complexity import analyze_blocks
+from .v4_optimization import compare_performance
 from .v4_provider import DEFAULT_LOCAL_MODEL,OllamaProvider,model_health,ProviderError
 from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
@@ -113,6 +115,11 @@ class CatalogExplanation(BaseModel):
 class CatalogRepair(CatalogRun):
     candidate: str = Field(min_length=1, max_length=32768)
     original_stdin: str | None = Field(default=None, max_length=16384)
+
+class CatalogPerformance(CatalogRun):
+    candidate: str | None = Field(default=None, min_length=1, max_length=32768)
+    size_field: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    sizes: list[int] | None = Field(default=None, min_length=1, max_length=3)
 
 class CatalogPublish(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -220,6 +227,8 @@ def router_for(require_loopback,token):
                                      case=case, generator="catalog", capture_example=True, cancel=cancel,
                                      provider=provider, session_seconds=180, run_id=body.analysis_id)
             public = student_analysis(package, result)
+            if result["status"] != "cancelled":
+                public["complexity"] = analyze_blocks(body.source, package["manifest"])
             witness = result.get("witness")
             if body.defer_ai and body.use_ai and result["status"] == "observed_mismatch" and witness["student"].get("events"):
                 choices = diagram_choices(public.get("diagram"), witness)
@@ -268,6 +277,26 @@ def router_for(require_loopback,token):
                     public[name] = result[name]
             return public
         return catalog_operation(body, request, recheck)
+
+    @router.post("/catalog/performance")
+    def measure_catalog(body: CatalogPerformance, request: Request):
+        from .v4_observation import benchmark_source, generated_size_inputs
+
+        def measure(package, cancel):
+            manifest = package["manifest"]
+            if body.sizes is not None and body.size_field is not None and body.stdin is None:
+                inputs = generated_size_inputs(manifest, body.size_field, body.sizes, body.seed)
+            elif body.stdin is not None and body.sizes is None and body.size_field is None:
+                case = parse_stdin(manifest, body.stdin)
+                inputs = [{"size": None, "case": case, "stdin": serialize(manifest, case)}]
+            else:
+                raise ValueError("Choose the observed input or up to three sizes of a named input field")
+            if body.candidate is not None:
+                return compare_performance(package, body.source, body.candidate, inputs, cancel=cancel, run_id=body.analysis_id)
+            return benchmark_source(body.source, inputs, repeats=3, seconds=2, seed=body.seed,
+                                    package=package, size_field=body.size_field, cancel=cancel, run_id=body.analysis_id)
+
+        return catalog_operation(body, request, measure)
 
     @router.post("/catalog/{analysis_id}/cancel")
     def cancel_catalog(analysis_id: str, request: Request):

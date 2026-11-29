@@ -32,6 +32,7 @@ let problems = [];
 let run = null;
 let current = null;
 let repair = null;
+let performanceReport = null;
 let selectedWitness = null;
 let judgmentWitness = null;
 let shownHints = 0;
@@ -76,7 +77,7 @@ function filterProblems(preferred = by("problem").value) {
 }
 
 function clearResult() {
-  current = repair = selectedWitness = judgmentWitness = null;
+  current = repair = performanceReport = selectedWitness = judgmentWitness = null;
   by("results").hidden = true;
   text("status", "");
   text("recheck-result", "");
@@ -117,7 +118,8 @@ function showProblem() {
 }
 
 function setBusy(busy) {
-  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "graph-example", "candidate", "recheck"]) {
+  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "graph-example", "candidate", "recheck",
+    "performance-measure", "performance-compare", "performance-size-field", "performance-sizes", "performance-candidate"]) {
     by(id).disabled = busy;
   }
   for (const id of ["problem", "analyze", "trace-run"]) by(id).disabled = busy || !by("problem").value;
@@ -229,6 +231,7 @@ function render(data, mode) {
   window.CatalogVariableChart.reset();
   window.CatalogDiagrams.setInput(data.diagram, events);
   showEvent();
+  window.CatalogPerformance.showAnalysis(data, witness, focusTrace);
   showEvidenceLinks(data);
   shownHints = 0;
   showHints();
@@ -526,6 +529,56 @@ async function start(mode, rechecking = false) {
   }
 }
 
+async function measurePerformance(comparing) {
+  if (run || !current?.student_source) return;
+  const candidate = by("performance-candidate").value;
+  const sizeText = by("performance-sizes").value.trim();
+  const field = by("performance-size-field").value.trim();
+  if (comparing && !candidate.trim()) {
+    text("performance-status", "ألصق النسخة المعدّلة أولًا.");
+    by("performance-candidate").focus();
+    return;
+  }
+  const body = {problem_id: current.problem.id, package_key: current.problem.key, source: current.student_source,
+    mode: "trace", analysis_id: crypto.randomUUID().replaceAll("-", "")};
+  if (sizeText) {
+    const entries = sizeText.split(/[,،]/).map(value => value.trim());
+    const sizes = entries.map(Number);
+    if (!field || entries.length > 3 || entries.some((value, index) => !/^\d+$/.test(value) ||
+        !Number.isSafeInteger(sizes[index]) || sizes[index] <= (sizes[index - 1] ?? 0))) {
+      text("performance-status", "اكتب اسم حقل الحجم وحتى ثلاثة أعداد صحيحة موجبة بترتيب تصاعدي.");
+      return;
+    }
+    body.size_field = field;
+    body.sizes = sizes;
+  } else if (selectedWitness?.stdin !== undefined) {
+    body.stdin = selectedWitness.stdin;
+  } else {
+    text("performance-status", "اختر أحجامًا لحقل المدخل أو تتبّع مدخلًا محددًا أولًا.");
+    return;
+  }
+  if (comparing) body.candidate = candidate;
+  run = body.analysis_id;
+  setBusy(true);
+  by("performance-cancel").hidden = false;
+  by("performance-cancel").disabled = false;
+  by("performance-report").hidden = true;
+  performanceReport = null;
+  text("performance-status", comparing ? "عم نتحقّق من الخرج ونقيس النسختين على نفس المدخلات…" : "عم نقيس زمن التشغيل بدون تتبّع…");
+  try {
+    const result = await request("/performance", body);
+    if (result.analysis_id !== run) return;
+    performanceReport = result;
+    window.CatalogPerformance.showMeasurement(result, comparing);
+  } catch (error) {
+    text("performance-status", error.message);
+  } finally {
+    run = null;
+    by("performance-cancel").hidden = true;
+    setBusy(false);
+  }
+}
+
 by("editor").addEventListener("submit", event => { event.preventDefault(); start("search"); });
 by("repair-form").addEventListener("submit", event => { event.preventDefault(); start("trace", true); });
 by("trace-run").addEventListener("click", () => start("trace"));
@@ -601,6 +654,23 @@ by("cancel").addEventListener("click", async () => {
 by("show-original-case").addEventListener("click", () => showJudgmentWitness(current.original_witness, true));
 by("show-reduced-case").addEventListener("click", () => showJudgmentWitness(selectedWitness));
 by("view-trace-map").addEventListener("click", () => focusTrace());
+by("see-performance").addEventListener("click", () => { selectTab("performance"); by("tab-performance").focus(); });
+by("performance-measure").addEventListener("click", () => measurePerformance(false));
+by("performance-compare").addEventListener("click", () => measurePerformance(true));
+by("performance-cancel").addEventListener("click", async () => {
+  if (!run) return;
+  const active = run;
+  by("performance-cancel").disabled = true;
+  try {
+    await request("/" + active + "/cancel", {});
+    if (run === active) text("performance-status", "طلبنا إلغاء القياس…");
+  } catch (error) {
+    if (run === active) {
+      text("performance-status", error.message);
+      by("performance-cancel").disabled = false;
+    }
+  }
+});
 by("step").addEventListener("input", () => { window.CatalogDiagrams.touch(); showEvent(); });
 by("previous-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepDown(); showEvent(); });
 by("next-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepUp(); showEvent(); });
@@ -621,7 +691,8 @@ for (const tab of tabs) {
 }
 by("export").addEventListener("click", () => {
   if (!current) return;
-  const blob = new Blob([JSON.stringify({analysis: current, ...(repair ? {recheck: repair} : {})}, null, 2)], {type: "application/json"});
+  const report = {analysis: current, ...(repair ? {recheck: repair} : {}), ...(performanceReport ? {performance: performanceReport} : {})};
+  const blob = new Blob([JSON.stringify(report, null, 2)], {type: "application/json"});
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "algoxray-" + current.analysis_id + ".json";

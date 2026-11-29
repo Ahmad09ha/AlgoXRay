@@ -6,10 +6,11 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=4">
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=5">
   <script src="/static/v4-catalog-plot.js" defer></script>
   <script src="/static/v4-catalog-diagrams.js" defer></script>
-  <script src="/static/v4-catalog.js?rev=5" defer></script>
+  <script src="/static/v4-catalog-performance.js" defer></script>
+  <script src="/static/v4-catalog.js?rev=6" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -99,11 +100,15 @@
         <h2 id="verdict" tabindex="-1"></h2>
         <p id="run-summary"></p>
       </div>
-      <button type="button" id="export">تنزيل التقرير</button>
+      <div class="result-actions">
+        <button type="button" id="see-performance">زمن التنفيذ</button>
+        <button type="button" id="export">تنزيل التقرير</button>
+      </div>
     </header>
     <div class="catalog-tabs" role="tablist" aria-label="تفاصيل النتيجة">
       <button type="button" id="tab-judgment" role="tab" aria-controls="judgment" aria-selected="true">النتيجة والاختبارات</button>
       <button type="button" id="tab-trace" role="tab" aria-controls="trace" aria-selected="false" tabindex="-1">تتبّع التنفيذ</button>
+      <button type="button" id="tab-performance" role="tab" aria-controls="performance" aria-selected="false" tabindex="-1">الأداء والتعقيد</button>
       <button type="button" id="tab-hints" role="tab" aria-controls="hints" aria-selected="false" tabindex="-1">التلميحات</button>
       <button type="button" id="tab-repair" role="tab" aria-controls="repair" aria-selected="false" tabindex="-1">إعادة التحقق</button>
     </div>
@@ -208,6 +213,53 @@
         <p>هذه الأسطر مرتبطة بأحداث مرصودة. قد يكون السبب عملية حسابية غائبة.</p>
         <ol id="localization-list"></ol>
       </details>
+    </div>
+    <div id="performance" role="tabpanel" aria-labelledby="tab-performance" hidden>
+      <div class="performance-metrics">
+        <div><h3>زمن تشغيل واحد مع التتبّع</h3><strong id="performance-total" dir="ltr">—</strong></div>
+        <div><h3>تقدير تعقيد البرنامج</h3><strong id="performance-complexity" dir="auto">—</strong></div>
+      </div>
+      <p id="performance-scope"></p>
+      <section class="catalog-figure" aria-labelledby="performance-block-title">
+        <h3 id="performance-block-title">زمن البلوكات والتعقيد</h3>
+        <p id="performance-block-empty" hidden>ما في بلوكات قابلة للعرض في هالتشغيل.</p>
+        <div class="catalog-table-scroll">
+          <table id="performance-blocks"><thead><tr><th>البلوك</th><th>المرّات المرصودة</th><th>الزمن التراكمي</th><th>التقدير لكل دخول</th></tr></thead><tbody></tbody></table>
+        </div>
+        <p id="performance-hotspot" hidden></p>
+        <ul id="performance-tips" hidden></ul>
+        <details id="performance-lines" hidden>
+          <summary>الأسطر الأثقل في هالتشغيل</summary>
+          <div class="catalog-table-scroll">
+            <table><thead><tr><th>السطر</th><th>المرّات المرصودة</th><th>زمن السطر داخل التتبّع</th><th>التقدير لكل تنفيذ</th></tr></thead><tbody></tbody></table>
+          </div>
+        </details>
+      </section>
+      <section class="catalog-figure" aria-labelledby="performance-test-title">
+        <h3 id="performance-test-title">قياس فعلي بدون تتبّع</h3>
+        <details>
+          <summary>اختياري: جرّب أحجام مدخل مختلفة</summary>
+          <div class="performance-fields">
+            <label>حقل الحجم <input id="performance-size-field" placeholder="n" dir="ltr" maxlength="31"></label>
+            <label>حتى ثلاثة أحجام من قيود المسألة <input id="performance-sizes" placeholder="10, 100, 1000" dir="ltr" maxlength="60"></label>
+          </div>
+        </details>
+        <button id="performance-measure" type="button">قس زمن الحل الأصلي</button>
+        <details>
+          <summary>قارن نسخة أسرع</summary>
+          <label for="performance-candidate">ألصق النسخة المعدّلة بلغة Python</label>
+          <textarea id="performance-candidate" rows="6" dir="ltr" spellcheck="false"></textarea>
+          <button id="performance-compare" class="primary" type="button">تحقّق وقارن الزمن</button>
+        </details>
+        <p id="performance-status" role="status"></p>
+        <button id="performance-cancel" type="button" hidden>إلغاء القياس</button>
+        <div id="performance-report" hidden>
+          <div class="catalog-table-scroll">
+            <table><thead id="performance-measure-head"></thead><tbody id="performance-measure-body"></tbody></table>
+          </div>
+          <p id="performance-measure-caption"></p>
+        </div>
+      </section>
     </div>
     <div id="hints" role="tabpanel" aria-labelledby="tab-hints" hidden>
       <ol id="hint-list"></ol>

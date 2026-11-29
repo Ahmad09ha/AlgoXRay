@@ -197,6 +197,21 @@
 #diagram-grid table { border-collapse: collapse; }
 #diagram-array:empty, #diagram-grid:empty, #diagram-state:empty { display: none; }
 #diagram-too-large { color: var(--workspace-muted); font-size: .83rem; margin-block: 7px; }
+.result-actions, .performance-fields { display: flex; gap: 8px 12px; flex-wrap: wrap; }
+.performance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.performance-metrics > div { padding: 10px 12px; background: var(--workspace-bg); border: 1px solid var(--workspace-line); border-radius: 7px; }
+.performance-metrics strong { font-size: 1.2rem; display: inline-block; }
+#performance-scope, #performance-hotspot, #performance-measure-caption { color: var(--workspace-muted); font-size: .85rem; margin-block: 8px 0; }
+.catalog-table-scroll { overflow-x: auto; }
+.catalog-table-scroll table { width: 100%; border-collapse: collapse; text-align: start; font-size: .84rem; }
+.catalog-table-scroll th, .catalog-table-scroll td { text-align: start; padding: 7px; border-bottom: 1px solid var(--workspace-line); }
+.catalog-table-scroll th { color: var(--workspace-muted); }
+.catalog-table-scroll td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.catalog-table-scroll td button { font-size: .8rem; padding: 3px 6px; }
+.performance-fields label { min-width: 0; flex: 1 1 11rem; }
+.performance-fields input { display: block; width: 100%; background: var(--workspace-bg); border: 1px solid var(--workspace-line); border-radius: 6px; padding: 6px; }
+#performance-status { margin-block: 8px; }
+#performance-status:empty { display: none; }
 #hint-list { padding-inline-start: 1.5rem; max-width: 70ch; }
 #hint-list li { background: var(--workspace-accent-tint); border-radius: 7px; padding: 10px; margin-bottom: 8px; }
 #hint-list:empty { display: none; }
