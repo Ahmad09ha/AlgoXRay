@@ -349,7 +349,8 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if manifest.get("constraints"):pending.append("Manual semantic review: declarative input guarantees and their source sentences.")
         if any(f["kind"]=="edges" for f in manifest["fields"]):pending.append("Manual semantic review: graph edges, numbering and graph guarantees.")
-        if any("declared_max" in f for f in manifest["fields"]):pending.append("Manual semantic review: tests are generated below the declared size bounds (worker capacity).")
+        if any("declared_max" in f for f in manifest["fields"]) or "declared_max" in (manifest.get("repeat") or {}):
+            pending.append("Manual semantic review: tests are generated below the declared size bounds (worker capacity).")
         if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in manifest["fields"]):
             pending.append("Manual semantic review: element bounds that refer to earlier fields.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")

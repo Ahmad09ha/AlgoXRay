@@ -97,3 +97,26 @@ def test_manifests_that_fit_are_unchanged():
     small["evidence"] = [ev(e["field"], e["attribute"], e["quote"].replace("2 · 10^5", "1000")) for e in small["evidence"]]
     m = compile_ir(CYCLES.replace("2 · 10^5", "1000"), small)["manifest"]
     assert not any("declared_max" in f for f in m["fields"])
+
+
+SHAPES = ("Faces\nInput\nThe first line contains a single integer n (1 \u2264 n \u2264 200 000) \u2014 the number of polyhedrons.\n"
+          "Each of the following n lines contains a string si \u2014 the name of the i-th polyhedron, one of Tetrahedron, Cube, Octahedron.\n"
+          "Output\nPrint one integer.\n")
+
+
+def test_a_repeated_body_beyond_the_case_limit_is_generated_within_it():
+    ir = {"rows": [[{"name": "n", "kind": "int", "min": 1, "max": 200000}],
+                   [{"name": "s", "kind": "word", "min": 1, "max": 15, "choices": ["Tetrahedron", "Cube", "Octahedron"]}]],
+          "output": {"policy": "tokens"},
+          "evidence": [ev("n", "min", "1 \u2264 n \u2264 200 000"), ev("n", "max", "1 \u2264 n \u2264 200 000"),
+                       ev("s", "choices", "one of Tetrahedron, Cube, Octahedron")],
+          "unresolved": []}
+    intake = {"samples": [{"stdin": "3\nCube\nOctahedron\nCube", "stdout": "20"}, {"stdin": "1\nTetrahedron", "stdout": "4"}]}
+    draft = compile_ir(SHAPES, ir, intake)
+    m = draft["manifest"]
+    assert m["repeat"]["declared_max"] == 200000 and m["repeat"]["max"] < 200000
+    notes = " ".join(draft["compiler"]["canonicalization"])
+    assert "repeat" in notes and "generation capped" in notes
+    assert parse_stdin(m, "3\nCube\nOctahedron\nCube\n")["t"] == 3
+    stdin = serialize(m, construct(m, 5, "maximum"))
+    assert len(stdin.encode()) <= MAX_INPUT

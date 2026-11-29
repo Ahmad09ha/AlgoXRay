@@ -119,7 +119,7 @@ def validate_manifest(m):
     if any(f.get("kind")=="edges" for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
         raise ValueError("Lines must list every field exactly once in field order")
     if "repeat" in m:
-        if type(repeat) is not dict or set(repeat)!={"min","max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m):
+        if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=10**15):
             raise ValueError(f"repeat requires min/max within 1..{repeat_capacity(m)}")
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":

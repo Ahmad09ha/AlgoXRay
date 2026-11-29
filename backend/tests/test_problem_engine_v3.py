@@ -57,7 +57,6 @@ INVALID=[
  ("decimal", make_ir([[{"name":"x","kind":"decimal","min":0,"max":1}]]),"unsupported_structure"),
  ("graph", make_ir([[{"name":"g","kind":"graph","min":1,"max":20}]]),"unsupported_structure"),
  ("unknown_predicate", {**make_ir([[integer()]]),"predicate":"exec('print(1)')"},"unsupported_structure"),
- ("repeat_over_budget",make_ir([[integer()]],rep(1,10001)),"execution_capacity_or_domain"),
  ("byte_over_budget",make_ir([[{**ints(length=150000),"max":10**15}]]),"execution_capacity_or_domain"),
  ("impossible_unique",make_ir([[{"name":"v","kind":"ints","min":0,"max":1,"length":3,"unique":True}]]),"invalid_contract"),
 ]
@@ -66,6 +65,16 @@ def test_unsupported_is_not_silently_approximated(name,ir,code):
     before=copy.deepcopy(ir)
     with pytest.raises(CompileError) as error:compile_ir("Synthetic "+name,ir)
     assert error.value.code==code
+    assert ir==before
+
+def test_repeat_over_the_case_limit_is_capped_explicitly_not_silently():
+    # Owner policy 2026-11-29 replaced rejection with an explicit, reviewed cap:
+    # the declared count is kept, the cap is recorded and reviewed, the IR is untouched.
+    ir=make_ir([[integer()]],rep(1,10001));before=copy.deepcopy(ir)
+    draft=compile_ir("Synthetic repeat_over_budget",ir)
+    assert draft["manifest"]["repeat"]["declared_max"]==10001 and draft["manifest"]["repeat"]["max"]<=10000
+    assert any("generation capped" in note for note in draft["compiler"]["canonicalization"])
+    assert any("worker capacity" in x for x in draft["provenance"]["unresolved"])
     assert ir==before
 
 def test_exact_sample_extraction_and_quote_only_fallback():

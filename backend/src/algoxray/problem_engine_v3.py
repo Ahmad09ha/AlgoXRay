@@ -405,7 +405,11 @@ def structural_repair(manifest,intake,evidence,statement=""):
                 if lines is None:continue
                 trial={**m,"lines":lines}
                 try:validate_manifest(trial)
-                except (ValueError,TypeError,KeyError,OverflowError):continue
+                except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                    # Owner policy: a structure that only exceeds the worker is generated within it.
+                    capped=scale_to_capacity(trial) if any(x in str(exc).lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length")) else None
+                    if capped is None:continue
+                    trial,cap_note=capped;combo=combo+((None,cap_note),)
                 if not sample_issues(trial,intake):
                     accepted.append((trial,ev,"; ".join(note for _,note in combo)));break
         if len(accepted)==1:return accepted[0]
@@ -426,13 +430,18 @@ def scale_to_capacity(manifest):
     """
     sizes={f.get(k) for f in manifest["fields"] for k in SIZE_KEYS}-{None}
     targets=[f["name"] for f in manifest["fields"] if f["name"] in sizes and f["kind"]=="int" and f["max"]>f["min"] and "declared_max" not in f]
-    if not targets:return None
+    repeat=manifest.get("repeat")
+    scale_repeat=type(repeat) is dict and repeat.get("max",0)>repeat.get("min",0) and "declared_max" not in repeat
+    if not targets and not scale_repeat:return None
 
     def capped(p):
         m=deepcopy(manifest);by_name={f["name"]:f for f in m["fields"]}
         for name in targets:
             f=by_name[name];cap=max(f["min"],f["max"]*p//_SCALE)
             if cap<f["max"]:f["declared_max"],f["max"]=f["max"],cap
+        if scale_repeat:
+            r=m["repeat"];cap=max(r["min"],r["max"]*p//_SCALE)
+            if cap<r["max"]:r["declared_max"],r["max"]=r["max"],cap
         for f in m["fields"]:
             parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
             if parent:f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
@@ -451,6 +460,7 @@ def scale_to_capacity(manifest):
         else:high=mid-1
     m=capped(low)
     changed=["%s %d -> %d"%(f["name"],f["declared_max"],f["max"]) for f in m["fields"] if "declared_max" in f]
+    if "declared_max" in m.get("repeat",{}):changed.append("repeat %d -> %d"%(m["repeat"]["declared_max"],m["repeat"]["max"]))
     return m,"generation capped to fit the worker: "+", ".join(changed)+"; the declared bounds are kept as declared_max and checked against the source"
 
 def _input_sentences(statement,pattern):
