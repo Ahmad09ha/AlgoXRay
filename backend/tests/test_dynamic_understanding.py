@@ -85,7 +85,12 @@ def test_graph_statement_compiles_cites_and_can_be_approved():
     approved = resolve_semantic_review({"manifest": result["manifest"], "provenance": result["provenance"]})
     validate_provenance(approved)
     uncited = {**graph_ir, "evidence": graph_ir["evidence"][:6]}
-    assert any("e.simple" in b or "e.connected" in b for b in compile_ir(GRAPH, uncited)["compiler"]["blockers"])
+    # Flags the statement states in words are cited from that sentence (3.1) ...
+    cited = compile_ir(GRAPH, uncited)["compiler"]
+    assert cited["blockers"] == [] and any("graph flag cited" in x for x in cited["canonicalization"])
+    # ... but a flag the statement does not state stays uncited and blocks.
+    silent = GRAPH.replace(" The graph is connected and has no multiple edges or self-loops.", "")
+    assert any("e.simple" in b or "e.connected" in b for b in compile_ir(silent, uncited)["compiler"]["blockers"])
 
 
 def test_guarantee_quote_must_come_from_the_statement():

@@ -1,4 +1,4 @@
-﻿"""DE-12 step 3.1: clause-level coverage instead of blocking on every model note."""
+"""DE-12 step 3.1: clause-level coverage instead of blocking on every model note."""
 from algoxray.problem_engine_v3 import FALLBACK_NOTE, compile_ir
 from algoxray.v4_clause_coverage import clause_coverage, source_clauses
 from algoxray.v4_draft_review import resolve_semantic_review, review_draft, validate_provenance
@@ -28,8 +28,8 @@ def routes_ir(simple, unresolved=()):
 def test_a_cited_sentence_does_not_cover_its_other_clauses():
     # 938D: the sentence is cited for the weights, but "vi ≠ ui" is represented nowhere.
     blockers = compile_ir(ROUTES, routes_ir(False))["compiler"]["blockers"]
-    assert "Not represented: «vi ≠ ui»" in blockers
-    assert "Not represented: «There are no multiple routes connecting the same pair of cities»" in blockers
+    assert "Not represented: «vi ≠ ui» (an edge list states it with simple: true (or tree / acyclic))" in blockers
+    assert "Not represented: «There are no multiple routes connecting the same pair of cities» (set simple: true on the edge list and cite this sentence)" in blockers
     fixed = compile_ir(ROUTES, routes_ir(True))["compiler"]
     assert not [x for x in fixed["blockers"] if x.startswith("Not represented")]
     clauses = {c["text"]: c for c in fixed["clause_coverage"]["clauses"]}
@@ -106,7 +106,7 @@ def test_relations_and_order_flags_map_their_clauses():
     c = compile_ir(LIST, list_ir())["compiler"]
     assert c["clause_coverage"]["unmapped"] == []
     k = compile_ir(LIST, list_ir(relation=False))["compiler"]
-    assert "Not represented: «1 ≤ k ≤ n ≤ 50»" in k["blockers"]
+    assert "Not represented: «1 ≤ k ≤ n ≤ 50» (a relations entry for two integer fields, min_from/max_from on a list, or a constraint quoting this sentence)" in k["blockers"]
     d = compile_ir(LIST, list_ir(descending=False))["compiler"]
     # The restatement in parentheses is reported once, through the sentence it restates.
     assert d["clause_coverage"]["unmapped"] == ["The given sequence is non-increasing"]
@@ -248,3 +248,25 @@ def test_a_repaired_repeat_count_is_anchored_by_its_exact_bounds():
     ev = [{"field": "n", "attribute": a, "quote": "1 \\le n \\le 10^9"} for a in ("min", "max")]
     assert coverage(s, m, ev)["unmapped"] == []
     assert coverage(s, {**m, "repeat": {"min": 1, "max": 1000}}, ev)["unmapped"] == ["1 ≤ t ≤ 10^4"]
+
+
+def test_a_set_graph_flag_is_cited_from_the_sentence_that_states_it():
+    # 977E: the draft sets simple after the feedback but cites nothing.
+    uncited = routes_ir(True)
+    uncited["evidence"] = [e for e in uncited["evidence"] if e["attribute"] != "simple"]
+    c = compile_ir(ROUTES, uncited)["compiler"]
+    assert c["status"] == "draft_validated"
+    assert any("graph flag cited" in x and "There are no multiple routes" in x for x in c["canonicalization"])
+    # 825E: a wrong citation is not repaired by deleting it; the stating sentence is added.
+    wrong = routes_ir(True)
+    wrong["evidence"] = [e if e["attribute"] != "simple" else {**e, "quote": "Then m lines follow"} for e in wrong["evidence"]]
+    assert compile_ir(ROUTES, wrong)["compiler"]["status"] == "draft_validated"
+
+
+def test_a_permissive_sentence_is_never_cited_for_a_flag():
+    permissive = ROUTES.replace("There are no multiple routes connecting the same pair of cities.", "The graph may contain multiple edges and self-loops.")
+    uncited = routes_ir(True)
+    uncited["evidence"] = [e for e in uncited["evidence"] if e["attribute"] != "simple"]
+    c = compile_ir(permissive, uncited)["compiler"]
+    assert "Review uncited or unmatched attribute: e.simple" in c["blockers"]
+    assert not any("graph flag cited" in x for x in c["canonicalization"])

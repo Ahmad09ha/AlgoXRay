@@ -16,7 +16,7 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
-from .v4_clause_coverage import clause_coverage, note_blocks, public
+from .v4_clause_coverage import clause_coverage, note_blocks, public, stating_sentences
 from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,large_counted_candidate,short_token_rows_candidate,explicit_unsupported
 
 REVISION="v3-compiler-preview-9"
@@ -217,6 +217,10 @@ def compile_ir(statement,ir,intake=None):
     if counted:
         evidence=evidence+counted
         canonical_notes.append("edge count cited from the Input sentence: "+"; ".join(e["quote"][:120] for e in counted))
+    flagged=cite_graph_flags(statement,manifest,evidence)
+    if flagged:
+        evidence=evidence+flagged
+        canonical_notes.append("graph flag cited from the sentence that states it: "+"; ".join("%s.%s \u00ab%s\u00bb"%(e["field"],e["attribute"],e["quote"][:100]) for e in flagged))
     if intake and sample_issues(manifest,intake):
         repaired=structural_repair(manifest,intake,evidence,statement)
         if repaired is not None:
@@ -256,7 +260,7 @@ def compile_ir(statement,ir,intake=None):
     # uncovered become an operator note instead of a blocker.
     coverage=clause_coverage(statement,manifest,evidence,review["checks"],
         [(c["predicate"],c["quote"]) for c in ir.get("constraints") or [] if type(c) is dict],repeat_quote)
-    unmapped=["Not represented: \u00ab%s\u00bb"%x[:370] for x in coverage["unmapped"]]
+    unmapped=[("Not represented: \u00ab%s\u00bb (%s)"%(x[:240],coverage["hints"].get(x,"")))[:400] for x in coverage["unmapped"]]
     model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
     if model_notes:
         canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
@@ -287,6 +291,26 @@ def cite_dependent_lengths(statement,manifest,evidence):
         found=re.findall(r"(?<![A-Za-z0-9_])"+re.escape(g)+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers|integer numbers)\b",text,re.I)
         if len(found)==1:added.append({"field":f["name"],"attribute":"length_from","quote":found[0]})
     return added,("Located exact source phrase for %d uncited list length(s)"%len(added)) if added else ""
+
+def cite_graph_flags(statement,manifest,evidence):
+    """Cite a set graph flag from the source sentence that states it.
+
+    Only when the flag has no citation that passes the literal check, and only
+    with a sentence of the Input section (or a guarantee sentence) that states
+    the flag in its own words; a negated or permissive sentence never counts.
+    The flag itself always comes from the draft.
+    """
+    from .v4_draft_review import GRAPH_WORDS,quote_in_source
+    added=[]
+    for f in manifest["fields"]:
+        if f.get("kind")!="edges":continue
+        for flag in ("tree","connected","acyclic","directed","simple"):
+            if f.get(flag) is not True:continue
+            if any(type(e) is dict and e.get("field")==f["name"] and e.get("attribute")==flag and type(e.get("quote")) is str
+                   and quote_in_source(e["quote"],statement) and re.search(GRAPH_WORDS[flag],e["quote"],re.I) for e in evidence):continue
+            found=[s for s in stating_sentences(statement,flag) if quote_in_source(s,statement) and re.search(GRAPH_WORDS[flag],s,re.I)]
+            if found:added.append({"field":f["name"],"attribute":flag,"quote":found[0][:600]})
+    return added
 
 def _names(quote,name):
     from .v4_draft_review import notation

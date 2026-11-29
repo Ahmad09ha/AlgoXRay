@@ -576,8 +576,62 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
         previous = primary if entry["status"] != "restates" or "mapped_by" in entry else previous
         result.append(entry)
     unmapped = list(dict.fromkeys(c["text"] for c in result if c["status"] == "unmapped"))
-    return {"complete": True, "clauses": result, "unmapped": unmapped, "oracle_guarantees": oracle,
+    hints = {}
+    for c in result:
+        if c["status"] == "unmapped" and c["text"] not in hints:
+            atom = next((a for a in c["atoms"] if not a["mapped_by"]), c["atoms"][0])
+            hints[c["text"]] = repair_hint(atom, bool(mf.edges))
+    return {"complete": True, "clauses": result, "unmapped": unmapped, "hints": hints, "oracle_guarantees": oracle,
             "_spans": [(c["start"], c["end"]) for c in result if c["status"] != "unmapped"], "_source": mf.flat}
+
+
+def repair_hint(atom, has_edges):
+    """What in the manifest could state an unmapped atom (repair feedback only)."""
+    kind, text = atom["kind"], atom["text"]
+    if kind == "relation" and "\u2260" in text:
+        return "an edge list states it with simple: true (or tree / acyclic)" if has_edges else "declare a constraint (ne) quoting this sentence"
+    if kind == "relation":
+        return "a relations entry for two integer fields, min_from/max_from on a list, or a constraint quoting this sentence"
+    if kind == "bound":
+        return "cite this inequality for the field's min/max (or the repeat count)"
+    if kind == "aggregate":
+        return "only a constraint with sum over one input body; a total over all test cases cannot be expressed"
+    if kind in ("tree", "connected", "acyclic", "directed", "simple"):
+        return "set %s: true on the edge list and cite this sentence" % kind
+    if kind in ("unique", "permutation"):
+        return "set unique: true on the list (a permutation also needs min 1 and max_from n)"
+    if kind in ("sorted", "descending"):
+        return "set %s: true on the list" % kind
+    return "declare a constraint whose quote is this sentence"
+
+
+FLAG_WORDS = {"tree": WORDS[0][1], "connected": WORDS[1][1], "acyclic": WORDS[2][1], "directed": WORDS[3][1], "simple": _SIMPLE}
+
+
+def stating_sentences(statement, flag):
+    """Sentences of the Input section (or guarantee / "you are given a graph"
+    sentences elsewhere) that state a graph flag in its own words, as exact
+    substrings of the flat normal form; negated or permissive wording does not count."""
+    rx = FLAG_WORDS[flag]
+    lines = [x.strip() for x in statement.split("\n")]
+    try:
+        a = lines.index("Input")
+        b = a + 1 + lines[a + 1:].index("Output")
+    except ValueError:
+        return []
+    out = []
+    for i, line in enumerate(lines):
+        if i == a or i == b or not line:
+            continue
+        flat = notation(line)
+        cuts = [0] + [m.end() for m in _SENTENCE.finditer(flat)] + [len(flat)]
+        for x, y in zip(cuts, cuts[1:]):
+            sentence = flat[x:y].strip()
+            if not (a < i < b or _MARKER.search(sentence) or _GIVEN.search(sentence)):
+                continue
+            if rx.search(sentence):
+                out.append(sentence)
+    return out
 
 
 _QUOTED = re.compile(r"\"([^\"]{3,300})\"|\u201c([^\u201d]{3,300})\u201d|\u00ab([^\u00bb]{3,300})\u00bb|'([^']{3,300})'")
