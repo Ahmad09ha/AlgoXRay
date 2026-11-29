@@ -10,7 +10,7 @@ def hypothesis_cases(m,seed,count):
         for f in m["fields"]:
             lo,hi=f["min"],f["max"];number=st.integers(lo,hi)
             if f["kind"]=="int":v=draw(number)
-            elif f["kind"]=="word":v=draw(st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
+            elif f["kind"]=="word":v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
             elif f["kind"]=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
                 v=draw(st.lists(st.lists(number,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
@@ -40,7 +40,7 @@ def case_schema(m):
     for f in m["fields"]:
         number={"type":"integer","minimum":f["min"],"maximum":f["max"]}
         if f["kind"]=="int":v=number
-        elif f["kind"]=="word":v={"type":"string","minLength":f["min"],"maxLength":f["max"]}
+        elif f["kind"]=="word":v={"type":"string","minLength":f["min"],"maxLength":f["max"],**({"enum":f["choices"]} if "choices" in f else {})}
         elif f["kind"]=="matrix":v={"type":"array","items":{"type":"array","items":number,"maxItems":32},"maxItems":32}
         else:v={"type":"array","items":number,"maxItems":100}
         properties[f["name"]]=v

@@ -82,6 +82,9 @@ def proposals(package, seed, *, max_cases=8):
                     if f.get("sorted"):values.sort()
                     add({**c,name:values},label,name)
             elif kind=="word":
+                if "choices" in f:
+                    for value in f["choices"][:8]:add({**c,name:value},"finite_token_choice",name)
+                    continue
                 n=len(c[name]);alphabet=f["alphabet"]
                 if n>=2 and len(alphabet)>1:
                     add({**c,name:"".join(alphabet[i%2] for i in range(n))},"alternating_symbols",name)
@@ -125,7 +128,23 @@ def word_boundary_cases(package, seed, *, max_cases=4):
         except (ValueError,TypeError,KeyError,OverflowError):return
         seen.add(stdin);output.append({"case":case,"field":field,"kind":"word_length_boundary"})
     for f in fields:
-        lo,hi=f["min"],f["max"];name=f["name"];alphabet=f["alphabet"]
+        lo,hi=f["min"],f["max"];name=f["name"]
+        if "choices" in f:
+            choices=f["choices"]
+            if "repeat" in m:
+                low,high=m["repeat"]["min"],m["repeat"]["max"]
+                for offset in range(0,len(choices),high):
+                    group=choices[offset:offset+high]
+                    group=group+[group[-1]]*max(0,low-len(group))
+                    base=construct(m,rng.getrandbits(32),"minimum")["cases"][0]
+                    offer({"t":len(group),"cases":[{**base,name:word} for word in group]},name)
+                    if len(output)>=max_cases:return output
+            else:
+                for word in choices:
+                    offer({**construct(m,rng.getrandbits(32),"minimum"),name:word},name)
+                    if len(output)>=max_cases:return output
+            continue
+        alphabet=f["alphabet"]
         sizes=list(dict.fromkeys(n for n in [*(v+d for v in sorted(literals) for d in (-1,0,1)),lo,lo+1,hi-1,hi] if lo<=n<=hi))
         sizes=sizes[:24]
         def word(n):

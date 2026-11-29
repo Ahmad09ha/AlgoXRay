@@ -18,7 +18,7 @@ window.AlgoXRayReviewForm=(()=>{
    for(const f of m.fields){
     if(!f||typeof f.name!=="string"||! /^[a-z][a-z0-9_]{0,30}$/.test(f.name))throw Error("اسم حقل غير صالح.");
     if(f.kind==="int"){const n=integer();if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
-    else if(f.kind==="word"){const w=take();if(w.length<f.min||w.length>f.max||[...w].some(ch=>!f.alphabet.includes(ch)))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
+    else if(f.kind==="word"){const w=take();if(w.length<f.min||w.length>f.max||(f.choices?!f.choices.includes(w):[...w].some(ch=>!f.alphabet.includes(ch))))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
     else if(f.kind==="ints")c[f.name]=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
     else if(f.kind==="matrix")c[f.name]=Array.from({length:dim(f,"rows",c,32)},()=>Array.from({length:dim(f,"cols",c,32)},integer));
     else throw Error("نوع مدخل غير مدعوم في النموذج.");

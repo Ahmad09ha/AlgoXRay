@@ -10,6 +10,27 @@ def digest(value):
 
 MAX_LIST_LENGTH = 1000
 
+def word_value(field,rng,size=None,index=None):
+    """Finite textual domains are indivisible tokens, not character alphabets."""
+    if "choices" in field:
+        values=field["choices"]
+        return values[index % len(values)] if index is not None else rng.choice(values)
+    return "".join(rng.choice(field["alphabet"]) for _ in range(size))
+
+def validate_word(f,base):
+    if type(f.get("min")) is not int or type(f.get("max")) is not int or not 0<=f["min"]<=f["max"]<=100:
+        raise ValueError("Invalid word length bounds")
+    if set(f)==base|{"choices"}:
+        choices=f["choices"]
+        if type(choices) is not list or not 1<=len(choices)<=64 or any(type(x) is not str or not re.fullmatch(r"[!-~]{1,100}",x) for x in choices):
+            raise ValueError("Word choices require 1..64 nonempty printable ASCII tokens")
+        if len(set(choices))!=len(choices) or (min(map(len,choices)),max(map(len,choices)))!=(f["min"],f["max"]):
+            raise ValueError("Word choices must be distinct; min/max must equal their shortest/longest lengths")
+    elif set(f)==base|{"alphabet"}:
+        if type(f["alphabet"]) is not str or not re.fullmatch(r"[!-~]+",f["alphabet"]) or len(set(f["alphabet"]))!=len(f["alphabet"]):
+            raise ValueError("Invalid word alphabet; use unique printable ASCII characters")
+    else:raise ValueError("Word requires exactly one of alphabet or choices")
+
 def validate_manifest(m, *, list_limit=100):
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
@@ -39,7 +60,7 @@ def validate_manifest(m, *, list_limit=100):
         if k=="int":
             if set(f)!=base or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid integer bounds")
         elif k=="word":
-            if set(f)!=base|{"alphabet"} or type(f["min"]) is not int or type(f["max"]) is not int or not 0<=f["min"]<=f["max"]<=100 or type(f["alphabet"]) is not str or not re.fullmatch("[a-zA-Z0-9]+",f["alphabet"]) or len(set(f["alphabet"]))!=len(f["alphabet"]): raise ValueError("Invalid word bounds")
+            validate_word(f,base)
         elif k=="ints":
             if set(f) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid list bounds")
             if "length" in f:
@@ -88,7 +109,7 @@ def validate_case(m,case):
     for f in m["fields"]:
         v=case[f["name"]]; lo,hi=f["min"],f["max"]
         if f["kind"]=="int": ok=type(v) is int and lo<=v<=hi
-        elif f["kind"]=="word": ok=type(v) is str and lo<=len(v)<=hi and all(x in f["alphabet"] for x in v)
+        elif f["kind"]=="word": ok=type(v) is str and lo<=len(v)<=hi and (v in f["choices"] if "choices" in f else all(x in f["alphabet"] for x in v))
         elif f["kind"]=="matrix":
             ok=type(v) is list and len(v)==dimension(f,"rows",case) and all(type(row) is list and len(row)==dimension(f,"cols",case) and all(type(x) is int and lo<=x<=hi for x in row) for row in v)
         else:
@@ -121,7 +142,7 @@ def generate(m,seed,count):
             def number(): return lo if i==0 else hi if i==1 else rng.choice([lo,hi,rng.randint(lo,hi)])
             if f["kind"]=="int": v=number()
             elif f["kind"]=="word":
-                size=number(); v="".join(rng.choice(f["alphabet"]) for _ in range(size))
+                size=number(); v=word_value(f,rng,size)
             elif f["kind"]=="matrix":v=[[number() for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
             else:
                 size=f["length"] if "length" in f else c[f["length_from"]]

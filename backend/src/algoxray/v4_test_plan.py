@@ -100,7 +100,11 @@ def construct(manifest, seed, level, patterns=None):
                 value = _position(*bounds(manifest, field, case), level, rng)
             elif kind == "word":
                 size = _position(lo, hi, level, rng)
-                value = "".join(rng.choice(field["alphabet"]) for _ in range(size))
+                from .v4_contracts import word_value
+                if "choices" in field:
+                    choices=sorted(field["choices"],key=lambda v:(len(v),v))
+                    value=choices[0] if level=="minimum" else choices[-1] if level=="maximum" else rng.choice(choices)
+                else:value=word_value(field,rng,size)
             elif kind == "matrix":
                 value = [[_position(lo, hi, level, rng) for _ in range(dimension(field, "cols", case))]
                          for _ in range(dimension(field, "rows", case))]

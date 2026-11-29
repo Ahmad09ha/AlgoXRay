@@ -143,3 +143,48 @@ def test_binary_repeated_rows_preserve_duplicates_and_full_count():
     assert serialize(other,parse_stdin(other,"2\n0 0 0 0\n1 1 1 1"))=="2\n0 0 0 0\n1 1 1 1\n"
     oversized={**m,"fields":[{"name":"word","kind":"word","min":1,"max":100,"alphabet":"ab"}],"lines":[["word"]]}
     with pytest.raises(ValueError,match="input size"):validate_manifest(oversized)
+
+
+def test_finite_token_draft_and_all_generation_paths():
+    from algoxray.v4_draft_review import repeated_token_draft, explicit_token_choices, resolve_semantic_review
+    from algoxray.v4_contracts import validate_manifest, validate_case, generate, parse_stdin, serialize, smaller
+    from algoxray.v4_guidance import hypothesis_cases,case_schema
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    from jsonschema import Draft202012Validator
+    statement=("Input\nThe first line contains a single integer n (1\u2009\u2264\u2009n\u2009\u2264\u2009150) "
+               "\u2014 the number of statements in the programme.\nNext n lines contain a statement each. "
+               "Each statement contains exactly one operation (++ or --) and exactly one variable x (denoted as letter \u00abX\u00bb). "
+               "Thus, there are no empty statements. The operation and the variable can be written in any order.\nOutput\nPrint a single integer.")
+    base={**M,"schema_version":2,"statement":statement}
+    m,ev=repeated_token_draft(statement,base)
+    validate_manifest(m)
+    choices={"++X","X++","--X","X--"}
+    assert set(m["fields"][0]["choices"])==choices and m["repeat"]=={"min":1,"max":150}
+    for value in choices:
+        case=parse_stdin(m,"1\n"+value)
+        assert serialize(m,case)=="1\n"+value+"\n"
+    for value in ("+-X","XXX","+++", "X", "X+-"):
+        with pytest.raises(ValueError):parse_stdin(m,"1\n"+value)
+    for c in [*generate(m,7,12),*hypothesis_cases(m,7,5),*[construct(m,7,level) for level in ("minimum","maximum","near_limits","middle","varied")]]:
+        validate_case(m,c)
+        Draft202012Validator(case_schema(m)).validate(c)
+        assert all(row["token"] in choices for row in c["cases"])
+    package={"manifest":m,"reference":"n=int(input())\nprint(sum(1 if '+' in input() else -1 for _ in range(n)))"}
+    proposals=word_boundary_cases(package,7)
+    assert {row["token"] for p in proposals for row in p["case"]["cases"]}==choices
+    for c in smaller(m,parse_stdin(m,"4\nX--\n++X\nX++\n--X")):
+        validate_case(m,c)
+    r=review_draft(statement,m,ev,[])
+    assert r["uncited_attributes"]==[]
+    p={**package,"provenance":r["provenance"],"controls":[{"case":parse_stdin(m,"1\n++X"),"expected":"1"},{"case":parse_stdin(m,"2\nX++\n--X"),"expected":"0"}]}
+    assert validate_package(resolve_semantic_review(p))
+    changed=copy.deepcopy(m);changed["fields"][0]["choices"].remove("X--")
+    assert review_draft(statement,changed,ev,[])["uncited_attributes"]==["token.choices"]
+    assert repeated_token_draft(statement.replace("\nOutput","\nNo two statements may repeat.\nOutput"),base) is None
+    # Generic domain, not a Bit++ exception.
+    assert explicit_token_choices('Each command is one of "GO", "STOP", or "WAIT".')==["GO","STOP","WAIT"]
+    generic={**M,"fields":[{"name":"command","kind":"word","min":2,"max":4,"choices":["GO","STOP","WAIT"]}],"lines":[["command"]]}
+    validate_manifest(generic)
+    from algoxray.v4_package_audit import small_cases
+    assert {c["command"] for c in small_cases(generic,10)}=={"GO","STOP","WAIT"}

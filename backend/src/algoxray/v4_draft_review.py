@@ -1,15 +1,59 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","length","length_from","rows","rows_from","cols","cols_from")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from")
 
 MANUAL_REVIEWS=(
     "Manual semantic review: repeated cases and count bounds.",
     "Manual semantic review: scalar relations and their direction.",
     "Manual semantic review: list ordering and uniqueness.",
+    "Manual semantic review: exhaustive text choices.",
 )
 
 def alphabet_supported(value, quote):
     return value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None
+
+def explicit_token_choices(quote):
+    """Recognize exhaustive, explicit token lists or two-component permutations.
+
+    No inference from sample values. Restrict each component to one printable
+    ASCII token, and keep the exact source quotation for semantic review.
+    """
+    clause=" ".join(quote.split())
+    composition=re.fullmatch(
+        r"Each [A-Za-z]+ contains exactly one [A-Za-z]+ \(([!-~]+) or ([!-~]+)\) "
+        r"and exactly one [A-Za-z]+ [A-Za-z]+ \(denoted as letter [«\"]([!-~]+)[»\"]\)\. "
+        r"(?:Thus, there are no empty [A-Za-z]+\. )?"
+        r"The [A-Za-z]+ and the [A-Za-z]+ can be written in any order\.",clause)
+    if composition:
+        a,b,c=composition.groups()
+        if any(x in a+b+c for x in "()"):return None
+        return sorted({a+c,c+a,b+c,c+b})
+    # Exhaustive quoted alternatives in a single clause. Arbitrary prose,
+    # samples, and omitted restrictions cannot be silently treated as enums.
+    match=re.fullmatch(r"(?:Each [A-Za-z]+ (?:is|contains) )?(?:one of|either) (.+?)\.?",clause,re.I)
+    if not match:return None
+    raw=match.group(1)
+    vals=re.findall(r'["\u00ab\x60]([!-~]+?)["\u00bb\x60]',raw)
+    rest=re.sub(r'["\u00ab\x60]([!-~]+?)["\u00bb\x60]','TOKEN',raw)
+    if not re.fullmatch(r"TOKEN(?:(?:,\s*(?:or\s+)?| or | and )TOKEN)*",rest):return None
+    return sorted(set(vals)) if vals else None
+
+def repeated_token_draft(statement, manifest):
+    if manifest.get("schema_version")!=2:return None
+    head=re.search(
+        r"\bInput\s+The first (?:input )?line contains (?:a single|an) integer "
+        r"([a-z][a-z0-9_]*)\s*\(\s*(\d+)\s*(?:<=|\u2264)\s*\1\s*(?:<=|\u2264)\s*(\d+)\s*\)"
+        r"(?:\s*[\u2014\u2013-]\s*the number of [^.\n]{1,100})?\.\s*"
+        r"(?:Next|The next|Each of the next) \1 lines contain(?:s)? (?:a|one) [A-Za-z]+ each\.\s*"
+        r"(.+?)\s*\bOutput\b",statement,re.S)
+    if not head:return None
+    _,lo,hi,quote=head.groups()
+    choices=explicit_token_choices(quote)
+    if not choices:return None
+    f={"name":"token","kind":"word","min":min(map(len,choices)),"max":max(map(len,choices)),"choices":choices}
+    m={**manifest,"fields":[f],"lines":[["token"]],"repeat":{"min":int(lo),"max":int(hi)}}
+    m.pop("relations",None)
+    return m,[{"field":"token","attribute":"choices","quote":quote}]
 
 def repeated_word_draft(statement, manifest):
     """Recognize a complete, explicit repeated-word input section, not just a sample."""
@@ -111,16 +155,22 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
         value=fields[field][attr];found=quote in statement
-        literal=found and (str(value) in re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
+        if attr=="choices":
+            parsed=explicit_token_choices(quote)
+            literal=found and parsed is not None and sorted(value)==parsed
+        else:
+            literal=found and (str(value) in re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
-    missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered]
+    missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
+             and not ("choices" in f and a in ("min","max"))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
     if manifest.get("schema_version")==2:
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if any(f.get("sorted") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
+    if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
             "scope":"Exact quotation/literal checks only. Numeric direction, units and full mathematical fidelity require owner review."}
@@ -152,7 +202,7 @@ def field_schema(version=1):
     def variant(kind,extra):
         properties={"name":name,"kind":{"const":kind},"min":number,"max":number,**extra}
         return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
-    variants=[variant("int",{}),variant("word",{"alphabet":{"type":"string"}}),
+    variants=[variant("int",{}),variant("word",{"alphabet":{"type":"string"}}),variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
               variant("ints",{"length":{"type":"integer","minimum":0,"maximum":1000 if version == 2 else 100}}),
               variant("ints",{"length_from":{"type":"string"}})]
     for rows in ("rows","rows_from"):

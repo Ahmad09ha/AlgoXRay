@@ -13,6 +13,7 @@ def small_cases(m,limit):
     for f in m["fields"]:
         span=f["max"]-f["min"]+1
         if f["kind"]=="int":size=span
+        elif f["kind"]=="word" and "choices" in f:size=len(f["choices"])
         elif f["kind"]=="word":
             size=0
             for n in range(f["min"],f["max"]+1):
@@ -34,7 +35,7 @@ def small_cases(m,limit):
         if i==len(m["fields"]):out.append(validate_case(m,dict(c)));return
         f=m["fields"][i]
         if f["kind"]=="int":values=range(f["min"],f["max"]+1)
-        elif f["kind"]=="word":values=("".join(x) for n in range(f["min"],f["max"]+1) for x in itertools.product(f["alphabet"],repeat=n))
+        elif f["kind"]=="word":values=f["choices"] if "choices" in f else ("".join(x) for n in range(f["min"],f["max"]+1) for x in itertools.product(f["alphabet"],repeat=n))
         elif f["kind"]=="ints":
             n=f["length"] if "length" in f else c[f["length_from"]]
             values=(list(x) for x in itertools.product(range(f["min"],f["max"]+1),repeat=n))

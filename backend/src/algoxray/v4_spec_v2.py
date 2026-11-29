@@ -155,7 +155,9 @@ def generate(m,seed,count):
         for f in m["fields"]:
             lo,hi=f["min"],f["max"];kind=f["kind"]
             if kind=="int":v=number(*bounds(m,f,c),i)
-            elif kind=="word":v="".join(rng.choice(f["alphabet"]) for _ in range(number(lo,hi,i)))
+            elif kind=="word":
+                from .v4_contracts import word_value
+                v=word_value(f,rng,number(lo,hi,i))
             elif kind=="matrix":
                 v=[[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
             else:
@@ -184,7 +186,7 @@ def strategy(m):
         for f in m["fields"]:
             lo,hi=f["min"],f["max"];kind=f["kind"];numbers=st.integers(lo,hi)
             if kind=="int":v=draw(st.integers(*bounds(m,f,c)))
-            elif kind=="word":v=draw(st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
+            elif kind=="word":v=draw(st.sampled_from(f["choices"]) if "choices" in f else st.text(alphabet=f["alphabet"],min_size=lo,max_size=hi))
             elif kind=="matrix":
                 rows,cols=dimension(f,"rows",c),dimension(f,"cols",c)
                 v=draw(st.lists(st.lists(numbers,min_size=cols,max_size=cols),min_size=rows,max_size=rows))
@@ -246,7 +248,7 @@ def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "list_flags":["sorted","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
+                  "word_choices":{"max_choices":64,"token_length":100},"list_flags":["sorted","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],
