@@ -270,6 +270,16 @@ def test_catalog_graph_from_input_and_replayed_deque(tmp_path, lanterns):
     assert diagnose_execution(package, source, result["witness"], DiagramChoice("graph"), diagrams=choices)["diagram"] == "graph"
     assert "diagram" not in diagnose_execution(package, source, result["witness"], DiagramChoice("grid"), diagrams=choices)
 
+    class ConflictingChoice(DiagramChoice):
+        def propose(self, task, context, schema):
+            proposal = super().propose(task, context, schema)
+            event = next(item for item in context["events"] if "n" in item["locals"])
+            proposal["facts"] = [{"event_id": event["event_id"], "variable": "n", "value": 999}]
+            return proposal
+
+    independent = diagnose_execution(package, source, result["witness"], ConflictingChoice("graph"), diagrams=choices)
+    assert independent["ai_conflicting_claims"] == 1 and independent["diagram"] == "graph"
+
     for original, kind, field in [(lanterns, "array", "positions"), (package, "grid", "a")]:
         custom = {**original, "catalog": {**original["catalog"], "visualization": kind, "visual_config": {"field": field}}}
         validate_package(custom)

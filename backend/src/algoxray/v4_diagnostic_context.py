@@ -169,7 +169,8 @@ def diagnose_execution(package,source,witness,provider=None,ranking=None,cancel=
             judgment=context.get("judgment"))
         result.update(hypotheses=hypotheses,ai_facts=facts,ai_branches=checked_branches,ai_status="ok",
                       ai_conflicting_claims=len(conflicts))
-        if diagram in diagrams and not conflicts:
+        # The diagram ID changes presentation only; it carries no factual claim.
+        if diagram in diagrams:
             result["diagram"] = diagram
     except ProviderError as exc:result.update(ai_status="unavailable_or_invalid",ai_error=str(exc))
     except (ValueError,TypeError,KeyError,RuntimeError):result.update(ai_status="unavailable_or_invalid",ai_error="invalid_model_output")
