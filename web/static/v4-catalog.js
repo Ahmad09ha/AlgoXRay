@@ -125,9 +125,20 @@ function showJudgmentWitness(witness, original = false) {
   by("show-original-case").setAttribute("aria-pressed", String(original));
   by("show-reduced-case").setAttribute("aria-pressed", String(!original));
   by("witness").hidden = !witness;
+  by("view-trace-map").hidden = original || !witness?.trace?.events?.length;
   text("stdin", witness?.stdin);
   text("actual", witness?.student?.stdout || witness?.student?.status || "—");
   text("expected", witness?.reference?.stdout || witness?.reference?.known_expected || "—");
+  const judgment = witness?.judgment;
+  const semantic = judgment?.reference_output_is_example;
+  const accepted = judgment?.status === "accepted";
+  const rejected = judgment?.status === "rejected";
+  text("expected-label", semantic ? "مثال لخرج مقبول" : "الخرج المتوقع");
+  text("comparison-symbol", semantic ? "·" : accepted ? "✓" : rejected ? "≠" : "·");
+  by("witness").dataset.comparison = accepted ? "accepted" : rejected ? "rejected" : "unavailable";
+  const comparison = semantic ? (accepted ? "أقرّ مدقّق المسألة خرج حلّك." : "خرج حلّك خالف شروط مدقّق المسألة.") :
+    accepted ? "خرج حلّك يطابق الخرج المتوقع لهذا المدخل." : "ظهر اختلاف عند مقارنة الخرجين.";
+  text("comparison-caption", accepted || rejected ? comparison : "المقارنة غير متاحة لهذا التشغيل.");
   by("lanterns").hidden = current?.visualization !== "lanterns" || !witness?.case;
   if (!by("lanterns").hidden) drawLanterns(witness);
 }
@@ -137,8 +148,9 @@ function render(data, mode) {
   selectedWitness = data.witness ?? data.partial_observation?.witness ?? data.detail;
   const witness = selectedWitness;
   const report = data.run_report;
-  const verdict = mode === "trace" && witness?.judgment?.status === "accepted" ?
-    "خرج الحل يطابق المتوقع لهذا المدخل" : statusLabels[data.status] ?? data.status;
+  const accepted = witness?.judgment?.reference_output_is_example ? "مدقّق المسألة قبل الخرج لهذا المدخل" :
+    "خرج الحل يطابق المتوقع لهذا المدخل";
+  const verdict = mode === "trace" && witness?.judgment?.status === "accepted" ? accepted : statusLabels[data.status] ?? data.status;
   const failures = {timeout: "انتهت مهلة العامل", output_limit: "تجاوز الخرج الحد المسموح",
     infrastructure_error: "تعذّر تشغيل العامل", exception: "استثناء أثناء تنفيذ حلّك"};
   const execution = witness?.student;
@@ -168,11 +180,20 @@ function render(data, mode) {
   }
   by("levels").replaceChildren();
   if (data.search && mode === "search") {
+    const maximum = Math.max(1, ...Object.values(data.search.levels));
     for (const [key, label] of Object.entries(levels)) {
       const count = data.search.levels[key];
       const item = document.createElement("li");
       item.dataset.run = String(count > 0);
-      item.textContent = label + " · " + (count || "لم يُشغّل");
+      const name = document.createElement("span");
+      name.textContent = label;
+      const bar = document.createElement("meter");
+      bar.max = maximum;
+      bar.value = count;
+      bar.setAttribute("aria-hidden", "true");
+      const value = document.createElement("span");
+      value.textContent = count || "لم يُشغّل";
+      item.append(name, bar, value);
       by("levels").append(item);
     }
   }
@@ -180,7 +201,7 @@ function render(data, mode) {
   text("counters", data.search ? data.search.unique_executed + " مدخلًا في البحث الأولي · " +
     data.search.duplicate + " مكرر · " + data.search.rejected_invalid + " مرفوض" : "");
   const events = witness?.trace?.events ?? [];
-  by("trace-controls").hidden = !events.length;
+  by("execution-map").hidden = !events.length;
   by("step").max = Math.max(1, events.length);
   by("step").value = 1;
   text("trace-summary", events.length ? events.length + " حدثًا من حلّك · " +
@@ -189,6 +210,7 @@ function render(data, mode) {
   const profile = witness?.trace?.profile;
   text("trace-time", Number.isFinite(profile?.execution_wall_ns) ?
     "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
+  window.CatalogVariableChart.reset();
   showEvent();
   showEvidenceLinks(data);
   shownHints = 0;
@@ -208,18 +230,27 @@ function showEvent() {
   const timing = event?.snapshot_meta;
   const limits = timing ? " · حتى " + timing.max_collection_items + " عنصرًا في لقطة المجموعة" +
     (timing.omitted_locals ? " · " + timing.omitted_locals + " متغيرًا غير معروض" : "") : "";
+  text("trace-position", event ? "الخطوة " + (position + 1) + " من " + events.length : "");
+  by("step").setAttribute("aria-valuetext", event ? "الخطوة " + (position + 1) + " · السطر " + event.line : "");
   text("event-label", event ? labels[event.snapshot_timing] + " · السطر " + event.line + " · " +
     event.function + " · " + event.frame_id + (event.parent_frame_id ? " ← " + event.parent_frame_id : "") + limits : "");
   const sourceLine = event && current.student_source.split(/\r?\n/)[event.line - 1];
   text("active-line", sourceLine !== undefined && event ? event.line + "  " + sourceLine : "");
   text("locals", event ? JSON.stringify(event.locals, null, 2) : "");
   by("event-path").replaceChildren();
-  events.slice(Math.max(0, position - 3), position + 4).forEach(item => {
-    const index = events.indexOf(item);
+  const first = Math.max(0, Math.min(position - 2, events.length - 5));
+  events.slice(first, first + 5).forEach((item, offset) => {
+    const index = first + offset;
     const entry = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = item.event_id + " · " + item.line;
+    button.setAttribute("aria-label", "السطر " + item.line + " · " + labels[item.snapshot_timing] + " · " + item.event_id);
+    const id = document.createElement("small");
+    id.textContent = item.event_id;
+    const line = document.createElement("strong");
+    line.textContent = "L" + item.line;
+    button.append(id, line);
+    entry.dataset.kind = item.kind;
     if (index === position) button.setAttribute("aria-current", "step");
     button.addEventListener("click", () => {
       by("step").value = index + 1;
@@ -231,6 +262,7 @@ function showEvent() {
   });
   by("previous-event").disabled = position <= 0;
   by("next-event").disabled = position >= events.length - 1;
+  window.CatalogVariableChart.render(events, position);
 }
 
 function showEvidenceLinks(data) {
@@ -361,7 +393,10 @@ function showHints() {
 function showModelHints(ai) {
   by("ai-hints").hidden = current?.status !== "observed_mismatch" || !ai;
   const list = by("ai-hint-list");
+  const traceList = by("trace-ai-list");
   list.replaceChildren();
+  traceList.replaceChildren();
+  by("trace-ai").hidden = current?.status !== "observed_mismatch" || !ai?.suggestions.length;
   if (!ai) return;
   const status = ai.status === "ok" ? (ai.suggestions.length ? "" : "ما قدّم الموديل فرضية مرتبطة بالتتبّع.") :
     "تعذّر الحصول على اقتراح من الموديل. التلميحات المبنية على الاختبار متاحة أعلاه.";
@@ -371,22 +406,27 @@ function showModelHints(ai) {
     item.append(suggestion.text + " ");
     const events = selectedWitness?.trace?.events ?? [];
     const position = events.findIndex(event => event.line === suggestion.line && suggestion.event_ids.includes(event.event_id));
-    const fallback = events.findIndex(event => suggestion.event_ids.includes(event.event_id));
-    if (position >= 0 || fallback >= 0) {
-      const eventPosition = position >= 0 ? position : fallback;
+    const anchor = position >= 0 ? position : events.findIndex(event => suggestion.event_ids.includes(event.event_id));
+    if (anchor >= 0) {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "شاهد التتبّع عند السطر " + events[eventPosition].line;
-      button.addEventListener("click", () => {
-        selectTab("trace");
-        by("step").value = eventPosition + 1;
-        showEvent();
-        by("step").focus();
-      });
+      button.textContent = "شاهد التتبّع عند السطر " + events[anchor].line;
+      button.addEventListener("click", () => focusTrace(anchor));
       item.append(button);
+      const traceItem = item.cloneNode(true);
+      traceItem.querySelector("button").addEventListener("click", () => focusTrace(anchor));
+      traceList.append(traceItem);
     }
     list.append(item);
   }
+  if (!traceList.childElementCount) by("trace-ai").hidden = true;
+}
+
+function focusTrace(position) {
+  selectTab("trace");
+  if (position !== undefined) by("step").value = position + 1;
+  showEvent();
+  by("step").focus();
 }
 
 async function start(mode, rechecking = false) {
@@ -520,6 +560,7 @@ by("cancel").addEventListener("click", async () => {
 });
 by("show-original-case").addEventListener("click", () => showJudgmentWitness(current.original_witness, true));
 by("show-reduced-case").addEventListener("click", () => showJudgmentWitness(selectedWitness));
+by("view-trace-map").addEventListener("click", () => focusTrace());
 by("step").addEventListener("input", showEvent);
 by("previous-event").addEventListener("click", () => { by("step").stepDown(); showEvent(); });
 by("next-event").addEventListener("click", () => { by("step").stepUp(); showEvent(); });

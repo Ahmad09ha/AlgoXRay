@@ -6,8 +6,9 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=2">
-  <script src="/static/v4-catalog.js?rev=2" defer></script>
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=3">
+  <script src="/static/v4-catalog-plot.js" defer></script>
+  <script src="/static/v4-catalog.js?rev=3" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -109,11 +110,20 @@
         <button type="button" id="show-reduced-case" aria-pressed="true">الشاهد المصغّر</button>
         <button type="button" id="show-original-case" aria-pressed="false">المدخل الأول</button>
       </div>
-      <div class="catalog-outputs" id="witness">
-        <div><h3>المدخل المجرب</h3><pre id="stdin"></pre></div>
-        <div class="actual-output"><h3>خرج حلّك</h3><pre id="actual"></pre></div>
-        <div class="expected-output"><h3>الخرج المتوقع</h3><pre id="expected"></pre></div>
-      </div>
+      <figure class="catalog-figure" id="witness">
+        <div class="catalog-figure-heading">
+          <h3>من المدخل إلى النتيجة</h3>
+          <button type="button" id="view-trace-map" hidden>شاهد مسار التنفيذ</button>
+        </div>
+        <div class="catalog-outputs">
+          <div><h4>المدخل المجرب</h4><pre id="stdin" dir="ltr"></pre></div>
+          <span class="catalog-flow-arrow" aria-hidden="true">←</span>
+          <div class="actual-output"><h4>خرج حلّك</h4><pre id="actual" dir="ltr"></pre></div>
+          <span class="catalog-comparison" id="comparison-symbol" aria-hidden="true"></span>
+          <div class="expected-output"><h4 id="expected-label">الخرج المتوقع</h4><pre id="expected" dir="ltr"></pre></div>
+        </div>
+        <figcaption id="comparison-caption"></figcaption>
+      </figure>
       <section class="catalog-figure" id="lanterns" hidden>
         <div class="catalog-figure-heading">
           <h3>تغطية الشارع</h3>
@@ -139,18 +149,36 @@
     </div>
     <div id="trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
       <div class="trace-meta"><p id="trace-summary"></p><p id="trace-time"></p></div>
-      <div class="trace-controls" id="trace-controls">
-        <button type="button" id="previous-event">السابق</button>
-        <label for="step">خطوة التنفيذ</label>
-        <input type="range" id="step" min="1" value="1">
-        <button type="button" id="next-event">التالي</button>
-      </div>
-      <ol id="event-path" aria-label="مسار أحداث التنفيذ" dir="ltr"></ol>
+      <section class="catalog-figure" id="execution-map" hidden>
+        <div class="catalog-figure-heading">
+          <h3>مسار التنفيذ المرصود</h3>
+          <p id="trace-position"></p>
+        </div>
+        <ol id="event-path" aria-label="مسار أحداث التنفيذ" dir="ltr"></ol>
+        <div class="trace-controls" id="trace-controls">
+          <button type="button" id="previous-event">السابق</button>
+          <label for="step">خطوة التنفيذ</label>
+          <input type="range" id="step" min="1" value="1">
+          <button type="button" id="next-event">التالي</button>
+        </div>
+      </section>
       <p id="event-label" aria-live="polite"></p>
       <div class="catalog-trace-columns">
         <div><h3>سطر الكود</h3><pre id="active-line"></pre></div>
         <div><h3>القيم المرصودة</h3><pre id="locals"></pre></div>
       </div>
+      <figure class="catalog-figure" id="variable-chart" hidden>
+        <div class="catalog-figure-heading">
+          <h3>كيف تغيّرت القيم؟</h3>
+          <label>المتغيّر <select id="chart-variable" dir="ltr"></select></label>
+        </div>
+        <svg id="variable-plot" viewBox="0 0 480 152" role="img" aria-label="قيم المتغيّر حسب أحداث التتبّع" aria-describedby="variable-caption"></svg>
+        <figcaption id="variable-caption"></figcaption>
+      </figure>
+      <aside class="catalog-figure" id="trace-ai" hidden>
+        <h3>شرح الموديل للتتبّع</h3>
+        <ol id="trace-ai-list"></ol>
+      </aside>
       <details id="observed-flow" hidden>
         <summary>الانتقالات المرصودة بين الأسطر</summary>
         <ol id="flow-list"></ol>
