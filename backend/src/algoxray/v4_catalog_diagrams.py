@@ -39,6 +39,11 @@ def _table(value):
 
 def trace_tables(events):
     """Find finite, complete collections with a changed snapshot in one frame."""
+    def comparable(values):
+        # JavaScript keeps booleans distinct from numbers and treats 1 and 1.0 alike.
+        return tuple(comparable(item) if type(item) is list else str(item) if type(item) is bool else item
+                     for item in values)
+
     previous = {}
     changes = Counter()
     for event in events:
@@ -53,10 +58,11 @@ def trace_tables(events):
                 continue
             layout, shape, values = table
             identity = (frame, function, name, layout)
-            current[identity] = (shape, values)
+            normalized = comparable(values)
+            current[identity] = (shape, normalized)
             if identity in previous.get(frame, {}):
                 prior_shape, prior = previous[frame][identity]
-                if prior_shape == shape and prior != values:
+                if prior_shape == shape and prior != normalized:
                     changes[identity] += 1
         previous[frame] = current
     return [{"frame_id": frame, "function": function, "name": name, "layout": layout, "observed_changes": count}

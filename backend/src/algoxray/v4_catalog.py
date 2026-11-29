@@ -111,12 +111,17 @@ class Catalog:
         package, _ = self.resolve(problem_id, key)
         return package
 
-    def resolve(self, problem_id, key):
+    def resolve(self, problem_id, key, *, prepared_key=None):
         """Resolve the source and saved suite from the same catalog snapshot."""
         entry = self._entries().get(problem_id)
         if entry:
-            if entry["enabled"] and entry["key"] == key:
+            if entry["enabled"] and entry["key"] == key and prepared_key in (None, entry.get("prepared_key")):
                 return self.store.load(key), entry.get("prepared_key")
+            if entry["enabled"] and prepared_key and any(
+                edition["key"] == key and edition.get("prepared_key") == prepared_key
+                for edition in entry.get("history", [])
+            ):
+                return self.package_for_key(key), prepared_key
         else:
             for package in self._builtins():
                 if package["manifest"]["id"] == problem_id and digest(package) == key:

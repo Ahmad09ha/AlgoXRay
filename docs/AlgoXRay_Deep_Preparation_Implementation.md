@@ -182,3 +182,9 @@ The historical package stores remain readable. Prepared artifacts from earlier e
 - Graph nodes can show recorded integer distances when the approved diagram binds a compatible distance vector. The graph marks when visible visit/frontier collections were truncated.
 - Preparation saves uninstrumented primary-reference wall and CPU observations from existing oracle executions. The private readiness report shows the number of cases and samples, median per-case wall time and slowest case median, excluding startup, tracing and student work.
 - The comparison can score Top-1 and Top-3 locations when the covered defective source has explicit, independently reviewed source lines. Unsupported or undiagnosed labelled trials count as abstentions in that denominator.
+
+## Phase 6 — prepared repair regression and reviewed logic contracts
+
+Rechecking a catalog fix carries the artifact identity from the analysis. It reproduces the original witness, runs the candidate against the full saved extended suite, and includes generated regression and owner controls. A compatible previously published edition is available to an existing analysis while the problem is still enabled. A failed or incomplete check preserves its observed count and verdict. Hidden prepared inputs, expected and candidate outputs remain private. A recorded artifact is still checked against the current engine and worker identity.
+
+The reviewed logic contract now includes minimum, maximum and membership for a scalar output against a declared list. Supported transformations include sorting when output is permutation-invariant and offsetting an integer list when output tokens shift by the same reviewed offset. Illegal follow-ups are discarded. Authority remains with the versioned reviewed oracle.

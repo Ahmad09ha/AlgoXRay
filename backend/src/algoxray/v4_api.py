@@ -117,6 +117,7 @@ class CatalogExplanation(BaseModel):
 class CatalogRepair(CatalogRun):
     candidate: str = Field(min_length=1, max_length=32768)
     original_stdin: str | None = Field(default=None, max_length=16384)
+    prepared_artifact_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 class CatalogPerformance(CatalogRun):
     candidate: str | None = Field(default=None, min_length=1, max_length=32768)
@@ -356,7 +357,8 @@ def router_for(require_loopback,token):
         with active_lock:
             catalog_active[body.analysis_id] = cancel
         try:
-            package, edition = catalog.resolve(body.problem_id, body.package_key)
+            package, edition = catalog.resolve(body.problem_id, body.package_key,
+                                               prepared_key=getattr(body, "prepared_artifact_sha256", None))
             if include_edition:
                 return action(package, cancel, edition)
             return action(package, cancel)
@@ -423,20 +425,31 @@ def router_for(require_loopback,token):
 
     @router.post("/catalog/recheck")
     def recheck_catalog(body: CatalogRepair, request: Request):
-        def recheck(package, cancel):
+        def recheck(package, cancel, prepared_key):
             if body.mode != "trace" or body.stdin is None:
                 raise ValueError("Rechecking requires the previous witness input")
             manifest = package["manifest"]
             case = parse_stdin(manifest, body.stdin)
             original = parse_stdin(manifest, body.original_stdin) if body.original_stdin is not None else None
+            prepared = None
+            if prepared_key:
+                try:
+                    prepared = preparation.artifact_for(package, prepared_key)
+                except (ValueError, OSError):
+                    raise ValueError("Prepared suite unavailable or stale; rerun analysis after publication") from None
             result = verify_repair(package, body.source, body.candidate, case, seed=body.seed, count=6,
-                                   original_case=original, cancel=cancel, run_id=body.analysis_id)
+                                   original_case=original, cancel=cancel, run_id=body.analysis_id,
+                                   **({"prepared": prepared} if prepared else {}))
             public = student_analysis(package, result)
-            for name in ("checks", "witness_reproductions", "candidate_sha256", "suite_sha256", "candidate_source", "planned_cases"):
+            for name in ("witness_reproductions", "candidate_sha256", "suite_sha256", "suite_name",
+                         "candidate_source", "planned_cases", "prepared_artifact_sha256", "prepared_planned"):
                 if name in result:
                     public[name] = result[name]
+            if "checks" in result:
+                public["checks"] = [{key: row[key] for key in ("kind", "labels", "status", "execution_status") if key in row}
+                                    if row["kind"] == "prepared_regression" else row for row in result["checks"]]
             return public
-        return catalog_operation(body, request, recheck)
+        return catalog_operation(body, request, recheck, include_edition=True)
 
     @router.post("/catalog/performance")
     def measure_catalog(body: CatalogPerformance, request: Request):

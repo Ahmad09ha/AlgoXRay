@@ -499,12 +499,14 @@ async function start(mode, rechecking = false) {
     analysis_id: crypto.randomUUID().replaceAll("-", "") };
   if (mode === "trace") body.stdin = rechecking ? current.witness.stdin : by("manual-input").value;
   if (rechecking) {
+    body.package_key = current.problem.key;
     body.candidate = by("candidate").value;
     if (!body.candidate.trim()) {
       text("recheck-result", "ألصق الحل المعدّل أولًا.");
       return;
     }
     body.original_stdin = current.original_witness?.stdin || null;
+    body.prepared_artifact_sha256 = current.search?.prepared_artifact_sha256 || null;
   } else {
     body.model = by("hint-model").value;
     body.cloud_consent = !localModel(body.model) && by("hint-cloud-consent").checked;
@@ -520,13 +522,15 @@ async function start(mode, rechecking = false) {
     if (run !== result.analysis_id) return;
     if (rechecking) {
       repair = result;
-      text("recheck-result", result.status === "passed_named_tests" ? "اجتاز الحل المعدّل جميع الفحوص المحددة." :
-        result.status === "cancelled" ? "أُلغيت إعادة التحقق." : "لم يجتز الحل المعدّل جميع الفحوص المحددة.");
+      const progress = Number.isInteger(result.planned_cases)
+        ? " " + (result.checks?.length ?? 0) + "/" + result.planned_cases + " فحصاً." : "";
+      text("recheck-result", (result.status === "passed_named_tests" ? "اجتاز الحل المعدّل جميع الفحوص المحددة." :
+        result.status === "cancelled" ? "أُلغيت إعادة التحقق." : "لم يجتز الحل المعدّل جميع الفحوص المحددة.") + progress);
       by("checks").replaceChildren();
       for (const row of result.checks ?? []) {
         const item = document.createElement("li");
         const label = { witness: "الشاهد المصغّر", original_witness: "الشاهد الأصلي",
-          owner_control: "اختبار معلوم", generated_regression: "اختبار مولّد" };
+          owner_control: "اختبار معلوم", generated_regression: "اختبار مولّد", prepared_regression: "اختبار من الحزمة المنشورة" };
         item.dataset.status = row.status;
         item.textContent = label[row.kind] + " · " + (row.status === "match" ? "اجتاز" :
           row.status === "oracle_unavailable" ? "تعذّر الحكم" : "خرج مختلف أو خطأ تشغيل");

@@ -125,12 +125,29 @@ def main():
                     expect(page.locator("#trace-table-grid")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     page.screenshot(path=str(args.output / "student-trace-table-mobile.png"), full_page=True)
+                    page.set_viewport_size({"width": 1360, "height": 950})
+                    page.locator("#student-source").fill("n=int(input())\nprint('YES' if n%2==0 else 'NO')\n")
+                    with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/analyze"), timeout=330000) as failure:
+                        page.locator("#analyze").click()
+                    failed = failure.value.json()
+                    assert failed["status"] == "observed_mismatch"
+                    expected_artifact = failed["search"]["prepared_artifact_sha256"]
+                    page.locator("#tab-repair").click()
+                    page.locator("#candidate").fill(source)
+                    with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/recheck"), timeout=330000) as recheck:
+                        page.locator("#recheck").click()
+                    verified = recheck.value.json()
+                    assert verified["status"] == "passed_named_tests", verified["status"]
+                    assert verified["prepared_planned"] == fixture["published_tests"]
+                    assert verified["prepared_artifact_sha256"] == expected_artifact
+                    assert len(verified["checks"]) == verified["planned_cases"]
                 browser.close()
             assert not errors, errors
             print(json.dumps({"status": "passed", "operator_restored_job": True,
                               "catalog_rollback_smoke": True,
                               "student_prepared_tests": result["search"]["unique_executed"],
                               "trace_table_smoke": args.problem == "cf4a",
+                              "prepared_recheck_smoke": args.problem == "cf4a",
                               "knowledge_review_smoke": args.knowledge_review_smoke, "browser_errors": errors}, ensure_ascii=True))
         finally:
             server.terminate()

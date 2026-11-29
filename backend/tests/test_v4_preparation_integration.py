@@ -135,6 +135,23 @@ def test_operator_start_cancel_resume_publish_and_student_search(package, monkey
     assert all(src == "independent-correct" for src, _ in calls[start:])
     assert "mutants" not in result and "decisions" not in result and "reference_source" not in result
 
+    from algoxray.v4_repair import verify_repair
+    monkeypatch.setattr(v4_api, "verify_repair", lambda *args, **kwargs: verify_repair(*args, run=worker, **kwargs))
+    recheck = {"problem_id": "cf4a", "package_key": key, "mode": "trace", "source": "known-wrong",
+               "stdin": "4\n", "candidate": "independent-correct", "analysis_id": "2"*32,
+               "prepared_artifact_sha256": result["search"]["prepared_artifact_sha256"]}
+    response = client.post("/api/v4/catalog/recheck", json=recheck)
+    assert response.status_code == 200, response.text
+    checked = response.json()
+    assert checked["status"] == "passed_named_tests"
+    assert checked["prepared_artifact_sha256"] == recheck["prepared_artifact_sha256"]
+    assert checked["prepared_planned"] == result["search"]["prepared_planned"]
+    assert len([r for r in checked["checks"] if "prepared_regression" in r["labels"]]) == checked["prepared_planned"]
+    private = [r for r in checked["checks"] if r["kind"] == "prepared_regression"]
+    assert private and all(not {"case", "expected", "actual"}.intersection(row) for row in private)
+    response = client.post("/api/v4/catalog/recheck", json={**recheck, "prepared_artifact_sha256":"8"*64})
+    assert response.status_code == 422
+
 
 def test_model_semantic_edit_requires_execution_witness(package):
     class Semantic:
@@ -317,6 +334,8 @@ def sort_contract_package():
         "logic_contract": {"version": 1, "source_basis": "Original task definition reviewed for development.",
                            "properties": [{"id": "sort", "kind": "sorted_integer_multiset", "field": "a"}],
                            "relations": [{"id": "reverse", "kind": "reverse_list_same_output", "field": "a"},
+                                         {"id": "sort_input", "kind": "sort_list_same_output", "field": "a"},
+                                         {"id": "translate", "kind": "translate_list_integer_output", "field": "a", "offset": -2},
                                          {"id": "scale", "kind": "scale_list_integer_output", "field": "a", "factor": 2}]}
     }
 
@@ -341,6 +360,7 @@ def test_reviewed_logic_properties_and_relations_are_verified():
     assert result["status"] == "completed", result["stop_reason"]
     assert result["quality"]["reviewed_property_observations"] == len(result["tests"])
     assert result["quality"]["reviewed_relation_observations"] >= 2
+    assert {"sort_input", "translate"} <= {row["rule_id"] for row in result["relations"]}
     assert all(r["authority"] == "owner_reviewed_logic_contract" for r in result["relations"])
     assert all(r["reference_observation"] == "accepted" for r in result["relations"])
     assert all(not r["student_verdict_allowed"] for r in result["relations"])
@@ -390,6 +410,7 @@ def test_prepared_publication_rejects_late_results_and_can_roll_back(package, tm
         catalog.publish(key, True, prepared_key=second, expected_revision=initial)
     catalog.publish(key, True, prepared_key=second, expected_revision=1)
     assert catalog.resolve("cf4a", key)[1] == second
+    assert catalog.resolve("cf4a", key, prepared_key=first)[1] == first
     assert pinned_suite == first
 
     def stale(*_):
@@ -519,3 +540,37 @@ def test_reference_runtime_uses_only_uninstrumented_guest_clock(package):
     assert timing["measured_cases"] == len(artifact["tests"])
     assert timing["samples"] == 2 * len(artifact["tests"])
     assert timing["median_case_wall_ms"] == timing["slowest_case_wall_ms"] == .25
+
+
+def test_prepared_repair_detects_candidate_regression_using_saved_oracle(package, monkeypatch):
+    from algoxray.v4_repair import verify_repair
+
+    monkeypatch.setenv("ALGOXRAY_V4_IMAGE", IMAGE)
+    worker, calls = worker_for(package)
+    prepared = prepare(package, limits=limits(), image=IMAGE, run=worker, provider=Planner())
+    regression = next(row for row in prepared["tests"] if row["case"] == {"w": 6})
+
+    def run(source, stdin, **options):
+        result = worker(source, stdin, **options)
+        if source == "partial-fix" and stdin != regression["stdin"]:
+            result["stdout"] = "YES" if int(stdin) >= 4 and int(stdin) % 2 == 0 else "NO"
+        return result
+
+    start = len(calls)
+    result = verify_repair(package, "known-wrong", "partial-fix", {"w": 4}, run=run, prepared=prepared)
+    assert result["status"] == "not_passed_or_inconclusive"
+    assert any(row["case"] == {"w": 6} and row["status"] == "not_passed" for row in result["checks"])
+    assert (package["reference"], regression["stdin"]) not in calls[start:]
+
+
+@pytest.mark.parametrize(("kind", "accepted", "rejected"),
+                         [("minimum_integer", "-4", "7"), ("maximum_integer", "7", "-4"),
+                          ("integer_in_input", "2", "3")])
+def test_reviewed_scalar_output_from_list(kind, accepted, rejected):
+    from algoxray.v4_preparation_properties import property_observations
+
+    package = sort_contract_package()
+    package["logic_contract"]["properties"] = [{"id": "scalar", "kind": kind, "field": "a"}]
+    case = {"n": 3, "a": [7, -4, 2]}
+    assert property_observations(package, case, accepted)[0]["status"] == "satisfied"
+    assert property_observations(package, case, rejected)[0]["status"] == "violated"
