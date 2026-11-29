@@ -128,6 +128,234 @@ def l_141A(raw):
     return len(rows) == 3 and all(1 <= len(r.strip()) <= 100 and r.strip().isascii() and r.strip().isalpha() and r.strip().isupper() for r in rows)
 
 
+# ------------------------------------------- 1.5 held-out graph problems
+# Oracles use a different method from the references; checkers state the
+# real Codeforces constraints, including those the imported text lost.
+def _pairs(rows, n, *, width=2, simple=True, directed=False, ordered=False, wmax=None):
+    seen = set()
+    for row in rows:
+        t = ints(row)
+        if len(t) != width:
+            return None
+        u, v = t[0], t[1]
+        if not (1 <= u <= n and 1 <= v <= n) or u == v or (ordered and not u < v):
+            return None
+        if wmax is not None and not 1 <= t[2] <= wmax:
+            return None
+        key = (u, v) if directed else (min(u, v), max(u, v))
+        if simple and key in seen:
+            return None
+        seen.add(key)
+    return [ints(r) for r in rows]
+
+
+def _adj(n, edges, directed=False):
+    adj = {v: [] for v in range(1, n + 1)}
+    for e in edges:
+        adj[e[0]].append(e[1])
+        if not directed:
+            adj[e[1]].append(e[0])
+    return adj
+
+
+def _components(n, edges):
+    adj, seen, parts = _adj(n, edges), set(), []
+    for s in range(1, n + 1):
+        if s in seen:
+            continue
+        part, queue = [s], deque([s]); seen.add(s)
+        while queue:
+            for y in adj[queue.popleft()]:
+                if y not in seen:
+                    seen.add(y); part.append(y); queue.append(y)
+        parts.append(part)
+    return parts
+
+
+def _is_tree(n, edges):
+    return len(edges) == n - 1 and len(_components(n, edges)) == 1
+
+
+def _bfs(n, start, neighbours):
+    dist = {start: 0}; queue = deque([start])
+    while queue:
+        x = queue.popleft()
+        for y in neighbours(x):
+            if y not in dist:
+                dist[y] = dist[x] + 1; queue.append(y)
+    return dist
+
+
+def o_445B(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    return str(2 ** (n - len(_components(n, [ints(r) for r in rows[1:1 + m]]))))
+
+def l_445B(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    return (1 <= n <= 50 and 0 <= m <= n * (n - 1) // 2 and len(rows) == m + 1
+            and _pairs(rows[1:], n, ordered=True) is not None)
+
+def o_601A(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    rail = {frozenset(ints(r)) for r in rows[1:1 + m]}
+    train = _bfs(n, 1, lambda x: [y for y in range(1, n + 1) if frozenset((x, y)) in rail])
+    bus = _bfs(n, 1, lambda x: [y for y in range(1, n + 1) if y != x and frozenset((x, y)) not in rail])
+    return str(max(train[n], bus[n])) if n in train and n in bus else "-1"
+
+def l_601A(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    return 2 <= n <= 400 and 0 <= m <= n * (n - 1) // 2 and len(rows) == m + 1 and _pairs(rows[1:], n) is not None
+
+def o_580C(raw):
+    rows = lines(raw); n, m = ints(rows[0]); cat = [0] + ints(rows[1])
+    adj = _adj(n, [ints(r) for r in rows[2:]])
+    run = {1: cat[1]}; order = [1]; parent = {1: 0}; good = 0
+    for v in order:  # breadth-first over the tree, carrying the current run of cats
+        children = [w for w in adj[v] if w != parent[v]]
+        if run[v] <= m and not children:
+            good += 1
+        for w in children:
+            parent[w] = v; run[w] = run[v] + 1 if cat[w] else 0
+            if run[v] <= m:
+                order.append(w)
+    return str(good)
+
+def l_580C(raw):
+    rows = lines(raw); n, m = ints(rows[0]); a = ints(rows[1])
+    edges = _pairs(rows[2:], n)
+    return (2 <= n <= 10**5 and 1 <= m <= n and len(a) == n and set(a) <= {0, 1} and len(rows) == n + 1
+            and edges is not None and _is_tree(n, edges))
+
+def o_690C2(raw):
+    rows = lines(raw); n, m = ints(rows[0]); adj = _adj(n, [ints(r) for r in rows[1:1 + m]])
+    # Longest path through each vertex from the two tallest child heights (post-order).
+    order, parent = [1], {1: 0}
+    for v in order:
+        for w in adj[v]:
+            if w != parent[v]:
+                parent[w] = v; order.append(w)
+    height, best = {}, 0
+    for v in reversed(order):
+        tops = sorted((height[w] + 1 for w in adj[v] if w != parent[v]), reverse=True)[:2]
+        height[v] = tops[0] if tops else 0
+        best = max(best, sum(tops))
+    return str(best)
+
+def l_690C2(raw):
+    rows = lines(raw); n, m = ints(rows[0]); edges = _pairs(rows[1:], n)
+    return 1 <= n <= 10**5 and 1 <= m <= 10**5 and len(rows) == m + 1 and edges is not None and _is_tree(n, edges)
+
+def o_862B(raw):
+    rows = lines(raw); n = ints(rows[0])[0]
+    depth = _bfs(n, 1, lambda x, adj=_adj(n, [ints(r) for r in rows[1:]]): adj[x])
+    even = sum(1 for d in depth.values() if d % 2 == 0)
+    return str(even * (n - even) - (n - 1))
+
+def l_862B(raw):
+    rows = lines(raw); n = ints(rows[0])[0]; edges = _pairs(rows[1:], n)
+    return 1 <= n <= 10**5 and len(rows) == n and edges is not None and _is_tree(n, edges)
+
+def o_825E(raw):
+    import heapq
+    rows = lines(raw); n, m = ints(rows[0]); edges = [ints(r) for r in rows[1:1 + m]]
+    preds = {v: [] for v in range(1, n + 1)}; remaining = Counter()
+    for v, u in edges:
+        preds[u].append(v); remaining[v] += 1
+    # Give the largest free label to the largest vertex with no unlabelled successor.
+    ready = [(-v, v) for v in range(1, n + 1) if remaining[v] == 0]; heapq.heapify(ready)
+    label = {}
+    for value in range(n, 0, -1):
+        _, v = heapq.heappop(ready); label[v] = value
+        for p in preds[v]:
+            remaining[p] -= 1
+            if remaining[p] == 0:
+                heapq.heappush(ready, (-p, p))
+    return " ".join(str(label[v]) for v in range(1, n + 1))
+
+def l_825E(raw):
+    rows = lines(raw); n, m = ints(rows[0]); edges = _pairs(rows[1:], n, directed=True)
+    if not (2 <= n <= 10**5 and 1 <= m <= 10**5 and len(rows) == m + 1 and edges is not None):
+        return False
+    indegree = Counter(u for _, u in edges); adj = _adj(n, edges, directed=True)
+    queue = deque(v for v in range(1, n + 1) if indegree[v] == 0); seen = 0
+    while queue:
+        seen += 1
+        for y in adj[queue.popleft()]:
+            indegree[y] -= 1
+            if indegree[y] == 0:
+                queue.append(y)
+    return seen == n
+
+def o_938D(raw):
+    import heapq
+    rows = lines(raw); n, m = ints(rows[0]); a = ints(rows[m + 1])
+    adj = {v: [] for v in range(1, n + 1)}
+    for v, u, w in (ints(r) for r in rows[1:1 + m]):
+        adj[v].append((u, w)); adj[u].append((v, w))
+    # Every city starts at its own concert price; a round trip costs twice the edge.
+    best = {v: a[v - 1] for v in adj}; heap = [(c, v) for v, c in best.items()]; heapq.heapify(heap)
+    while heap:
+        c, v = heapq.heappop(heap)
+        if c != best[v]:
+            continue
+        for u, w in adj[v]:
+            if c + 2 * w < best[u]:
+                best[u] = c + 2 * w; heapq.heappush(heap, (best[u], u))
+    return " ".join(str(best[v]) for v in range(1, n + 1))
+
+def l_938D(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    if not (2 <= n <= 2 * 10**5 and 1 <= m <= 2 * 10**5 and len(rows) == m + 2):
+        return False
+    a = ints(rows[m + 1])
+    return (_pairs(rows[1:m + 1], n, width=3, wmax=10**12) is not None and len(a) == n and all(1 <= x <= 10**12 for x in a))
+
+def o_977E(raw):
+    rows = lines(raw); n, m = ints(rows[0]); edges = [ints(r) for r in rows[1:1 + m]]
+    degree = Counter(v for e in edges for v in e)
+    return str(sum(1 for part in _components(n, edges) if len(part) >= 3 and all(degree[v] == 2 for v in part)))
+
+def l_977E(raw):
+    rows = lines(raw); n, m = ints(rows[0])
+    return 1 <= n <= 2 * 10**5 and 0 <= m <= 2 * 10**5 and len(rows) == m + 1 and _pairs(rows[1:], n) is not None
+
+
+GRAPH_CASES = {
+    "445B": dict(url="https://codeforces.com/problemset/problem/445/B", oracle=o_445B, legal=l_445B, family="components",
+        reference="n,m=map(int,input().split())\np=list(range(n+1))\ndef f(x):\n    while p[x]!=x:\n        p[x]=p[p[x]]\n        x=p[x]\n    return x\nc=n\nfor _ in range(m):\n    a,b=map(int,input().split())\n    a=f(a);b=f(b)\n    if a!=b:\n        p[a]=b\n        c-=1\nprint(2**(n-c))\n",
+        bug=("    a=f(a);b=f(b)\n", ""), witness="3 3\n1 2\n1 3\n2 3\n",
+        invalid=["3 1\n2 1", "2 2\n1 2\n1 2", "51 0", "2 1\n1 1"]),
+    "601A": dict(url="https://codeforces.com/problemset/problem/601/A", oracle=o_601A, legal=l_601A, family="bfs_distance",
+        reference="from collections import deque\nn,m=map(int,input().split())\ng=[[False]*(n+1) for _ in range(n+1)]\nfor _ in range(m):\n    u,v=map(int,input().split())\n    g[u][v]=g[v][u]=True\nrail=not g[1][n]\ndist=[-1]*(n+1)\ndist[1]=0\nq=deque([1])\nwhile q:\n    x=q.popleft()\n    for y in range(1,n+1):\n        if y!=x and g[x][y]==rail and dist[y]<0:\n            dist[y]=dist[x]+1\n            q.append(y)\nprint(dist[n])\n",
+        bug=("rail=not g[1][n]", "rail=g[1][n]"), witness="4 2\n1 3\n3 4\n",
+        invalid=["1 0", "3 1\n1 1", "3 2\n1 2\n2 1", "401 0"]),
+    "580C": dict(url="https://codeforces.com/problemset/problem/580/C", oracle=o_580C, legal=l_580C, family="tree_dfs",
+        reference="n,m=map(int,input().split())\na=[0]+list(map(int,input().split()))\nadj=[[] for _ in range(n+1)]\nfor _ in range(n-1):\n    x,y=map(int,input().split())\n    adj[x].append(y)\n    adj[y].append(x)\nans=0\nstack=[(1,0,a[1])]\nwhile stack:\n    v,p,c=stack.pop()\n    if c>m:\n        continue\n    leaf=True\n    for w in adj[v]:\n        if w!=p:\n            leaf=False\n            stack.append((w,v,c+1 if a[w] else 0))\n    if leaf:\n        ans+=1\nprint(ans)\n",
+        bug=("c+1 if a[w] else 0", "c+a[w]"), witness="3 1\n1 0 1\n1 2\n2 3\n",
+        invalid=["1 1\n0", "3 1\n1 0 2\n1 2\n2 3", "3 1\n1 0 1\n1 2\n1 2", "3 4\n0 0 0\n1 2\n2 3"]),
+    "690C2": dict(url="https://codeforces.com/problemset/problem/690/C2", oracle=o_690C2, legal=l_690C2, family="tree_diameter",
+        reference="from collections import deque\nn,m=map(int,input().split())\nadj=[[] for _ in range(n+1)]\nfor _ in range(m):\n    a,b=map(int,input().split())\n    adj[a].append(b)\n    adj[b].append(a)\ndef far(s):\n    d=[-1]*(n+1)\n    d[s]=0\n    q=deque([s])\n    while q:\n        x=q.popleft()\n        for y in adj[x]:\n            if d[y]<0:\n                d[y]=d[x]+1\n                q.append(y)\n    best=max(range(1,n+1),key=lambda v:d[v])\n    return best,d[best]\nu,first=far(1)\nprint(far(u)[1])\n",
+        bug=("print(far(u)[1])", "print(first)"), witness="3 2\n1 2\n1 3\n",
+        invalid=["3 3\n1 2\n2 3\n1 3", "3 1\n1 2", "2 1\n1 1"]),
+    "862B": dict(url="https://codeforces.com/problemset/problem/862/B", oracle=o_862B, legal=l_862B, family="bipartite",
+        reference="n=int(input())\nadj=[[] for _ in range(n+1)]\nfor _ in range(n-1):\n    u,v=map(int,input().split())\n    adj[u].append(v)\n    adj[v].append(u)\ncolor=[-1]*(n+1)\ncolor[1]=0\nstack=[1]\nwhile stack:\n    x=stack.pop()\n    for y in adj[x]:\n        if color[y]<0:\n            color[y]=1-color[x]\n            stack.append(y)\na=color.count(0)\nb=n-a\nprint(a*b-(n-1))\n",
+        bug=("color[y]=1-color[x]", "color[y]=1"), witness="4\n1 2\n2 3\n3 4\n",
+        invalid=["0", "3\n1 2\n1 2", "2\n1 1"]),
+    "825E": dict(url="https://codeforces.com/problemset/problem/825/E", oracle=o_825E, legal=l_825E, family="dag_topological",
+        reference="import heapq\nn,m=map(int,input().split())\nradj=[[] for _ in range(n+1)]\nout=[0]*(n+1)\nfor _ in range(m):\n    v,u=map(int,input().split())\n    radj[u].append(v)\n    out[v]+=1\nsign=-1\nh=[sign*v for v in range(1,n+1) if out[v]==0]\nheapq.heapify(h)\nlabel=[0]*(n+1)\nk=n\nwhile h:\n    v=sign*heapq.heappop(h)\n    label[v]=k\n    k-=1\n    for w in radj[v]:\n        out[w]-=1\n        if out[w]==0:\n            heapq.heappush(h,sign*w)\nprint(*label[1:])\n",
+        bug=("sign=-1", "sign=1"), witness="3 1\n2 1\n",
+        invalid=["2 1\n1 1", "2 2\n1 2\n2 1", "3 2\n1 2\n1 2", "2 0"]),
+    "938D": dict(url="https://codeforces.com/problemset/problem/938/D", oracle=o_938D, legal=l_938D, family="dijkstra",
+        reference="import heapq\nn,m=map(int,input().split())\ng=[[] for _ in range(n+1)]\nfor _ in range(m):\n    v,u,w=map(int,input().split())\n    g[v].append((u,2*w))\n    g[u].append((v,2*w))\na=list(map(int,input().split()))\nfor i in range(1,n+1):\n    g[0].append((i,a[i-1]))\nd=[None]*(n+1)\nh=[(0,0)]\nwhile h:\n    c,x=heapq.heappop(h)\n    if d[x] is not None:\n        continue\n    d[x]=c\n    for y,w in g[x]:\n        if d[y] is None:\n            heapq.heappush(h,(c+w,y))\nprint(*d[1:])\n",
+        bug=("(u,2*w)", "(u,w)"), witness="2 1\n1 2 1\n1 10\n",
+        invalid=["2 1\n1 1 5\n1 1", "2 1\n1 2 0\n1 1", "2 2\n1 2 1\n2 1 1\n1 1", "2 1\n1 2 1\n1"]),
+    "977E": dict(url="https://codeforces.com/problemset/problem/977/E", oracle=o_977E, legal=l_977E, family="cycle_detection",
+        reference="n,m=map(int,input().split())\np=list(range(n+1))\ndeg=[0]*(n+1)\ndef f(x):\n    while p[x]!=x:\n        p[x]=p[p[x]]\n        x=p[x]\n    return x\nfor _ in range(m):\n    v,u=map(int,input().split())\n    deg[v]+=1\n    deg[u]+=1\n    p[f(v)]=f(u)\nbad=set()\nfor v in range(1,n+1):\n    if deg[v]!=2:\n        bad.add(f(v))\nprint(sum(1 for v in range(1,n+1) if f(v)==v and v not in bad))\n",
+        bug=("if deg[v]!=2:", "if deg[v]<2:"), witness="4 6\n1 2\n1 3\n1 4\n2 3\n2 4\n3 4\n",
+        invalid=["2 1\n1 1", "2 2\n1 2\n2 1", "0 0", "3 1\n1 4"]),
+}
+
+
 # ----------------------------------------------------- operator-side data
 CASES = {
     "492B": dict(url="https://codeforces.com/problemset/problem/492/B", oracle=o_492B, legal=l_492B, float=True,
@@ -167,10 +395,15 @@ CASES = {
 
 
 def same(spec, got, want):
+    """Token comparison; Codeforces accepts trailing spaces after the last number."""
     a, b = got.split(), want.split()
     if not spec.get("float"):
         return a == b
     return len(a) == len(b) and all(abs(float(x) - float(y)) <= 1e-6 * max(1.0, abs(float(y))) for x, y in zip(a, b))
+
+
+SETS = {"de05": CASES, "graph": GRAPH_CASES}
+ALL_CASES = {**CASES, **GRAPH_CASES}
 
 
 MODEL_LOCK = threading.Lock()
@@ -209,15 +442,15 @@ def source(pid, cache):
     path = cache / (pid + ".json")
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    d = prepare_problem("codeforces", url=CASES[pid]["url"])
+    d = prepare_problem("codeforces", url=ALL_CASES[pid]["url"])
     cache.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
     return d
 
 
 def run_case(pid, out, cache, image, stop_after):
-    spec = CASES[pid]; start = time.monotonic()
-    r = {"id": pid, "url": spec["url"], "stage": "import", "status": "running"}
+    spec = ALL_CASES[pid]; start = time.monotonic()
+    r = {"id": pid, "url": spec["url"], "stage": "import", "status": "running", **({"family": spec["family"]} if "family" in spec else {})}
     model = SerialModel()
 
     def step(name, **kw):
@@ -301,7 +534,11 @@ def run_case(pid, out, cache, image, stop_after):
         r["student_wrong"] = {"status": result["status"], "fault_line": fault_line, "witness_stdin": str(w.get("stdin", ""))[:200],
                               "trace_events": len(trace.get("events", [])), "profile": bool(trace.get("profile")),
                               "flow": bool(result.get("observed_flow")), "trace_tables": bool(result.get("trace_tables")),
-                              "visualization": result.get("visualization")}
+                              "visualization": result.get("visualization"),
+                              "diagram": {k: v for k, v in (result.get("diagram") or {}).items() if k in ("kind", "too_large", "size", "directed")}
+                                         | ({"vertices": len(result["diagram"]["vertices"]), "edges": len(result["diagram"]["edges"]),
+                                             "weights": "weights" in result["diagram"]} if (result.get("diagram") or {}).get("vertices") else {}),
+                              "vertex_overlays": [(o["function"], o["name"], o["alignment"]) for o in result.get("vertex_overlays", [])]}
         if result["status"] != "observed_mismatch":
             r.update(status="wrong_not_detected", error=result["status"]); return r
         assert same(spec, spec["oracle"](w["stdin"]), str(w.get("expected", spec["oracle"](w["stdin"])))), "Witness expected output disagrees"
@@ -343,11 +580,12 @@ def main():
     p.add_argument("--cache", type=Path, required=True, help="Imported statements (kept outside Git)")
     p.add_argument("--image", required=True)
     p.add_argument("--only", nargs="*")
+    p.add_argument("--set", choices=sorted(SETS), default="de05", help="Held-out problem set when --only is not given")
     p.add_argument("--parallel", type=int, default=2)
     p.add_argument("--stop-after", choices=["authoring", "all"], default="all")
     args = p.parse_args(); os.environ["ALGOXRAY_V4_IMAGE"] = args.image
     args.output.mkdir(parents=True, exist_ok=True)
-    ids = args.only or list(CASES)
+    ids = args.only or list(SETS[args.set])
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
         for f in as_completed([pool.submit(run_case, pid, args.output, args.cache, args.image, args.stop_after) for pid in ids]):
             f.result()

@@ -182,6 +182,9 @@ def compile_ir(statement,ir,intake=None):
             if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
                 pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
             canonical_notes.append("constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
+    graph_notes,graph_evidence=canonical_graph_counts(statement,manifest,ir.get("evidence",[]))
+    if graph_notes:
+        canonical_notes.extend(graph_notes);ir={**ir,"evidence":graph_evidence}
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -195,7 +198,7 @@ def compile_ir(statement,ir,intake=None):
     if added:
         evidence=evidence+added;canonical_notes.append(note)
     if intake and sample_issues(manifest,intake):
-        repaired=structural_repair(manifest,intake,evidence)
+        repaired=structural_repair(manifest,intake,evidence,statement)
         if repaired is not None:
             manifest,evidence,note=repaired
             canonical_notes.append(note)
@@ -271,7 +274,67 @@ def unsupported_element_refs(manifest,evidence):
                 notes.append("%s.%s_from %s removed: the cited bound is the literal %s"%(f["name"],attr,parent,f[attr]))
     return notes
 
-def _structural_edits(manifest,intake,evidence):
+def _edge_list_edits(manifest,evidence,statement):
+    """A line of 2 (or 3, weighted) integers counted by an earlier integer is an edge list.
+
+    Only proposed when the endpoints share one range whose quotation names
+    the vertex count, nothing relates the endpoints to each other (an order
+    such as "x < y" cannot be stated by `edges`, so it is never dropped), and
+    structural_repair later confirms that every published sample parses.
+    """
+    from .v4_draft_review import notation
+    fields=manifest["fields"];by_name={f["name"]:f for f in fields};order=[f["name"] for f in fields];edits=[]
+    if "repeat" in manifest or any(f["kind"]=="edges" for f in fields):return edits
+    relations=manifest.get("relations",[])
+
+    def bounded_by(r,v):
+        """The relation says only endpoint <= v, which an edge list over v already enforces."""
+        return (r.get("left")==v and r.get("op")=="ge") or (r.get("right")==v and r.get("op")=="le")
+    for k,line in enumerate(manifest["lines"]):
+        row=[by_name[n] for n in line]
+        if k==0 or len(row) not in (2,3) or any(f["kind"]!="int" or set(f)-{"name","kind","min","max"} for f in row):continue
+        u,w=row[0],row[1];weight=row[2] if len(row)==3 else None
+        if (u["min"],u["max"])!=(w["min"],w["max"]) or u["min"] not in (0,1):continue
+        quotes=[e["quote"] for e in evidence if type(e) is dict and e.get("field") in (u["name"],w["name"]) and type(e.get("quote")) is str]
+        ends=r"(?<![A-Za-z0-9_])(?:%s|%s)(?![A-Za-z0-9_])"%(re.escape(u["name"]),re.escape(w["name"]))
+        if any(re.search(ends+r"\s*(?:<|>|≤|≥|<=|>=)\s*"+ends,notation(q)) for q in quotes):continue
+        earlier=[f for f in fields[:order.index(line[0])] if f["kind"]=="int" and f["name"] not in line]
+        vertices=[f for f in earlier if f["min"]>=1 and quotes and all(_names(q,f["name"]) for q in quotes)]
+        if len(vertices)!=1:continue
+        v=vertices[0]
+        touching=[r for r in relations if {r.get("left"),r.get("right")}&set(line)]
+        if any(not bounded_by(r,v["name"]) for r in touching):continue
+        for c in earlier:
+            if c is v or c["min"]<0:continue
+            name=next(x for x in ("edges","edge_list",u["name"]+"_"+w["name"]) if x not in by_name)
+            edge={"name":name,"kind":"edges","min":u["min"],"max":u["min"]+v["max"]-1,"vertices_from":v["name"],"count_from":c["name"],"base":u["min"]}
+            if weight is not None:edge["weights"]={"min":weight["min"],"max":weight["max"]}
+            counted=_input_sentences(statement,r"(?<![A-Za-z0-9_])"+re.escape(c["name"])+r"(?![A-Za-z0-9_])\s+lines?\b")
+            def to_edges(m,ev,line=line,edge=edge,v=v,quotes=quotes,counted=counted,weight=weight,touching=touching):
+                gone=set(line)
+                fields_out=[];placed=False
+                for x in m["fields"]:
+                    if x["name"] in gone:
+                        if not placed:fields_out.append(edge);placed=True
+                        continue
+                    fields_out.append(x)
+                lines_out=[[edge["name"]] if row==line else row for row in m["lines"]]
+                kept=[e for e in ev if e.get("field") not in gone]
+                kept.append({"field":edge["name"],"attribute":"vertices_from","quote":quotes[0]})
+                kept.append({"field":edge["name"],"attribute":"base","quote":quotes[0]})
+                if counted:kept.append({"field":edge["name"],"attribute":"count_from","quote":counted[0][:600]})
+                if weight is not None:
+                    kept+=[{"field":edge["name"],"attribute":"weights","quote":e["quote"]} for e in ev if e.get("field")==weight["name"]][:1]
+                out={**m,"fields":fields_out,"lines":lines_out}
+                rest=[r for r in m.get("relations",[]) if r not in touching]
+                if rest:out["relations"]=rest
+                else:out.pop("relations",None)
+                return out,kept
+            edits.append((to_edges,"line %s read as edge list %s over %s vertices counted by %s: every published sample has that many such lines"%(
+                " ".join(line),name,v["name"],c["name"])))
+    return edits
+
+def _structural_edits(manifest,intake,evidence,statement=""):
     """Candidate structural edits; each returns (manifest, evidence) or None."""
     samples=intake.get("samples") or [];fields=manifest["fields"];first=fields[0];order=[f["name"] for f in fields];edits=[]
     if "repeat" not in manifest and first["kind"]=="int" and manifest["lines"][0][0]==first["name"] and first["min"]>=1 and len(fields)>1:
@@ -304,16 +367,16 @@ def _structural_edits(manifest,intake,evidence):
                 def drop(m,ev,f=f,attr=attr):
                     return {**m,"fields":[{k:v for k,v in x.items() if k!=attr} if x["name"]==f["name"] else x for x in m["fields"]]},ev
                 edits.append((drop,"%s.%s %s removed: a published sample, which is a legal input, violates it"%(f["name"],attr,f[attr])))
-    return edits
+    return edits+_edge_list_edits(manifest,evidence,statement)
 
-def structural_repair(manifest,intake,evidence):
+def structural_repair(manifest,intake,evidence,statement=""):
     """The unique smallest set of structural edits under which every sample parses.
 
     Published samples are legal inputs, so they may falsify a declared repeat,
     length or element reference. Field bounds are never changed; ties fail.
     Returns (manifest, evidence, note) or None.
     """
-    edits=_structural_edits(manifest,intake,evidence)[:8]
+    edits=_structural_edits(manifest,intake,evidence,statement)[:8]
     from itertools import combinations
     for size in (1,2):
         accepted=[]
@@ -332,6 +395,59 @@ def structural_repair(manifest,intake,evidence):
         if len(accepted)==1:return accepted[0]
         if accepted:return None
     return None
+
+def _input_sentences(statement,pattern):
+    """Sentences of the Input section that match `pattern`, in source order."""
+    section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
+    text=section.group(1) if section else ""
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and re.search(pattern,s,re.I)]
+
+def canonical_graph_counts(statement,manifest,evidence):
+    """Exact rewrites of edge-list counts that the field grammar cannot state directly.
+
+    * count_from "n-1" over n vertices becomes tree=true, but only when an
+      Input sentence states a tree; that sentence becomes the citation.
+    * a count m quoted as "m <= n(n-1)/2" (or n(n-1)) gets that expression at
+      the largest n as its maximum, and the per-case inequality as a constraint.
+    Returns (notes, evidence); citations of removed attributes are dropped.
+    Anything else stays as proposed.
+    """
+    from .v4_draft_review import pair_count_divisor
+    by_name={f["name"]:f for f in manifest["fields"]};notes=[];evidence=list(evidence)
+    for f in manifest["fields"]:
+        if f.get("kind")!="edges":continue
+        v=f.get("vertices_from");c=f.get("count_from")
+        if type(c) is str and c not in by_name:
+            expr=re.fullmatch(r"\s*([A-Za-z_]\w*)\s*-\s*1\s*",c)
+            if not expr or expr[1]!=v:
+                raise CompileError("invalid_contract","count_from must name an earlier integer field; use tree=true for exactly n-1 edges of a tree")
+            sentences=_input_sentences(statement,r"\btrees?\b")
+            if not sentences:
+                raise CompileError("invalid_contract","Exactly %s edges without a stated tree: add the edge count as an integer field"%c)
+            if f.get("directed"):
+                raise CompileError("unsupported_structure","A directed tree cannot be stated with tree=true; no constraint may be dropped")
+            removed={"count_from","connected","acyclic","directed","tree"}
+            for attr in removed-{"tree"}:f.pop(attr,None)
+            f["tree"]=True
+            evidence=[e for e in evidence if not (type(e) is dict and e.get("field")==f["name"] and e.get("attribute") in removed)]
+            evidence.append({"field":f["name"],"attribute":"tree","quote":sentences[0][:600]})
+            notes.append("%s.count_from %r is exactly n-1 edges of the stated tree: tree=true (%s)"%(f["name"],c,sentences[0][:160]))
+            continue
+        count,vertices=by_name.get(c),by_name.get(v)
+        if not count or not vertices or count.get("kind")!="int" or vertices.get("kind")!="int":continue
+        quotes=[e["quote"] for e in evidence if type(e) is dict and e.get("field")==c and e.get("attribute")=="max" and type(e.get("quote")) is str]
+        divisors={pair_count_divisor(q,c,v) for q in quotes}-{None}
+        if len(divisors)!=1:continue
+        d=divisors.pop();top=vertices["max"]*(vertices["max"]-1)//d
+        pairs={"mul":[{"ref":v},{"sub":[{"ref":v},1]}]}
+        bound={"le":[{"ref":c},{"div":[pairs,2]} if d==2 else pairs]}
+        if count["max"]!=top:
+            notes.append("%s.max %s replaced by %d: the cited bound is %s(%s-1)%s at %s=%d"%(c,count["max"],top,v,v,"/2" if d==2 else "",v,vertices["max"]))
+            count["max"]=top
+        if bound not in manifest.get("constraints",[]):
+            manifest.setdefault("constraints",[]).append(bound)
+            notes.append("constraint added exactly as cited: %s <= %s(%s-1)%s"%(c,v,v,"/2" if d==2 else ""))
+    return notes,evidence
 
 def quoted_field_bounds(manifest,evidence):
     """Bounds that the cited source inequality states as an earlier field.

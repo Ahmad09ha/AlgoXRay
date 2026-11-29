@@ -5,6 +5,27 @@ ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from
 # Source wording that states each graph guarantee (checked case-insensitively).
 GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bappears? (?:at most )?(?:once|twice)\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
 
+
+def pair_count_divisor(quote,count,vertices):
+    """2 or 1 when the quote bounds `count` by n(n-1)/2 or n(n-1) of `vertices`, else None.
+
+    Reads only the literal source inequality ("0 <= m <= n(n-1)/2"); spacing,
+    multiplication signs and TeX dollars are typography, not meaning.
+    """
+    if type(quote) is not str or not count or not vertices:return None
+    text=re.sub(r"\s|·|\*|\\cdot|\\times|\$","",notation(quote)).replace("<=","≤")
+    c,v=re.escape(count),re.escape(vertices)
+    found=re.search(r"(?<![A-Za-z0-9_])"+c+r"≤"+v+r"\("+v+r"-1\)(/2)?(?![A-Za-z0-9_(/])",text)
+    return None if found is None else (2 if found.group(1) else 1)
+
+
+def pair_count_bound(manifest,field):
+    """The vertex-count field of the edge list whose size `field` gives, if any."""
+    for f in manifest["fields"]:
+        if f.get("kind")=="edges" and f.get("count_from")==field:
+            return f.get("vertices_from")
+    return None
+
 MANUAL_REVIEWS=(
     "Manual semantic review: graph edges, numbering and graph guarantees.",
     "Manual semantic review: declarative input guarantees and their source sentences.",
@@ -228,6 +249,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         value=fields[field][attr];found=quote_in_source(quote,statement)
         if attr in GRAPH_WORDS and type(value) is bool:
             literal=(not value) or (found and re.search(GRAPH_WORDS[attr],quote,re.I) is not None)
+        elif (attr=="max" and found and fields[field]["kind"]=="int" and pair_count_bound(manifest,field) in fields
+              and pair_count_divisor(quote,field,pair_count_bound(manifest,field)) is not None):
+            # "m <= n(n-1)/2": the field maximum is that expression at the largest n.
+            top=fields[pair_count_bound(manifest,field)]["max"]
+            literal=value==top*(top-1)//pair_count_divisor(quote,field,pair_count_bound(manifest,field))
         elif attr in ("vertices_from","count_from") and found:
             literal=re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
         elif attr=="weights" and found and type(value) is dict:
