@@ -79,3 +79,7 @@ branch remains a development branch, not a second user-facing deployment.
 - Compatibility covers replay, not full V3 quality regeneration. New preparation
   can produce improved evidence and new metrics. Native V3 complex grammar,
   general algorithmic diagnosis, independent benchmarking and UX-RECHECK remain open.
+
+## 20-problem live development regression
+
+See [the detailed report](AlgoXRay_20_Problem_Regression_Report.md). Native descending-list order, exact scalar chains/grouped numeric bounds, superscript preservation and explicit unsupported-domain diagnostics implemented. Final 13/20 real problem source contracts passed complete limited-budget execution smoke; 7 blocked on missing domain grammar. 104 saved cases, zero invalid, all 13 correct and wrong student probes behaved as expected. Tutoring reached the injected line on 11/13 and verified a witness fix on 7/13. This is not a held-out or full 100-problem benchmark. Remaining grammar and diagnosis gaps documented in the report. No publication, training, automatic rights approval, or migration of archived metrics.

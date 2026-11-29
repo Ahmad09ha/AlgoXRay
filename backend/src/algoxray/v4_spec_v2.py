@@ -7,7 +7,7 @@ import random
 
 VERSION=2
 MAX_CASES=1000
-FLAGS=("sorted","unique")
+FLAGS=("sorted","descending","unique")
 ELEMENT_BOUNDS=("min_from","max_from")
 OPS={"le","lt","ge","gt","eq"}
 
@@ -43,7 +43,9 @@ def validate_manifest(m):
     prior={}
     for f in m["fields"]:
         if any(k in f for k in FLAGS) and (f["kind"] != "ints" or any(type(f[k]) is not bool for k in FLAGS if k in f)):
-            raise ValueError("sorted/unique require integer list and boolean flags")
+            raise ValueError("List ordering/uniqueness require integer list and boolean flags")
+        if f.get("sorted") and f.get("descending"):
+            raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
         for key in ELEMENT_BOUNDS:
             if key not in f:
@@ -120,7 +122,8 @@ def validate_body(m,c):
             lo, hi = element_bounds(f, c)
             if any(not lo <= item <= hi for item in v):
                 raise ValueError("Element bound violated: " + f["name"])
-            if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be sorted: "+f["name"])
+            if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+f["name"])
+            if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+f["name"])
             if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+f["name"])
         if f["kind"]=="int":
             lo,hi=bounds(m,f,c)
@@ -165,9 +168,9 @@ def generate(m,seed,count):
                 n=f["length"] if "length" in f else c[f["length_from"]]
                 if f.get("unique"):
                     v=list(range(lo,lo+n)) if i==0 else list(range(hi-n+1,hi+1)) if i==1 else rng.sample(range(lo,hi+1),n)
-                    if not f.get("sorted") and i>1:rng.shuffle(v)
+                    if not (f.get("sorted") or f.get("descending")) and i>1:rng.shuffle(v)
                 else:v=[number(lo,hi,i) for _ in range(n)]
-                if f.get("sorted"):v.sort()
+                if f.get("sorted") or f.get("descending"):v.sort(reverse=bool(f.get("descending")))
             c[f["name"]]=v
         return c
     for i in range(count):
@@ -194,7 +197,7 @@ def strategy(m):
                 lo, hi = element_bounds(f, c)
                 n=f["length"] if "length" in f else c[f["length_from"]]
                 v=draw(st.lists(st.integers(lo, hi),min_size=n,max_size=n,unique=f.get("unique",False)))
-                if f.get("sorted"):v.sort()
+                if f.get("sorted") or f.get("descending"):v.sort(reverse=bool(f.get("descending")))
             c[f["name"]]=v
         return c
     if "repeat" not in m:return one()
@@ -248,7 +251,7 @@ def capabilities():
     return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
             "field_kinds":["int","word","ints","matrix"],
             "v2":{"repeat":{"min":1,"max":MAX_CASES,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"list_flags":["sorted","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
+                  "word_choices":{"max_choices":64,"token_length":100},"list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":1000,"scalar_relation_ops":sorted(OPS),
                   "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
                   "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
             "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],

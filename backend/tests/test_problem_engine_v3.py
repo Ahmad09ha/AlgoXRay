@@ -156,3 +156,85 @@ def test_declared_large_list_is_not_clipped_to_worker_limit():
     with pytest.raises(CompileError) as e:compile_ir("Read 10000 integers.",ir)
     assert e.value.code=="execution_capacity_or_domain"
     assert ir["rows"][0][0]["length"]==10000
+
+
+ORDERED_SOURCE=("Input\nThe first line of the input contains two integers n and k "
+                "(1\u2009\u2264\u2009k\u2009\u2264\u2009n\u2009\u2264\u200950) separated by a single space.\n"
+                "The second line contains n space-separated integers a1, a2, ..., an (0 <= ai <= 100), "
+                "where ai is the score earned by the participant who got the i-th place. "
+                "The given sequence is non-increasing (that is, for all i from 1 to n - 1 the following condition is fulfilled: ai >= ai + 1).\n"
+                "Output\nOutput the number of participants.\nExamples\nInput\n8 5\n10 9 8 7 7 7 5 5\nOutput\n6\nInput\n4 2\n0 0 0 0\nOutput\n0")
+
+def test_ordered_list_source_compiler_model_reviews_and_preserves_relations():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,validate_case,smaller
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_guidance import hypothesis_cases
+    ir=source_candidate(ORDERED_SOURCE)
+    assert ir["relations"]==[{"left":"n","right":"k","op":"ge"}]
+    assert ir["rows"][1][0]=={"name":"a","kind":"ints","min":0,"max":100,"length_from":"n","descending":True}
+    model=Sequence([{"output":{"policy":"tokens"},"unresolved":[]}])
+    d=understand(ORDERED_SOURCE,None,model,attempts=1)
+    assert model.calls[0][1]["stage"]=="review_source_contract"
+    assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+    assert d["compiler"]["sample_count"]==2
+    assert not d["constraint_review"]["uncited_attributes"]
+    m=d["manifest"];validate_manifest(m)
+    good=parse_stdin(m,"8 5\n10 9 8 7 7 7 5 5")
+    for bad in ("2 3\n100 0","2 1\n0 100","2 1\n101 0","2 1\n1","0 1\n","51 1\n"+"0 "*51):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for c in [*generate(m,2,12),*hypothesis_cases(m,3,10),*[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")],*smaller(m,good)]:
+        validate_case(m,c)
+        assert 1<=c["k"]<=c["n"]<=50 and len(c["a"])==c["n"]
+        assert c["a"]==sorted(c["a"],reverse=True)
+        assert parse_stdin(m,serialize(m,c))==c
+    assert construct(m,1,"maximum")=={"n":50,"k":50,"a":[100]*50}
+    assert construct(m,1,"minimum")=={"n":1,"k":1,"a":[0]}
+    conflicting=copy.deepcopy(m);conflicting["fields"][2]["sorted"]=True
+    with pytest.raises(ValueError,match="Conflicting"):validate_manifest(conflicting)
+
+def test_scalar_chain_direction_and_unknown_constraints_not_discarded():
+    from algoxray.problem_engine_source import chain_fields,explicit_unsupported
+    assert chain_fields("1 <= M <= N <= 16",["M","N"])[1]==[{"left":"m","right":"n","op":"le"}]
+    assert chain_fields("1 <= k <= n <= 50",["n","k"])[1][0]["op"]=="ge"
+    assert chain_fields("1 <= k <= n <= 50",["n","x"]) is None
+    assert source_candidate(ORDERED_SOURCE.replace("\nOutput"," All values are distinct.\nOutput")) is None
+    assert source_candidate(ORDERED_SOURCE.replace("ai >= ai + 1","ai <= ai + 1")) is None
+    model=Sequence([{"output":{"policy":"tokens"},"unresolved":["Additional constraint needs review"]}])
+    d=understand(ORDERED_SOURCE,None,model,attempts=1)
+    assert d["compiler"]["status"]=="needs_review"
+    assert "Additional constraint needs review" in d["compiler"]["blockers"]
+    for phrase in ("It is guaranteed that the strings are of the same length.",
+                   "It is guaranteed that the matrix consists of 24 zeroes and a single number one.",
+                   "String s is a correct sum of numbers 1, 2 and 3.",
+                   "The number of people who exit at a given stop cannot exceed the current count.",
+                   "An integer n (1 <= n <= 10^(18))."):
+        statement="Input\n"+phrase+"\nOutput\nPrint the answer."
+        assert explicit_unsupported(statement)
+        provider=Sequence([])
+        with pytest.raises(CompileError) as exc:understand(statement,None,provider,attempts=1)
+        assert exc.value.code=="unsupported_structure" and not provider.calls
+
+def test_imported_exponents_and_grouped_bounds_remain_exact():
+    from algoxray.v4_authoring import parse_problem
+    from algoxray.v4_draft_review import literal_numbers
+    html='<div class="problem-statement"><div>Input</div><p>An integer from 1 to 10<sup>9</sup>.</p><div class="sample-test"><div class="input"><pre>2</pre></div><div class="output"><pre>4</pre></div></div></div>'
+    d=parse_problem(html,"https://codeforces.com/problemset/problem/1/A")
+    assert "10^(9)" in d["statement"] and d["samples"]==[{"stdin":"2","stdout":"4"}]
+    assert literal_numbers("1 <= x <= 10^(9)")=={"1","1000000000"}
+    assert literal_numbers("1 <= x <= 1\u2009000\u2009000")=={"1","1000000"}
+    statement="Input\nThe input contains three positive integer numbers in the first line: n, m and a (1 <= n, m, a <= 10^(9)).\nOutput\nPrint the answer."
+    ir=source_candidate(statement)
+    assert ir and [f["max"] for f in ir["rows"][0]]==[10**9]*3
+    d=compile_ir(statement,ir)
+    assert d["compiler"]["status"]=="draft_validated"
+
+
+def test_state_dependent_guarantee_outside_input_is_not_silently_weakened():
+    from algoxray.problem_engine_source import explicit_unsupported
+    text=("Tanya will subtract one from it k times.\n"
+          "It is guaranteed that the result will be positive integer number.\n"
+          "Input\nThe first line contains two integer numbers n and k (2 <= n <= 100, 1 <= k <= 50).\n"
+          "Output\nPrint the result.")
+    assert "state-dependent" in explicit_unsupported(text)
+    with pytest.raises(CompileError) as exc:understand(text,None,Sequence([]),attempts=1)
+    assert exc.value.code=="unsupported_structure"

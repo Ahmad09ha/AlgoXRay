@@ -42,6 +42,8 @@ def validate_test_plan(package):
             raise ValueError("Cluster and duplicate patterns require non-unique elements")
         if spec.get("sorted") and "descending" in strategies:
             raise ValueError("Descending pattern conflicts with sorted input")
+        if spec.get("descending") and "ascending" in strategies:
+            raise ValueError("Ascending pattern conflicts with descending input")
 
 
 def _position(lo, hi, level, rng):
@@ -79,7 +81,9 @@ def _list_values(n, lo, hi, level, rng, field, pattern):
             values = [rng.randint(lo, lo + span) if i % 2 == 0 else rng.randint(hi - span, hi) for i in range(n)]
         else:
             values = [_position(start, end, level, rng) for _ in range(n)]
-    if field.get("sorted") or pattern == "ascending":
+    if field.get("descending"):
+        values.sort(reverse=True)
+    elif field.get("sorted") or pattern == "ascending":
         values.sort()
     elif pattern == "descending":
         values.sort(reverse=True)

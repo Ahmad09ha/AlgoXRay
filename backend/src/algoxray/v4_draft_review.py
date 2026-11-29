@@ -9,8 +9,21 @@ MANUAL_REVIEWS=(
     "Manual semantic review: exhaustive text choices.",
 )
 
+def literal_numbers(quote):
+    """Extract explicit decimal/grouped integers and bounded powers from quotes."""
+    normalized=quote.replace("\u2009"," ").replace("\u202f"," ").replace("\u00a0"," ")
+    # Preserve exponent intent; do not also treat the base/exponent as
+    # independent constraints when they are one numeric literal.
+    def expand(m):
+        exponent=int(m[1] or m[2])
+        return str(10**exponent) if exponent<=18 else "UNSUPPORTED_POWER"
+    normalized=re.sub(r"(?<!\w)10\s*\^\s*(?:\((\d{1,3})\)|(\d{1,3}))(?!\d)",expand,normalized)
+    normalized=re.sub(r"(?<![\w\d])[-+]?\d{1,3}(?: \d{3})+(?![\w\d])",lambda m:m[0].replace(" ",""),normalized)
+    return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
+
 def alphabet_supported(value, quote):
-    return value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None
+    return ((value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None and not re.search(r"uppercase",quote,re.I)) or
+            (value == string.ascii_letters and re.fullmatch(r"uppercase and lowercase (?:Latin|English) letters",quote,re.I) is not None))
 
 def explicit_token_choices(quote):
     """Recognize exhaustive, explicit token lists or two-component permutations.
@@ -155,11 +168,13 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
         value=fields[field][attr];found=quote in statement
-        if attr=="choices":
+        if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
+            literal=True
+        elif attr=="choices":
             parsed=explicit_token_choices(quote)
             literal=found and parsed is not None and sorted(value)==parsed
         else:
-            literal=found and (str(value) in re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
+            literal=found and (str(value) in literal_numbers(quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
@@ -169,7 +184,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
     if manifest.get("schema_version")==2:
         if "repeat" in manifest:pending.append("Manual semantic review: repeated cases and count bounds.")
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
-        if any(f.get("sorted") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
+        if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
@@ -212,6 +227,6 @@ def field_schema(version=1):
     if version==2:
         for variant in variants:
             if variant["properties"]["kind"].get("const")=="ints":
-                variant["properties"].update(sorted={"type":"boolean"}, unique={"type":"boolean"},
+                variant["properties"].update(sorted={"type":"boolean"}, descending={"type":"boolean"}, unique={"type":"boolean"},
                                              min_from={"type":"string"}, max_from={"type":"string"})
     return {"oneOf":variants}

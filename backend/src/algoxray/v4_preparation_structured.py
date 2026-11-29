@@ -79,7 +79,7 @@ def proposals(package, seed, *, max_cases=8):
                           ("single_end_outlier",[lo]*(n-1)+[hi]),
                           ("mixed_sign_or_midpoint",[lo if i<n//3 else hi if i>=2*n//3 else (lo+hi)//2 for i in range(n)])]
                 for label,values in patterns:
-                    if f.get("sorted"):values.sort()
+                    if f.get("sorted") or f.get("descending"):values.sort(reverse=bool(f.get("descending")))
                     add({**c,name:values},label,name)
             elif kind=="word":
                 if "choices" in f:

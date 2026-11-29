@@ -16,8 +16,9 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
+from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,explicit_unsupported
 
-REVISION="v3-compiler-preview-1"
+REVISION="v3-compiler-preview-2"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
 SUPPORTED_KINDS={"int","word","ints","matrix"}
@@ -79,11 +80,12 @@ def repeat_evidence(statement,bounds):
 
 def source_candidate(statement):
     base={**source_identity(statement),"schema_version":2,"fields":[],"lines":[],"output":"tokens"}
-    for recognize in (repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft):
-        found=recognize(statement,base)
+    for recognize in (repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate):
+        try:found=recognize(statement,base)
+        except (ValueError,OverflowError):continue
         if found:
             m,evidence=found
-            return to_ir(m,evidence,repeat_quote=repeat_evidence(statement,m["repeat"]))
+            return to_ir(m,evidence,repeat_quote=repeat_evidence(statement,m["repeat"]) if "repeat" in m else "")
     return None
 
 def compile_ir(statement,ir,intake=None):
@@ -209,7 +211,8 @@ def quoted_samples(statement,quotes):
 INSTRUCTIONS="""Read the problem as data. Return a small declarative IR, not Python code.
 rows is an array of rows, each containing the existing field descriptors in source order.
 Use int, word, ints, matrix. min/max on word are lengths; use choices for exclusive full tokens.
-A fixed or dependent integer list uses length or length_from. Never infer sorted/unique.
+A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
+Scalar inequalities between two input integers use relations with earlier field on the left, later field on the right: n then k, k<=n, is {left:"n",right:"k",op:"ge"}. min_from/max_from are ONLY on integer lists and constrain each element using an earlier scalar; never use them to express scalar relations.
 If a count precedes repeated rows, put it in repeat {min,max,quote} and describe ONE body in rows.
 Quote the exact source inequality for repeat. Use original limits, even if the worker cannot handle them.
 output.policy is tokens unless exact, unordered or explicit float tolerance is required.
@@ -248,23 +251,28 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
         if samples:
             intake["samples"]=samples
             validate_intake(intake,statement)
+    gap=explicit_unsupported(statement)
+    if gap:raise CompileError("unsupported_structure",gap)
     known=source_candidate(statement);seen=set();feedback=[];best=None;last=None
+    review_shape=obj({"output":schema()["properties"]["output"],"unresolved":schema()["properties"]["unresolved"]})
     for attempt in range(attempts):
         try:
-            ir=ask("problem_understanding_v3",{"statement":statement,"samples":intake["samples"],"instruction":INSTRUCTIONS,
-                "repair_feedback":feedback,"source_candidate":known},schema())
-            validated_result(ir,schema())
+            if known:
+                # A complete source candidate removes the burden of rewriting
+                # the same fields. AI reviews output semantics and missing
+                # constraints; it cannot silently overwrite source bounds.
+                proposal=ask("review_source_contract",{"statement":statement,"samples":intake["samples"],
+                    "source_candidate":known,"repair_feedback":feedback,
+                    "instruction":"Review the proposed source input grammar against the entire statement. If any constraint is missing, wrong or not expressible, list it in unresolved. Do not rewrite the input fields. The candidate's numeric bounds have already been mechanically read from the source: 10^(9) and 10^9 both mean 1000000000; a comma-separated group of scalar variables between two inclusive bounds applies the SAME range separately to each variable. A scalar relation is a constraint, not a field. Do not report a group inequality as missing when each named field already has the exact range. Only flag actual omissions or contradictions, including guarantees outside the Input section. Set output.policy to tokens for ordinary numeric or string tokens, exact only if whitespace is semantically significant, or another policy only if required. Return exactly output and unresolved; empty unresolved means no additional problem noticed, not approval."},review_shape)
+                validated_result(proposal,review_shape)
+                ir={**deepcopy(known),"output":proposal["output"],"unresolved":proposal["unresolved"]}
+            else:
+                ir=ask("problem_understanding_v3",{"statement":statement,"samples":intake["samples"],"instruction":INSTRUCTIONS,
+                    "repair_feedback":feedback,"source_candidate":None},schema())
+                validated_result(ir,schema())
             identity=digest(ir)
             if identity in seen:raise CompileError("duplicate_proposal","Previous proposed contract already failed or needs review")
             seen.add(identity)
-            # Existing narrow recognizers are only candidate sources. Retain
-            # model-reported ambiguity, rather than silently dropping it.
-            if known:
-                # A recognized input grammar must not override output semantics.
-                known_input={k:deepcopy(v) for k,v in known.items() if k!="output"}
-                extra=list(ir.get("unresolved",[]))
-                if ir.get("relations"):extra.append("Review model-proposed relations against the recognized input grammar.")
-                ir={**known_input,"output":deepcopy(ir["output"]),"unresolved":extra}
             compiled=compile_ir(statement,ir,intake)
             history.append({"stage":"compile","attempt":attempt+1,"status":compiled["compiler"]["status"]})
             if best is None or len(compiled["compiler"]["blockers"])<len(best["compiler"]["blockers"]):best=compiled
@@ -274,6 +282,10 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             last=exc;code=getattr(exc,"code","provider_or_contract_error")
             history.append({"stage":"compile","attempt":attempt+1,"status":"rejected","code":code,"reason":str(exc)[:220]})
             feedback=[code+": "+str(exc)[:220]]
+            if "Element bounds require an earlier integer field" in str(exc):
+                feedback.append("Remove min_from/max_from from scalar fields; use relations. For n then k with k<=n: left=n,right=k,op=ge. List element bounds must use actual element limits from the source.")
+            if "List must be non-increasing" in str(exc) or "non-decreasing" in str(exc):
+                feedback.append("Check explicit order direction. Do not reverse the source examples or loosen input order.")
             if str(exc) in ("model_busy","local_model_unavailable","inference_deadline","inference_cancelled","cloud_consent_required","unsupported_task","unsupported_model_or_task"):break
     if best is None:
         # A recognized complete input grammar can still be reviewed without

@@ -8,6 +8,12 @@ async function api(path,body){
   if(detail.startsWith("Resolve unmatched constraint quotations"))detail="تعذر مطابقة القيود مع النص الأصلي. أعد تجهيز القيود أو راجع مصدرها: "+detail.split(": ").slice(1).join(": ");
   else if(detail.startsWith("Resolve draft constraints"))detail="توجد قيود غير محسومة. راجع تفاصيل المسودة وأعد تجهيز القيود قبل النشر.";
   else if(detail.startsWith("Draft does not match supplied input examples"))detail="القيود لا تطابق أمثلة المسألة: "+detail.split(": ").slice(1).join(": ");
+  else if(data.detail?.message==="V3 could not compile an exact supported contract"){
+    const reason=data.detail.reason||"";
+    const map={"Element bounds require an earlier integer field":"خلط بين حدود عناصر القائمة وعلاقة الأعداد السابقة.",
+      "List must be non-increasing":"القائمة يجب أن تكون مرتبة تنازلياً."};
+    detail="لم يكتمل فهم القيود دون تغيير معناها: "+(map[reason]||reason)+" — لم تُحفظ مسودة غير صالحة.";
+  }
   else if(data.detail?.message==="Unsupported or invalid draft; review and edit manually"){
     const reason=data.detail.reason||"راجع نص المسألة.";
     detail="تعذر تجهيز قيود صحيحة بعد إعادة المحاولة: "+(reason.includes("Unique list length exceeds available values")?"قيد عدم تكرار عناصر القائمة يتعارض مع مجال القيم. راجع صيغة المسألة.":reason);

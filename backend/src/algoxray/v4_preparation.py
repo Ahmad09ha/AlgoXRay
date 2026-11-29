@@ -721,7 +721,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                     available.append("hypothesis_target")
                 if policy not in ("without_relations", "fixed") and "checker" not in package and (
                     ("repeat" in manifest and any(quality.relation_proposals(manifest,rows,relations))) or
-                    ("repeat" not in manifest and any(f["kind"] == "ints" and not f.get("sorted") for f in manifest["fields"]))):
+                    ("repeat" not in manifest and any(f["kind"] == "ints" and not (f.get("sorted") or f.get("descending")) for f in manifest["fields"]))):
                     available.append("metamorphic_probe")
                 # Keep the model in control, but avoid repeatedly choosing an
                 # exhausted strategy for the same target if alternatives exist.
@@ -818,7 +818,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         # Reordering is a hypothesis only. Both inputs receive
                         # independent verified oracle results; only the normal
                         # reviewed oracle may judge a student's output.
-                        fields = [f for f in manifest["fields"] if f["kind"] == "ints" and not f.get("sorted")]
+                        fields = [f for f in manifest["fields"] if f["kind"] == "ints" and not (f.get("sorted") or f.get("descending"))]
                         selected = None
                         for row in reversed(rows):
                             for field in fields:

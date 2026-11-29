@@ -28,10 +28,12 @@ class Parser(HTMLParser):
         if tag=="pre" and self.inside():
             mode=next((x for x in ("input","output") if self.active(x)),None)
             if mode:self.current=(mode,[])
+        if tag=="sup" and self.inside() and not self.current:self.parts.append("^(")
         if tag in BLOCK and self.inside():self.parts.append("\n")
         if self.current and tag in ("div","br"):self.current[1].append("\n")
         if tag not in VOID:self.stack.append((tag,classes))
     def handle_endtag(self,tag):
+        if self.inside() and tag=="sup" and not self.current:self.parts.append(")")
         if self.inside() and tag in BLOCK:self.parts.append("\n")
         if self.current and tag=="div":self.current[1].append("\n")
         if tag=="pre" and self.current:

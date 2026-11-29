@@ -19,9 +19,21 @@ window.AlgoXRayReviewForm=(()=>{
     if(!f||typeof f.name!=="string"||! /^[a-z][a-z0-9_]{0,30}$/.test(f.name))throw Error("اسم حقل غير صالح.");
     if(f.kind==="int"){const n=integer();if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
     else if(f.kind==="word"){const w=take();if(w.length<f.min||w.length>f.max||(f.choices?!f.choices.includes(w):[...w].some(ch=>!f.alphabet.includes(ch))))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
-    else if(f.kind==="ints")c[f.name]=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
+    else if(f.kind==="ints"){
+     const a=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
+     const lo=Math.max(f.min,f.min_from?c[f.min_from]:f.min),hi=Math.min(f.max,f.max_from?c[f.max_from]:f.max);
+     if(a.some(x=>x<lo||x>hi))throw Error("List element outside declared bounds: "+f.name);
+     if(f.sorted&&a.some((x,j)=>j>0&&a[j-1]>x))throw Error("List must be non-decreasing: "+f.name);
+     if(f.descending&&a.some((x,j)=>j>0&&a[j-1]<x))throw Error("List must be non-increasing: "+f.name);
+     if(f.unique&&new Set(a).size!==a.length)throw Error("List must be unique: "+f.name);
+     c[f.name]=a;
+    }
     else if(f.kind==="matrix")c[f.name]=Array.from({length:dim(f,"rows",c,32)},()=>Array.from({length:dim(f,"cols",c,32)},integer));
     else throw Error("نوع مدخل غير مدعوم في النموذج.");
+   }
+   for(const r of m.relations||[]){
+    const a=c[r.left],b=c[r.right];
+    if(!({le:a<=b,lt:a<b,ge:a>=b,gt:a>b,eq:a===b}[r.op]))throw Error("Scalar relation violated: "+r.left+" "+r.op+" "+r.right);
    }
    return c;
   }
