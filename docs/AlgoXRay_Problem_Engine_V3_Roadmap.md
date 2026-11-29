@@ -163,3 +163,19 @@ The unified site on 8014 returned HTTP 200 for both operator and student.
 Six of the 40 corpus problems visible (eight total catalog entries).
 Twenty-one further passed domains are staged but not yet published.
 No weakened publication gate; no rights or training approval.
+
+
+## Scaled bound and excluded-token checkpoint (2026-11-29)
+
+See AlgoXRay_40_Problem_Regression_Report.md follow-up. Added exact scaled
+list bounds and excluded repeated-token strings; 208A and 677A completed
+Qwen/Docker smoke, with 677A requiring the documented expanded retry budget.
+451 full tests passed, focused 59, both isolated browser authoring journeys
+verified and wheel built. Cumulative development smokes 29/40; 11 domains
+remain unsupported, and 21 passed domains are staged but unpublished.
+50A and 236A published after strict per-package checks; 791A and 158A held
+for unresolved logic matrix pairs. Ten entries visible on 8014, eight
+corpus IDs. All 117 prepared tests across seven published packages were
+replayed against the updated pinned engine, 61 backup originals verified.
+The original operator and student routes returned 200 on port 8014 with
+compiler preview-6. No regeneration or deletion of existing published tests.
