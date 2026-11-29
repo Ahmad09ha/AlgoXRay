@@ -4,6 +4,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from .v4_isolation import MAX_INPUT,MAX_SOURCE,LEGACY_MAX_INPUT,MAX_OUTPUT
+from .v4_domain_grammar import GrammarPlan
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
@@ -118,6 +119,7 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
 from .v4_domain_runtime import dimension
 
 def validate_case(m,case):
+    if type(m) is GrammarPlan:return m.validate(case)
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.validate_case(m,case)
@@ -142,6 +144,7 @@ def _format_body(m,case):
     return "\n".join(" ".join(token(case[n]) for n in line) for line in m["lines"])+"\n"
 
 def serialize(m,case):
+    if type(m) is GrammarPlan:return m.serialize(case)
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.serialize(m,case)
@@ -151,6 +154,10 @@ def serialize(m,case):
     return s
 
 def generate(m,seed,count):
+    if type(m) is GrammarPlan:
+        rng=random.Random(seed)
+        for i in range(count):yield m.construct(rng.getrandbits(32),"minimum" if i==0 else "maximum" if i==1 else "varied")
+        return
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         yield from v2.generate(m,seed,count);return
@@ -171,6 +178,7 @@ def generate(m,seed,count):
         yield validate_case(m,c)
 
 def complexity(m,c):
+    if type(m) is GrammarPlan:return m.complexity(c)
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.complexity(m,c)
@@ -179,6 +187,8 @@ def complexity(m,c):
     return measure(m,c)
 
 def smaller(m,c):
+    if type(m) is GrammarPlan:
+        yield from m.smaller(c);return
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         yield from v2.smaller(m,c);return
@@ -220,6 +230,7 @@ def equal(m,a,b):
 
 def parse_stdin(manifest, stdin):
     """Parse the declared line layout and reject extra lines or tokens."""
+    if type(manifest) is GrammarPlan:return manifest.parse(stdin)
     if manifest.get("schema_version")==2:
         from .v4_domain_adapter import project_simple_v2
         plan=project_simple_v2(manifest)

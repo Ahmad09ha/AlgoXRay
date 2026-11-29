@@ -156,3 +156,97 @@ student replay. Both reached the injected faulty line; only 160A had a
 witness-verified fix. 144A had no confirmed wrong-answer mutant, while
 160A had one; reduced-budget pair resolution 8/8 in both. No new
 publication. Reports: results/composed-migrated-live/report.json.
+
+
+## CE-02b — shared preparation operations for typed composed inputs
+
+The CE-02a candidate d8342e8 was merged as f121c54, started on the existing
+8014 port, and observed with HTTP 200 on the catalog and 13 retained entries.
+All 165 archived cases in ten prepared packages were replayed successfully;
+the 131 backup originals remained unchanged. A documentation-only merge
+conflict was resolved by preserving both chronological checkpoints.
+
+Implementation:
+- The existing v4_contracts case operations (parse, validate, serialize,
+  generate, shrink, complexity), v4_test_plan construction/planning and
+  canonical deduplication, Hypothesis/model case suggestions, quality
+  coverage, structural proposals and preparation tool dispatch now accept
+  internal immutable GrammarPlan instances. Legacy dict manifests follow
+  their established paths. No public version 3 manifest or typed object is
+  admitted by validate_manifest/validate_package; the development harness
+  is not a publication path.
+- GrammarPlan projects its exact data-only grammar and a closed structural
+  case schema for model requests. Union ranges and bounded repeat/list
+  shapes are represented. Cross-field dependencies still require concrete
+  runtime validation; schema conformance alone grants no legal-input
+  authority. Flat reviewed list patterns and literal source-boundary tools
+  have no native projection yet and are explicitly rejected. The integer
+  grammar does not infer word/graph or metamorphic semantics from repeats.
+- Mixed-extrema proposals are constructed legally in prefix order. Exact
+  finite full-input enumeration is permitted only within conservative
+  item/record/case/work limits (no Cartesian blowup); otherwise applicability
+  is false, not a claim of exhaustive coverage. Native minimum/maximum
+  matching compares conditional values without allocating a second
+  maximum-sized input. It retains the declared greedy sum-ceiling boundary.
+- Preparation model summaries now use a global node/field/byte budget for
+  nested records as well as short list prefixes; evidence remains intact.
+  Large summaries are explicitly not valid inputs. Current stored package
+  bytes, identities, seed policies, and output-verdict authority are
+  unchanged.
+
+Verification:
+- Five new consumer tests: shared plan/dedup/coverage/shrink, exact finite
+  enumeration, provider schema and illegal dependent case rejection,
+  bounded boundary matching, actual preparation tool dispatch and
+  globally bounded model summary. 25 focused tests, 484 full backend
+  tests passed (one existing Starlette deprecation); wheel built.
+  537/537 differential fingerprints across 48 manifest instances matched
+  the original ecdb637 baseline.
+- Real local Qwen and pinned Docker internal source-reviewed benchmark:
+  tools/verify_v4_composed_consumers_live.py uses existing plan,
+  unique_proposals, structural proposals, Hypothesis, model suggestions,
+  preparation targeted-case dispatch, equality and worker functions.
+  It independently computes all retained outputs and runs a seeded faulty
+  implementation until a concrete mismatch is observed.
+
+| Source | Retained legal cases | Independent outputs matched | Qwen legal / rejected | Seeded fault witness |
+|---|---:|---:|---:|---|
+| 230A | 16 | 16 | 3 / 0 | yes |
+| 427A | 17 | 17 | 3 / 0 | yes |
+| 474B | 13 | 13 | 1 / 2 | yes |
+| 706B | 15 | 15 | 3 / 0 | yes |
+
+All six levels observed for all four. No invalid case reached the
+execution stage. The two model proposals failing 474B's constraints were
+rejected, not silently repaired or counted as successes. All 61 retained
+inputs matched independent outputs; all four faulty implementations had
+a witness. Source examples and exact maximum bounds included. This is
+not full prepare() / persisted artifact / student-UI support, automatic
+source authoring, strict publication-gate evidence, or Accepted reference
+provenance. Private reports: results/composed-consumers-live/report.json,
+composed-consumers-full.log, composed-consumers-differential.json.
+
+### CE-02c — remaining integration, in order
+
+1. Introduce an explicit, versioned composed-grammar envelope with a
+   review/migration contract, source-evidence mapping and identical
+   public admission controls. Avoid dummy legacy fields or relaxed
+   validation to get a native package accepted. Keep old identities.
+2. Separate immutable domain context and output policy in preparation,
+   oracle/checker, artifact validation and student search. Adapt full
+   preparation, symbolic/knowledge/properties/mutation capabilities
+   explicitly; unsupported operations must not be reported as evidence.
+   Complete persisted artifact and restart/replay tests before enabling
+   authoring. Use the existing isolation and oracle authority.
+3. Project the composed grammar into browser review with server-side
+   canonical validation; verify nested and maximum-size inputs, and
+   operator/student end-to-end journeys. Implement source extraction
+   and model review against the typed representation.
+4. Extend the same typed tree with legacy word, matrix, relation and
+   stateful semantics and graph/tree/permutation primitives. Keep
+   aggregate proofs constructive and bounded. Re-run the corpus,
+   including nonunique output checker work and Accepted provenance.
+
+CE-02 is still partially delivered. Do not treat the four internal source
+benchmarks as catalog-ready packages or change the cumulative full
+preparation corpus count merely because the shared helpers work.

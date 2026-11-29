@@ -1,6 +1,6 @@
 """Bounded legal test generation and model-proposed prediction checks."""
 from hypothesis import given,seed as hyp_seed,settings,Phase,strategies as st
-from .v4_contracts import serialize,digest,dimension
+from .v4_contracts import serialize,digest,dimension,GrammarPlan
 from .v4_provider import ProviderError,bounded_propose
 
 def hypothesis_cases(m,seed,count):
@@ -20,7 +20,8 @@ def hypothesis_cases(m,seed,count):
             c[f["name"]]=v
         return c
     selected=cases()
-    if m.get("schema_version")==2:
+    if type(m) is GrammarPlan:selected=m.strategy()
+    elif m.get("schema_version")==2:
         from .v4_spec_v2 import strategy
         selected=strategy(m)
     output=[]
@@ -33,6 +34,7 @@ def hypothesis_cases(m,seed,count):
     return output[:count]
 
 def case_schema(m):
+    if type(m) is GrammarPlan:return m.case_schema()
     if m.get("schema_version")==2:
         from .v4_spec_v2 import case_schema as extended_schema
         return extended_schema(m)
@@ -48,7 +50,7 @@ def case_schema(m):
 
 def suggestions(provider,m,source,witness=None,hypotheses=(),cancel=None):
     schema={"type":"object","properties":{"proposals":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"case":case_schema(m),"prediction":{"type":"string","enum":["match","mismatch"]},"hypothesis_index":{"type":"integer","minimum":-1,"maximum":2}},"required":["case","prediction","hypothesis_index"],"additionalProperties":False}}},"required":["proposals"],"additionalProperties":False}
-    data={"manifest":m,"source":source,"witness":witness,"hypotheses":list(hypotheses),"instruction":"Propose up to 3 different legal cases to test predicted match or mismatch relative to reference. Use hypothesis_index -1 for general search; otherwise index a supported hypothesis. No code or expected output. Include exact field lengths."}
+    data={"manifest":({"native_grammar":m.describe()} if type(m) is GrammarPlan else m),"source":source,"witness":witness,"hypotheses":list(hypotheses),"instruction":"Propose up to 3 different legal cases to test predicted match or mismatch relative to reference. Use hypothesis_index -1 for general search; otherwise index a supported hypothesis. No code or expected output. Include exact field lengths."}
     r=bounded_propose(provider,"case_suggestions",data,schema,cancel=cancel)
     if type(r) is not dict or set(r)!={"proposals"} or type(r["proposals"]) is not list or len(r["proposals"])>3:raise ProviderError("invalid_case_suggestions")
     valid=[];rejected=0;seen=set()

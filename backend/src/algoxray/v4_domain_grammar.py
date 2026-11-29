@@ -94,6 +94,8 @@ class Field:
     length:Ref|int|None=None
     upper:Ref|None=None
     sum_max:int|None=None
+    min_count:int|None=None
+    max_count:int|None=None
     def extent(self,scope):
         return self.domain.cap(self.upper.resolve(scope)) if self.upper else self.domain
     def count(self,scope):
@@ -108,6 +110,8 @@ class Repeat:
     name:str
     count:Ref
     body:object
+    min_count:int
+    max_count:int
 
 @dataclass(frozen=True)
 class Record:
@@ -146,7 +150,7 @@ class _Compiler:
                         upper,summary=_ref(f["upper"],visible)
                         require(summary.lo>=domain.lo,"Dependent upper bound cannot be proved constructible")
                         effective_hi=domain.cap(summary.hi).hi
-                    length=None;sum_max=None
+                    length=None;sum_max=None;low=high=None
                     if "length" in f:
                         val=f["length"]
                         if int_value(val):length=val;low=high=val
@@ -163,7 +167,7 @@ class _Compiler:
                     else:
                         require("sum_max" not in f,"Sum ceiling requires a list")
                         visible[key]=Summary("int",domain.lo,effective_hi);count=1
-                    fields.append(Field(key,domain,length,upper,sum_max));names.append(key)
+                    fields.append(Field(key,domain,length,upper,sum_max,low,high));names.append(key)
                     width=max(len(str(domain.lo)),len(str(effective_hi)))+1
                     wire+=width*count;items+=count
                 nodes.append(Line(tuple(fields)))
@@ -174,13 +178,15 @@ class _Compiler:
                 count,summary=_ref(rep["count"],visible,scalar_only=True)
                 require(0<=summary.lo<=summary.hi<=MAX_RECORDS,"Repeat count exceeds capacity")
                 body=self.record(rep["body"],visible,depth+1)
-                nodes.append(Repeat(key,count,body));names.append(key)
+                nodes.append(Repeat(key,count,body,summary.lo,summary.hi));names.append(key)
                 visible[key]=Summary("record",0,0)
                 wire+=body.wire_bytes*summary.hi
                 items+=body.items*summary.hi
                 records+=(body.records+1)*summary.hi
             require(wire<=MAX_INPUT and items<=MAX_ITEMS and records<=MAX_RECORDS,"Grammar exceeds input byte/item/record budget")
         return Record(tuple(nodes),tuple(names),wire,items,records)
+
+class _BoundaryMismatch(Exception):pass
 
 @dataclass(frozen=True)
 class GrammarPlan:
@@ -235,6 +241,7 @@ class GrammarPlan:
                     elif mode=="repair":value=source if domain.contains(source) else domain.lo
                     else:value=source
                     require(domain.contains(value),"Illegal "+f.name)
+                    if mode=="check" and choose is not None and value!=choose(domain):raise _BoundaryMismatch
                     aggregate=None
                     if mode=="encode":encoded.append(value)
                 else:
@@ -254,6 +261,13 @@ class GrammarPlan:
                         require(legal,"Illegal list value or aggregate ceiling: "+f.name)
                         aggregate=sum(value)
                         require(f.sum_max is None or aggregate<=f.sum_max,"Illegal list value or aggregate ceiling: "+f.name)
+                        if mode=="check" and choose is not None:
+                            remaining=f.sum_max
+                            for v in value:
+                                current=domain if remaining is None else domain.cap(remaining-(count-1)*domain.lo)
+                                if v!=choose(current):raise _BoundaryMismatch
+                                if remaining is not None:remaining-=v
+                                count-=1
                     else:
                         value=[];remaining=f.sum_max
                         for i in range(count):
@@ -289,6 +303,97 @@ class GrammarPlan:
         # Bounded seeded construction avoids Hypothesis' oversized draw buffer.
         from hypothesis import strategies as st
         return st.integers(0,2**32-1).map(lambda seed:self.construct(seed,"varied"))
+    def describe(self):
+        """Data-only grammar projection for diagnostics and model planning."""
+        def ref(x):return {x.op:x.field} if isinstance(x,Ref) else x
+        def steps(record):
+            result=[]
+            for node in record.nodes:
+                if isinstance(node,Repeat):
+                    result.append({"repeat":{"name":node.name,"count":ref(node.count),"body":steps(node.body)}})
+                else:
+                    fields=[]
+                    for f in node.fields:
+                        row={"name":f.name,"ranges":[list(pair) for pair in f.domain.intervals]}
+                        if f.length is not None:row["length"]=ref(f.length)
+                        if f.upper is not None:row["upper"]=ref(f.upper)
+                        if f.sum_max is not None:row["sum_max"]=f.sum_max
+                        fields.append(row)
+                    result.append({"line":fields})
+            return result
+        return {"steps":steps(self.root)}
+
+    def case_schema(self):
+        """Structural model-output schema. Runtime still verifies dependencies."""
+        def record_schema(record):
+            properties={}
+            for node in record.nodes:
+                if isinstance(node,Repeat):
+                    properties[node.name]={"type":"array","items":record_schema(node.body),"minItems":node.min_count,"maxItems":node.max_count}
+                else:
+                    for f in node.fields:
+                        ranges=[{"type":"integer","minimum":a,"maximum":b} for a,b in f.domain.intervals]
+                        value=ranges[0] if len(ranges)==1 else {"anyOf":ranges}
+                        if f.length is not None:value={"type":"array","items":value,"minItems":f.min_count,"maxItems":f.max_count}
+                        properties[f.name]=value
+            return {"type":"object","properties":properties,"required":list(record.names),"additionalProperties":False}
+        return record_schema(self.root)
+
+    def has_sequences(self):
+        return any(isinstance(node,Repeat) or any(f.length is not None for f in node.fields) for node in self.root.nodes)
+
+    def structured_cases(self,seed,limit=8):
+        """Bounded constructive mixed values; never alter an already valid input."""
+        require(int_value(limit) and 0<=limit<=8,"Invalid structured proposal budget")
+        if not self.has_sequences():return
+        rng=random.Random(seed);seen=set()
+        # Mix boundaries during construction, so later lengths/sums still
+        # resolve from the actual chosen earlier prefix.
+        for index in range(min(limit,6)):
+            position=index%2;pattern=index//2
+            def choose(domain):
+                nonlocal position
+                p=position;position+=1
+                if pattern==0:rank=0 if p%2==0 else domain.size-1
+                elif pattern==1:rank=0 if p%3 else domain.size-1
+                else:rank=rng.choice((0,domain.size-1,domain.size//2))
+                return domain.at(rank)
+            case=self._walk(self.root,{},"build",choose=choose)
+            raw=self.serialize(case)
+            if raw not in seen:
+                seen.add(raw)
+                yield {"case":case,"kind":"composed_mixed_extents","field":"composed_domain"}
+
+    def finite_cases(self,cap=16):
+        """Return exact full-case enumeration, or None when not provably small.
+
+        All admitted prefixes extend. A choice with more than cap possible
+        ranks proves there are more than cap concrete cases. Bound total
+        replay work by structural capacity before attempting enumeration.
+        """
+        require(int_value(cap) and 1<=cap<=64,"Invalid finite enumeration cap")
+        if self.root.items>32 or self.root.records>16:return None
+        class Choice(Exception):
+            def __init__(self,size):self.size=size
+        pending=[()];result=[];work=0
+        while pending:
+            path=pending.pop();pos=0;work+=1
+            if work>cap*64:return None
+            def choose(domain):
+                nonlocal pos
+                if pos==len(path):raise Choice(domain.size)
+                rank=path[pos];pos+=1
+                return domain.at(rank)
+            try:
+                c=self._walk(self.root,{},"build",choose=choose)
+            except Choice as need:
+                if len(result)+len(pending)+need.size>cap:return None
+                pending.extend(path+(rank,) for rank in reversed(range(need.size)))
+            else:
+                result.append(c)
+                if len(result)>cap:return None
+        return result
+
     def repair_candidate(self,case):
         """Explicit deterministic shrink transform, never raw-input admission."""
         return self._walk(self.root,{},"repair",values=case)
@@ -311,7 +416,9 @@ class GrammarPlan:
     def extent_matches(self,case,side):
         require(side in ("minimum","maximum"),"Unknown boundary")
         self.validate(case)
-        return case==self.construct(0,side)
+        try:self._walk(self.root,{},"check",values=case,choose=lambda domain:domain.lo if side=="minimum" else domain.hi)
+        except _BoundaryMismatch:return False
+        return True
     def smaller(self,case,limit=24):
         require(int_value(limit) and 1<=limit<=64,"Invalid shrink budget")
         original=self.complexity(case);seen=set()
