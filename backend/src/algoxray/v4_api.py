@@ -139,7 +139,7 @@ class PreparationStart(BaseModel):
     cases: int = Field(default=40, ge=1, le=500)
     mutants: int = Field(default=6, ge=1, le=32)
     model_steps: int = Field(default=8, ge=1, le=100)
-    matrix_calls: int = Field(default=64, ge=0, le=1000)
+    matrix_calls: int = Field(default=256, ge=0, le=1000)
     resume_job: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 

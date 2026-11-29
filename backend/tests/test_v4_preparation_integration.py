@@ -574,3 +574,56 @@ def test_reviewed_scalar_output_from_list(kind, accepted, rejected):
     case = {"n": 3, "a": [7, -4, 2]}
     assert property_observations(package, case, accepted)[0]["status"] == "satisfied"
     assert property_observations(package, case, rejected)[0]["status"] == "violated"
+
+def test_quality_driven_repeated_words_and_resume(package):
+    from algoxray.v4_contracts import parse_stdin
+    from algoxray.v4_intake import prepare_problem
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    statement="Read a count 1 to 100, then that many lowercase words of length 1 to 100. Abbreviate words longer than 10."
+    m={"schema_version":2,"id":"word_quality","title":"Word lengths","statement":statement,
+       "fields":[{"name":"word","kind":"word","min":1,"max":100,"alphabet":"abcdefghijklmnopqrstuvwxyz"}],
+       "lines":[["word"]],"repeat":{"min":1,"max":100},"output":"tokens"}
+    source="n=int(input())\nfor _ in range(n):\n    w=input()\n    print(w if len(w)<=10 else w[0]+str(len(w)-2)+w[-1])\n"
+    sample="4\nword\nlocalization\ninternationalization\nabcdefghijk\n"
+    expected="word\nl10n\ni18n\na9k"
+    intake=prepare_problem("text",text=statement,samples=[{"stdin":sample,"stdout":expected}])["intake"]
+    intake.update(kind="codeforces",source_url="https://codeforces.com/problemset/problem/71/A")
+    package.update(manifest=m,reference=source,intake=intake,controls=[
+        {"case":parse_stdin(m,sample),"expected":expected,"origin":"owner_reviewed"},
+        {"case":parse_stdin(m,"1\na\n"),"expected":"a","origin":"owner_reviewed"}],
+        test_plan={"version":1,"patterns":{}})
+    package["catalog"]["url"]=intake["source_url"]
+    cases=word_boundary_cases(package,2026)
+    sizes={len(body["word"]) for case in cases for body in case["case"]["cases"]}
+    assert {1,2,9,10,11,99,100}<=sizes
+    class WordPlanner:
+        model="test-double"
+        def propose(self, task, data, schema):
+            assert task=="preparation_plan"
+            assert "quality_gaps" in data
+            return {"tool":"targeted_case","target":"general","reason":"repeat known case","case":parse_stdin(m,sample)}
+    def worker(source_arg,stdin,**kwargs):
+        words=stdin.split()[1:]
+        result="\n".join(w if len(w)<=10 else w[0]+str(len(w)-2)+w[-1] for w in words)
+        if source_arg!=source:result="wrong"
+        return {"status":"ok","stdout":result,"source_sha256":sha(source_arg),"input_sha256":sha(stdin),
+                "image_id":kwargs["image"],"cleanup_confirmed":True}
+    opts=limits(worker_calls=256,cases=40,mutants=6,model_steps=3,matrix_calls=256)
+    a=prepare(package,limits=opts,run=worker,image=IMAGE,provider=WordPlanner())
+    q=a["quality"]
+    assert a["status"]=="completed"
+    assert all(q["levels"].values()),q
+    assert q["confirmed_wrong_answer_mutants"]==6
+    assert q["matrix_unknown_pairs"]==0
+    assert q["no_progress_model_actions"]==1
+    assert q["model_errors"]==2 # Repeated stale tool choices are rejected after first no-progress action.
+    assert q["productive_model_actions"]==0
+    assert q["relation_candidates"]==1
+    assert all(r["student_verdict_allowed"] is False for r in a["relations"])
+    assert any(r["level"]=="published" and r["origin"]=="published" for r in a["tests"])
+    assert len(a["workers"])<=opts.worker_calls
+    b=prepare(package,limits=opts,run=worker,image=IMAGE,provider=WordPlanner(),resume=a)
+    assert b["quality"]["matrix_unknown_pairs"]==0
+    assert b["quality"]["duplicate"]-q["duplicate"]<=opts.model_steps
+    assert len(b["relations"])==len(a["relations"])
+    assert {r["id"] for r in a["tests"]}<={r["id"] for r in b["tests"]}

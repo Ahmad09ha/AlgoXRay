@@ -50,7 +50,7 @@ def _position(lo, hi, level, rng):
     if level == "maximum":
         return hi
     if level == "near_limits":
-        return rng.choice((lo, min(lo + 1, hi), max(hi - 1, lo), hi))
+        return rng.choice((lo + 1, hi - 1)) if hi - lo >= 2 else rng.randint(lo, hi)
     if level == "middle":
         return (lo + hi) // 2
     return rng.randint(lo, hi)

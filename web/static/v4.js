@@ -712,11 +712,11 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <label>أقصى اختبارات <input type="number" id="deep-cases" value="40" min="1" max="500"></label>
  <label>نسخ معيبة محتملة <input type="number" id="deep-mutants" value="6" min="1" max="32"></label>
  <label>خطوات الموديل <input type="number" id="deep-model-steps" value="8" min="1" max="100"></label>
- <label>ميزانية توسيع مصفوفة الأخطاء <input type="number" id="deep-matrix-calls" value="64" min="0" max="1000"></label>
+ <label>ميزانية توسيع مصفوفة الأخطاء <input type="number" id="deep-matrix-calls" value="256" min="0" max="1000"></label>
  </details>
  <p id="deep-prepare-status" role="status" aria-live="polite">لم يبدأ التحضير.</p>
  <p id="deep-prepare-revision" dir="ltr"></p>
- <div id="deep-quality-summary" hidden><p id="deep-quality-counts"></p><p id="deep-reference-timing" hidden></p><ul id="deep-quality-gaps"></ul></div>
+ <div id="deep-quality-summary" hidden><p id="deep-quality-counts"></p><p id="deep-reference-timing" hidden></p><p id="deep-matrix-summary"></p><ul id="deep-quality-gaps"></ul></div>
  <details id="deep-prepare-quality-details" hidden><summary>تفاصيل أدلة التحضير</summary><pre id="deep-prepare-quality" dir="ltr"></pre></details>
  <div class="toolbar"><button type="button" id="deep-prepare-cancel" disabled>إلغاء</button>
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
@@ -766,7 +766,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   }
   try { sessionStorage.setItem(memoryKey, job.job_id); } catch (_) {}
   const labels = {queued:"بانتظار التنفيذ", running:"عم يتحضر", cancelling:"جاري الإلغاء", cancelled:"أُلغي التحضير", partial:"حزمة جزئية", completed:"انتهت خطوات التحضير. راجع الجودة", failed:"تعذر التحضير"};
-  const phases = {oracle_and_boundaries:"المرجع والحدود", structure_and_relations:"بنية المدخل والعلاقات",
+  const phases = {quality_refinement:"تحسين جودة الحزمة",oracle_and_boundaries:"المرجع والحدود", structure_and_relations:"بنية المدخل والعلاقات",
     adaptive_search:"اختيار أدوات الاستكشاف", mutation_matrix:"قياس كشف الأخطاء"};
   msg("deep-prepare-status", (labels[job.status] || job.status) + " | اختبارات: " + job.tests +
     " | تشغيلات: " + job.workers + " | خطوات AI: " + job.model_steps +
@@ -780,6 +780,9 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   if (job.quality) {
    msg("deep-quality-counts", "المجموعة الأساسية: " + job.core + "، الموسّعة: " + job.tests +
     "، أخطاء منطقية مثبتة: " + job.quality.confirmed_wrong_answer_mutants);
+   const q=job.quality;
+   const total=q.possible_pairs||0;
+   msg("deep-matrix-summary","مصفوفة الأخطاء: "+q.resolved_pairs+" / "+total+" زوج محسوم ("+(total?Math.round(100*q.resolved_pairs/total):0)+"%)؛ غير محسومة: "+(total-q.resolved_pairs)+". المستويات: "+Object.entries(q.levels||{}).map(([level,count])=>({published:"المنشورة",minimum:"الدنيا",maximum:"القصوى",near_limits:"قرب الحدود",middle:"الوسطى",varied:"المتنوعة"}[level]||level)+": "+count).join("، "));
    const timing = job.quality.reference_performance;
    $("deep-reference-timing").hidden = !timing?.measured_cases;
    if (timing?.measured_cases) msg("deep-reference-timing", "زمن المرجع داخل العامل · الوسيط " +

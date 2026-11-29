@@ -270,6 +270,10 @@ def _model_candidates(package, decision, rng):
     elif tool == "literal_boundaries":
         if "case" in decision or "level" in decision:
             raise ValueError("literal_boundaries has no case/level arguments")
+        if any(f["kind"]=="word" for f in manifest["fields"]):
+            for proposal in structured.word_boundary_cases(package,seed):
+                yield proposal["case"],"near_limits",seed
+            return
         fields = manifest["fields"]
         if "repeat" in manifest or len(fields) != 1 or fields[0]["kind"] != "int":
             raise ValueError("Literal boundary strategy supports one scalar integer")
@@ -374,6 +378,16 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                  for row in [*package["controls"], *package["test_plan"].get("fixed", [])]}
     if limits.cases < len(mandatory):
         raise ValueError("Case budget smaller than mandatory saved tests")
+    published = set()
+    intake=package.get("intake",{})
+    if intake.get("kind")=="codeforces":
+        for sample in intake.get("samples",[]):
+            try:
+                case=parse_stdin(manifest,sample["stdin"])
+                for control in package["controls"]:
+                    if case==control["case"] and judge_output(package,case,control["expected"],sample["stdout"])["status"]=="accepted":
+                        published.add(sha(_canonical(manifest,case)))
+            except (ValueError,TypeError,KeyError):continue
     stop = "planned_steps_finished"
     model_errors = 0
     model_successes = 0
@@ -423,6 +437,10 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             "quality": {**stats, "mandatory_complete": mandatory <= seen,
                         "levels": {level: sum(r["level"] == level for r in rows) for level in LEVELS},
                         "model_successes": model_successes, "model_errors": model_errors,
+                        "productive_model_actions": sum(d.get("status")=="executed" and bool(d.get("new_tests") or d.get("new_kills")) for d in decisions) if policy!="fixed" else 0,
+                        "no_progress_model_actions": sum(d.get("status")=="executed" and not d.get("new_tests") and not d.get("new_kills") for d in decisions) if policy!="fixed" else 0,
+                        "missing_generated_levels": [level for level in GENERATED_LEVELS if not any(r["level"]==level for r in rows)],
+                        "matrix_unknown_pairs": selection["unknown_pairs"],
                         "confirmed_wrong_answer_mutants": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
                         "unresolved_mutants": sum(m["status"] == "UNRESOLVED" for m in candidates),
                         "relation_candidates": sum(rel["authority"] == "unreviewed_candidate" for rel in relations),
@@ -476,7 +494,19 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             stats["duplicate"] += 1
             return "duplicate"
         if len(rows) >= limits.cases:
+            if phase in ("adaptive_search","quality_refinement"):return "case_budget_deferred"
             raise StopPreparation("case_budget")
+        if phase in ("adaptive_search","quality_refinement") and limits.matrix_calls:
+            # Reserve enough global worker calls to resolve current and proposed
+            # pairs conservatively (two calls for a reproducible mismatch).
+            unresolved_pairs=select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]
+            required=2*(1+int("reference_alt" in package))+2*(unresolved_pairs+len(candidates))
+            if limits.worker_calls-len(session.calls)<required:
+                return "matrix_capacity_deferred"
+            if limits.matrix_calls-matrix_extra_calls<2*(unresolved_pairs+len(candidates)):
+                return "matrix_capacity_deferred"
+        if key in published:
+            origin,level="published","published"
         # Repeat complete oracle (including known controls and alternative reference).
         first = oracle(package, stdin, session.execute, case=case)
         if first.get("status") != "ok":
@@ -506,6 +536,33 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         save_checkpoint()
         return "accepted"
 
+    matrix_attempted=set()
+    def complete_matrix():
+        nonlocal phase,matrix_extra_calls,matrix_stop
+        phase="mutation_matrix"
+        matrix_stop="complete_scan"
+        try:
+            ordered=sorted(rows,key=lambda row:(not row["mandatory"],row["level"]!="near_limits",len(row["stdin"].encode("utf-8")),row["id"]))
+            resolved={(o["test_id"],o["mutant_id"]) for o in matrix if o["outcome"]=="match" or (o["outcome"]=="wrong_answer" and o.get("reproduced") is True)}
+            for row in ordered:
+                for mutant in candidates:
+                    pair=(row["id"],mutant["id"])
+                    if pair in resolved or pair in matrix_attempted:continue
+                    session.check()
+                    if matrix_extra_calls+2>limits.matrix_calls or len(session.calls)+2>limits.worker_calls:
+                        matrix_stop="matrix_worker_budget";return
+                    matrix_attempted.add(pair)
+                    before=len(session.calls)
+                    try:probe(row,mutant,expand=True)
+                    finally:matrix_extra_calls+=len(session.calls)-before
+                    save_checkpoint()
+            if select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]:
+                matrix_stop="inconclusive_pairs"
+        except StopPreparation as exc:
+            matrix_stop=str(exc)
+            if matrix_stop!="wall_budget":raise
+        finally:save_checkpoint()
+
     try:
         save_checkpoint()
         # A checkpoint may have stopped between validating a test and probing
@@ -515,9 +572,25 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 for mutant in candidates:
                     probe(row, mutant)
             save_checkpoint()
-        # Mandatory controls and fixed tests, then one round of each boundary level.
-        for proposal in plan(package, seed, len(GENERATED_LEVELS), "catalog"):
-            add(proposal["case"], proposal["origin"], proposal["level"], proposal["strategy"], proposal.get("seed"))
+        # Mandatory controls are never displaced by quality refinement. On
+        # resume, do not re-propose already materialized deterministic cases.
+        for proposal in plan(package, seed, 0, "catalog"):
+            if sha(_canonical(manifest,proposal["case"])) not in seen:
+                add(proposal["case"],proposal["origin"],proposal["level"],proposal["strategy"],proposal.get("seed"))
+        if resume is not None and limits.matrix_calls:
+            complete_matrix()
+        phase="oracle_and_boundaries"
+        for level in GENERATED_LEVELS:
+            if any(r["level"]==level for r in rows):continue
+            for _ in range(12):
+                case_seed=rng.getrandbits(32)
+                case=construct(manifest,case_seed,level,package["test_plan"]["patterns"])
+                if sha(_canonical(manifest,case)) in seen:continue
+                if add(case,"reference_derived",level,"catalog",case_seed)=="accepted":break
+        phase="quality_refinement"
+        for proposal in structured.word_boundary_cases(package,seed):
+            if sha(_canonical(manifest,proposal["case"])) not in seen:
+                add(proposal["case"],"reference_derived","near_limits",proposal["kind"],seed)
         phase = "structure_and_relations"
         save_checkpoint()
         # Reviewed relations seed additional legal, independently executed pairs.
@@ -546,11 +619,31 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         # A small deterministic graph safeguard complements, not replaces,
         # the local planner. Reserve capacity for its subsequent decisions.
         for proposal in structured.competing_graph_cases(package,seed):
+            if sha(_canonical(manifest,proposal["case"])) in seen:continue
             alive_count=sum(m["status"]=="UNRESOLVED" for m in candidates)
             needed=2*(1+int("reference_alt" in package))+2*alive_count+8
             if len(rows)+1>=limits.cases or limits.worker_calls-len(session.calls)<needed or session.remaining()<5:
                 break
             add(proposal["case"],"reference_derived","varied","competing_graph_routes",seed)
+        # Repeated bodies may be independent, or may share state. Test the
+        # hypothesis of reversing their output lines, but never use it to judge
+        # a student or claim it is a reviewed property.
+        phase="quality_refinement"
+        if "repeat" in manifest and "checker" not in package and policy not in ("without_relations","fixed") and not any(r.get("kind")=="reverse_repeated_output_lines" for r in relations):
+            for row in list(rows):
+                case=row["case"];lines=row["expected"].splitlines()
+                if case["t"]<2 or len(lines)!=case["t"]:continue
+                follow_case={**case,"cases":list(reversed(case["cases"]))}
+                follow=sha(_canonical(manifest,follow_case))
+                if follow==row["id"] or any(r["source_test"]==row["id"] and r["followup_test"]==follow for r in relations):continue
+                add(follow_case,"reference_derived","varied","repeat_reverse_probe",seed)
+                target=next((r for r in rows if r["id"]==follow),None)
+                if target is None:continue
+                relations.append({"kind":"reverse_repeated_output_lines","field":"cases","source_test":row["id"],"followup_test":follow,
+                                  "reference_observation":judge_output(package,follow_case,target["expected"],"\n".join(reversed(lines)))["status"],
+                                  "authority":"unreviewed_candidate","student_verdict_allowed":False})
+                save_checkpoint()
+                break
         # Real tool selection is driven by the local model, not a fixed sequence
         # of all tools. The deterministic warm-up protects known controls.
         phase = "adaptive_search"
@@ -565,13 +658,13 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 available = ["targeted_case", "boundary", "hypothesis"]
                 if package["test_plan"]["patterns"]:
                     available.append("pattern")
-                if symbolic.scalar_field(package):
+                if symbolic.scalar_field(package) or any(f["kind"]=="word" for f in manifest["fields"]):
                     available.append("literal_boundaries")
                 if policy != "without_solver" and symbolic.supports(package):
                     available.append("symbolic_predicate")
                 if structured.supported(package):
                     available.append("structured_cases")
-                if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants:
+                if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants and (not limits.matrix_calls or 2*(len(rows)+select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]) <= min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls)):
                     available.append("semantic_mutation")
                 if alive and policy != "fixed" and manifest.get("schema_version") == 2:
                     available.append("hypothesis_target")
@@ -594,11 +687,15 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 data = {"manifest": manifest, "reference": reference,
                         "survivors": [{k: m[k] for k in ("id", "line", "change")} for m in alive],
                         "observed_cases": [_case_summary(r) for r in rows[-8:]],
+                        "quality_gaps": {"missing_levels":[level for level in GENERATED_LEVELS if not any(r["level"]==level for r in rows)],
+                                         "unknown_pairs":select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"],
+                                         "remaining_worker_calls":limits.worker_calls-len(session.calls),
+                                         "remaining_case_slots":limits.cases-len(rows)},
                         "patterns_available": bool(package["test_plan"]["patterns"]),
                         "mutant_slots": limits.mutants - len(candidates) if mutation_feedback else 0, "allowed_tools": available,
                         "retrieved_knowledge": knowledge,
                         "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
-                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
+                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries targets scalar integer constants or word-length comparisons (including repeated words). For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
                 started = time.monotonic()
                 try:
                     if policy == "fixed":
@@ -712,36 +809,29 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                                   new_tests=len(rows) - record["before_tests"],
                                   new_kills=sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates) - record["before_killed"])
                     save_checkpoint()
+        # Fill unused mutation slots with distinct AST edits, but only when
+        # there is room to verify them and finish the enlarged matrix.
+        if limits.matrix_calls and mutation_feedback and policy=="model" and model_successes:
+            phase="quality_refinement"
+            known={m["id"] for m in candidates}
+            for mutant in mutation_candidates(reference,limits.mutants*3):
+                if len(candidates)>=limits.mutants:break
+                if mutant["id"] in known:continue
+                unknown=select_suite(rows,candidates,matrix,relations,LEVELS)["unknown_pairs"]
+                if 2*(unknown+len(rows))>min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls):break
+                candidates.append(mutant);known.add(mutant["id"])
+                for row in rows:
+                    probe(row,mutant)
+                    if mutant["status"]!="UNRESOLVED":break
+                save_checkpoint()
     except StopPreparation as exc:
         stop = str(exc)
 
-    # Optional bounded expansion never displaces the mandatory preparation.
-    # Reserve two worker calls for each pair (a mismatch requires confirmation).
     if stop == "planned_steps_finished" and (model_successes or policy == "fixed") and limits.matrix_calls:
-        phase = "mutation_matrix"
-        save_checkpoint()
-        matrix_start = len(session.calls)
-        matrix_stop = "complete_scan"
         try:
-            ordered = sorted(rows, key=lambda row: (not row["mandatory"], len(row["stdin"].encode("utf-8")), row["id"]))
-            resolved = {(o["test_id"], o["mutant_id"]) for o in matrix if o["outcome"] == "match" or
-                        (o["outcome"] == "wrong_answer" and o.get("reproduced") is True)}
-            for row in ordered:
-                for mutant in candidates:
-                    if (row["id"], mutant["id"]) in resolved:
-                        continue
-                    session.check()
-                    if len(session.calls) - matrix_start + 2 > limits.matrix_calls or len(session.calls) + 2 > limits.worker_calls:
-                        raise StopPreparation("matrix_worker_budget")
-                    probe(row, mutant, expand=True)
-                    matrix_extra_calls = len(session.calls) - matrix_start
-                    save_checkpoint()
+            complete_matrix()
         except StopPreparation as exc:
-            matrix_stop = str(exc)
-            if matrix_stop not in ("matrix_worker_budget", "wall_budget"):
-                stop = matrix_stop
-        finally:
-            matrix_extra_calls = len(session.calls) - matrix_start
+            stop=str(exc)
     if stop == "planned_steps_finished" and not model_successes and policy != "fixed":
         stop = "model_no_valid_actions"
     if engine_revision() != session.revision:

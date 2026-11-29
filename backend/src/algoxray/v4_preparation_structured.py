@@ -3,6 +3,7 @@
 All outputs are legal-input candidates; none has an expected result until the
 existing reviewed oracle runs it. No algorithm classification is assumed.
 """
+import ast
 import random
 from .v4_contracts import parse_stdin, serialize
 from .v4_spec_v2 import element_bounds
@@ -102,3 +103,45 @@ def proposals(package, seed, *, max_cases=8):
                         add({**c,name:[[int(predicate(i,j)) for j in range(n)] for i in range(n)]},label,name)
             if len(results)>=max_cases:return results[:max_cases]
     return results[:max_cases]
+
+def word_boundary_cases(package, seed, *, max_cases=4):
+    """Exercise declared word lengths and neighbours of reference len comparisons.
+    Constants are input hints, never correctness rules or expected outputs.
+    """
+    m=package["manifest"];rng=random.Random(seed)
+    fields=[f for f in m["fields"] if f["kind"]=="word"]
+    if not fields:return []
+    literals=set()
+    for node in ast.walk(ast.parse(package["reference"])):
+        if not isinstance(node,ast.Compare):continue
+        parts=[node.left,*node.comparators]
+        if any(isinstance(x,ast.Call) and isinstance(x.func,ast.Name) and x.func.id=="len" for x in parts):
+            literals.update(x.value for x in parts if isinstance(x,ast.Constant) and type(x.value) is int)
+    output=[];seen=set()
+    def offer(case,field):
+        try:
+            stdin=serialize(m,case)
+            if parse_stdin(m,stdin)!=case or stdin in seen:return
+        except (ValueError,TypeError,KeyError,OverflowError):return
+        seen.add(stdin);output.append({"case":case,"field":field,"kind":"word_length_boundary"})
+    for f in fields:
+        lo,hi=f["min"],f["max"];name=f["name"];alphabet=f["alphabet"]
+        sizes=list(dict.fromkeys(n for n in [*(v+d for v in sorted(literals) for d in (-1,0,1)),lo,lo+1,hi-1,hi] if lo<=n<=hi))
+        sizes=sizes[:24]
+        def word(n):
+            return "".join(rng.choice(alphabet) for _ in range(n))
+        if "repeat" in m:
+            low,high=m["repeat"]["min"],m["repeat"]["max"]
+            for offset in range(0,len(sizes),high):
+                group=sizes[offset:offset+high]
+                if not group:continue
+                while len(group)<low:group.append(group[-1])
+                base=construct(m,rng.getrandbits(32),"minimum")["cases"][0]
+                offer({"t":len(group),"cases":[{**base,name:word(n)} for n in group]},name)
+                if len(output)>=max_cases:return output
+        else:
+            for n in sizes:
+                base=construct(m,rng.getrandbits(32),"minimum")
+                offer({**base,name:word(n)},name)
+                if len(output)>=max_cases:return output
+    return output
