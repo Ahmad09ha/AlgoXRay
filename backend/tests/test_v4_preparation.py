@@ -127,6 +127,21 @@ def test_reference_timeout_on_a_generated_case_is_capacity_not_a_broken_oracle(p
     assert not set(skipped) & {t["id"] for t in artifact["tests"]}
 
 
+def test_a_generated_case_without_time_headroom_is_capacity(package):
+    base, _ = worker_for(package)
+    # The reference finishes, but large inputs use most of the 1 s limit.
+    def run(source, stdin, **kwargs):
+        result = base(source, stdin, **kwargs)
+        if source == package["reference"]:
+            wall = 900_000_000 if int(stdin) == 100 else 1_000_000
+            result = {**result, "profile": {"method": "uninstrumented_execution", "execution_wall_ns": wall, "execution_cpu_ns": wall}}
+        return result
+    artifact = prepare(package, provider=Planner(), limits=limits(), run=run, image=IMAGE)
+    assert artifact["stop_reason"] != "oracle_unavailable"
+    assert artifact["quality"]["reference_time_capacity_cases"]
+    assert all(int(t["stdin"]) != 100 for t in artifact["tests"])
+
+
 def test_reference_timeout_on_a_published_example_still_stops(package):
     artifact = prepare(package, provider=Planner(), limits=limits(), run=timing_out(package, -1), image=IMAGE)
     assert artifact["status"] == "partial" and artifact["stop_reason"] == "oracle_unavailable"

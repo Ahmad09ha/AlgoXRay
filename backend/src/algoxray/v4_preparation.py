@@ -252,6 +252,18 @@ def _case_summary(row):
             "input_sha256":row["id"]}
 
 
+# A kept test must leave the student run headroom: tracing and profiling add
+# overhead, so a test on which the uninstrumented reference already needs more
+# than this share of the worker limit cannot separate a correct solution from
+# a slow one (938D: the correct solution became "inconclusive").
+TIME_HEADROOM = 0.5
+
+
+def _beyond_headroom(result, seconds):
+    sample = _reference_sample(result)
+    return sample is not None and sample["execution_wall_ns"] > TIME_HEADROOM * seconds * 1e9
+
+
 def _reference_sample(result):
     profile = result.get("profile", {})
     values = {name: profile.get(name) for name in ("execution_wall_ns", "execution_cpu_ns")}
@@ -583,13 +595,15 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         # Repeat complete oracle (including known controls and alternative reference).
         first = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
         optional = key not in published and key not in mandatory
-        if first.get("status") == "timeout" and optional:
+        if optional and (first.get("status") == "timeout" or
+                         (first.get("status") == "ok" and _beyond_headroom(first, limits.worker_seconds))):
             time_capacity.append(key)
             return "reference_time_capacity"
         if first.get("status") != "ok":
             raise StopPreparation("oracle_unavailable")
         second = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
-        if second.get("status") == "timeout" and optional:
+        if optional and (second.get("status") == "timeout" or
+                         (second.get("status") == "ok" and _beyond_headroom(second, limits.worker_seconds))):
             time_capacity.append(key)
             return "reference_time_capacity"
         if second.get("status") != "ok":
