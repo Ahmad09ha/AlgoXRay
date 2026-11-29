@@ -39,6 +39,8 @@ def explicit_token_choices(quote):
     ASCII token, and keep the exact source quotation for semantic review.
     """
     clause=" ".join(quote.split())
+    short=re.fullmatch(r'contains either characters "([01]{2})", if [A-Za-z]+ put the i-th magnet in the "plus-minus" position, or characters "([01]{2})", if [A-Za-z]+ put the magnet in the "minus-plus" position\.',clause)
+    if short and set(short.groups())=={"01","10"}:return sorted(short.groups())
     composition=re.fullmatch(
         r"Each [A-Za-z]+ contains exactly one [A-Za-z]+ \(([!-~]+) or ([!-~]+)\) "
         r"and exactly one [A-Za-z]+ [A-Za-z]+ \(denoted as letter [«\"]([!-~]+)[»\"]\)\. "
@@ -282,7 +284,7 @@ def field_schema(version=1):
         properties={"name":name,"kind":{"const":kind},"min":number,"max":number,**extra}
         return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
     variants=[variant("int",{}),variant("word",{"alphabet":{"type":"string"}}),variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
-              variant("ints",{"length":{"type":"integer","minimum":0,"maximum":1000 if version == 2 else 100}}),
+              variant("ints",{"length":{"type":"integer","minimum":0,"maximum":150000 if version == 2 else 100}}),
               variant("ints",{"length_from":{"type":"string"}})]
     for rows in ("rows","rows_from"):
         for cols in ("cols","cols_from"):

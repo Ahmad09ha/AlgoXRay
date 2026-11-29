@@ -29,7 +29,8 @@ def deletion_windows(length, minimum):
     """Try large contiguous removals first, including middle blocks."""
     remove = length - minimum
     while remove > 0:
-        starts = list(range(0, length - remove + 1, remove))
+        step=max(remove,(length-remove)//8) if length>1000 else remove
+        starts = list(range(0, length - remove + 1, step))
         if starts[-1] != length - remove:
             starts.append(length - remove)
         for start in starts:

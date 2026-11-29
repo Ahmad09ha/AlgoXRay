@@ -4,7 +4,7 @@ window.AlgoXRayReviewForm=(()=>{
  const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
  const txt=(label,value,rows=3)=>{const wrap=el("label",label),input=el("textarea");input.dir="ltr";input.rows=rows;input.spellcheck=false;input.value=value??"";wrap.append(input);return {wrap,input}};
  function parse(m,raw){
-  if(typeof raw!=="string"||new TextEncoder().encode(raw).length>16384)throw Error("حجم المدخل يتجاوز الحد المسموح.");
+  if(typeof raw!=="string"||new TextEncoder().encode(raw).length>(m.schema_version===2?2*1024*1024:16384))throw Error("حجم المدخل يتجاوز الحد المسموح.");
   if(!Array.isArray(m.fields)||!m.fields.length||m.fields.length>16)throw Error("قيود المسألة غير جاهزة.");
   const tokens=raw.trim()?raw.trim().split(/\s+/):[];let i=0;
   const take=()=>{if(i>=tokens.length)throw Error("المدخل ناقص بالنسبة إلى قيود المسألة.");return tokens[i++]};
@@ -20,7 +20,7 @@ window.AlgoXRayReviewForm=(()=>{
     if(f.kind==="int"){const n=integer();if(f.positive_steps_from){const digits=String(c[f.positive_steps_from]);const bound=Array.from(digits).reduce((a,x)=>a+Number(x),0)+digits.length-2;if(n>bound)throw Error("Positive decimal transition bound violated: "+f.name);}if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
     else if(f.kind==="word"){const w=take();if(f.decimal_min!==undefined&&(!/^[1-9][0-9]{0,39}$/.test(w)||BigInt(w)<BigInt(f.decimal_min)||BigInt(w)>BigInt(f.decimal_max)))throw Error("Exact integer range violated: "+f.name);if(f.exclude_repeated_token&&w===f.exclude_repeated_token.repeat(Math.floor(w.length/f.exclude_repeated_token.length)))throw Error("Repeated-token-only word forbidden: "+f.name);if(f.required_groups?.some(g=>!Array.from(w).some(x=>g.includes(x))))throw Error("Required character group missing: "+f.name);if(f.separator&&w.split(f.separator).some(x=>x.length!==1||!f.alphabet.includes(x)))throw Error("تركيب النص المفصول غير صالح: "+f.name);if(f.length_from){const parent=c[f.length_from],length=typeof parent==="string"?parent.length:parent;if(w.length!==length)throw Error("طول النص لا يطابق الحقل المرتبط: "+f.length_from);}if(w.length<f.min||w.length>f.max||(f.choices?!f.choices.includes(w):[...w].some(ch=>!f.alphabet.includes(ch))))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
     else if(f.kind==="ints"){
-     const a=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
+     const a=Array.from({length:dim(f,"length",c,m.schema_version===2?150000:100)},integer);
      const lo=Math.max(f.min,f.min_from?c[f.min_from]:f.min),hi=Math.min(f.max,f.max_from?c[f.max_from]*(f.max_from_factor??1):f.max);
      if(a.some(x=>x<lo||x>hi))throw Error("List element outside declared bounds: "+f.name);
      if(f.sorted&&a.some((x,j)=>j>0&&a[j-1]>x))throw Error("List must be non-decreasing: "+f.name);
@@ -42,7 +42,7 @@ window.AlgoXRayReviewForm=(()=>{
   }
   let c;
   if(m.repeat){
-   const t=integer();if(t<m.repeat.min||t>m.repeat.max||t>1000)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
+   const t=integer();const f=m.fields[0],cap=m.fields.length===1&&f.kind==="word"&&Array.isArray(f.choices)&&f.max<=2?100000:1000;if(t<m.repeat.min||t>m.repeat.max||t>cap)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
    c={t,cases:Array.from({length:t},body)};
    const out=m.fields.find(f=>f.flow_role==="out"),enter=m.fields.find(f=>f.flow_role==="in");
    if(out||enter){

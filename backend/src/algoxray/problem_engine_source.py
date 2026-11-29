@@ -410,3 +410,34 @@ def exact_decimal_candidate(statement,base):
     return {**base,"fields":[f],"lines":[[f["name"]]]},[
         {"field":f["name"],"attribute":attr,"quote":whole if attr=="alphabet" else quote}
         for attr in ("min","max","alphabet","decimal_min","decimal_max")]
+
+
+def large_counted_candidate(statement,base):
+    section=input_section(statement)
+    match=re.fullmatch(r"The first line contains integer ("+_ID+r") \(([^()]+(?:\(\d+\)[^()]*)?)\)(?: that shows how many numbers are in [A-Za-z]+'s sequence)?\.\nThe second line contains \1 integers (?P<item>[A-Za-z])1,\s*(?P=item)2,\s*\.\.\.,\s*(?P=item)\1 \(([^()]+(?:\(\d+\)[^()]*)?)\)\.",section)
+    if not match:return None
+    n,quote,a,bounds_quote=match.groups()
+    count=chain_fields(quote,[n]);values=chain_fields(bounds_quote,[a+"i"])
+    if not count or not values:return None
+    scalar=count[0][0];item=values[0][0]
+    if not 1<=scalar["min"]<=scalar["max"]<=150000:return None
+    f={"name":a.lower(),"kind":"ints","min":item["min"],"max":item["max"],"length_from":n.lower()}
+    return {**base,"fields":[scalar,f],"lines":[[n.lower()],[a.lower()]]},[
+        *[{"field":n.lower(),"attribute":attr,"quote":quote} for attr in ("min","max")],
+        *[{"field":a.lower(),"attribute":attr,"quote":bounds_quote} for attr in ("min","max")],
+        {"field":a.lower(),"attribute":"length_from","quote":n+" integers"}]
+
+
+def short_token_rows_candidate(statement,base):
+    section=input_section(statement)
+    match=re.fullmatch(r'The first line of the input contains an integer ('+_ID+r') \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of magnets\. Then \1 lines follow\. The i-th line \(([^()]+)\) (contains either characters "([01]{2})", if [A-Za-z]+ put the i-th magnet in the "plus-minus" position, or characters "([01]{2})", if [A-Za-z]+ put the magnet in the "minus-plus" position\.)',section)
+    if not match:return None
+    n,quote,index,clause,a,b=match.groups()
+    parsed=chain_fields(quote,[n])
+    if not parsed or {a,b}!={"01","10"}:return None
+    count=parsed[0][0]
+    parts=[x.strip() for x in re.split(_LE,index)]
+    if parts!=["1","i",n] or count["min"]!=1 or count["max"]>100000:return None
+    f={"name":"magnet","kind":"word","min":2,"max":2,"choices":sorted((a,b))}
+    return {**base,"fields":[f],"lines":[["magnet"]],"repeat":{"min":count["min"],"max":count["max"]}},[
+        {"field":"magnet","attribute":attr,"quote":clause} for attr in ("min","max","choices")]

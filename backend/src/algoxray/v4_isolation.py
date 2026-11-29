@@ -17,7 +17,10 @@ from .v4_profiling import PROFILE_BOOTSTRAP
 IMAGE = "sha256:7594669de3f626d2de612f728140f71915609b310f7f1c16e2ed64d4a5190ade"
 MAX_PIPE = 512 * 1024
 MAX_SOURCE = 32768
-MAX_INPUT = 16384
+LEGACY_MAX_INPUT = 16384
+MAX_INPUT = 2 * 1024 * 1024
+MAX_OUTPUT = 1024 * 1024
+LARGE_PIPE = 8 * 1024 * 1024
 STARTUP_SECONDS = 8
 BENCHMARK_READY = b"ALGOXRAY_BENCHMARK_READY\n"
 # A static bootstrap, never interpolated with user source. No host bind mounts.
@@ -38,8 +41,16 @@ deadline = time.monotonic() + req["seconds"]
 class Deadline(Exception): pass
 class Limit(Exception): pass
 class Output(io.StringIO):
+    def __init__(self, cap=8192):
+        super().__init__()
+        self.cap=cap
+        self.written_bytes=0
     def write(self, s):
-        if self.tell() + len(s) > 8192: raise Limit("output limit")
+        # Byte budget, including multibyte text; cumulative writes prevent
+        # seek/truncate from turning the buffer limit into an unbounded stream.
+        if len(s)>self.cap-self.written_bytes: raise Limit("output limit")
+        self.written_bytes += len(s.encode("utf-8"))
+        if self.written_bytes>self.cap:raise Limit("output limit")
         return super().write(s)
 def snap(v,depth=0):
     if type(v) is int and v.bit_length() <= 256: return v
@@ -95,7 +106,7 @@ def trace(f, kind, arg):
     finally:
         if kind == "return": frames.pop(id(f),None)
         profiler.resume(entered_wall,entered_cpu)
-out,err = Output(),Output()
+out,err = Output(req.get('output_cap',8192)),Output()
 original = sys.stdin
 status, detail = "ok",None
 exit_code = 0
@@ -190,9 +201,15 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
         image_id=image or configured_image()
         cmd=docker_command(name,image_id)
     except (OSError,ValueError,KeyError):return {"status":"infrastructure_error","detail":"dedicated_worker_unconfigured","events":[],"trace_trust":"guest_observation_not_authenticated"}
+    large = len(stdin.encode("utf-8")) > LEGACY_MAX_INPUT
+    output_cap = MAX_OUTPUT if large else 8192
+    pipe_cap = LARGE_PIPE if large else MAX_PIPE
+    # Correctness-only runs must not time out because tracing is expensive.
+    # Keep trace requests separate; no larger CPU/memory/time allowance.
+    if large and trace_limit==0:mode="benchmark_uninstrumented"
     benchmark = mode == "benchmark_uninstrumented"
     req = json.dumps({"source":source,"stdin":stdin,"seconds":seconds,"trace_limit":trace_limit,
-                      "mode":mode,"announce_benchmark_start":benchmark},ensure_ascii=True).encode()+b"\n"
+                      "mode":mode,"announce_benchmark_start":benchmark,"output_cap":output_cap},ensure_ascii=True).encode()+b"\n"
     started=time.monotonic()
     ready_at=None
     result={"status":"infrastructure_error"}
@@ -207,7 +224,7 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
             while True:
                 chunk=stream.read1(4096)
                 if not chunk: break
-                if len(target)+len(chunk)>MAX_PIPE:
+                if len(target)+len(chunk)>pipe_cap:
                     overflow.set(); break
                 target.extend(chunk)
                 if awaiting_ready and b"\n" in target:

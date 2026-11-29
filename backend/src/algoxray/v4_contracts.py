@@ -3,12 +3,12 @@ import hashlib,json,random,re,math
 from collections import Counter
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
-from .v4_isolation import MAX_INPUT,MAX_SOURCE
+from .v4_isolation import MAX_INPUT,MAX_SOURCE,LEGACY_MAX_INPUT,MAX_OUTPUT
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
 
-MAX_LIST_LENGTH = 1000
+MAX_LIST_LENGTH = 150000
 
 def word_value(field,rng,size=None,index=None):
     """Finite textual domains are indivisible tokens, not character alphabets."""
@@ -47,7 +47,7 @@ def validate_word(f,base,word_limit=100):
             raise ValueError("Invalid word alphabet; use unique printable ASCII characters")
     else:raise ValueError("Word requires exactly one of alphabet or choices")
 
-def validate_manifest(m, *, list_limit=100, word_limit=100):
+def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_MAX_INPUT):
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.validate_manifest(m)
@@ -112,7 +112,7 @@ def validate_manifest(m, *, list_limit=100, word_limit=100):
         else:
             sizes=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
             total+=width*sizes[0]*sizes[1]
-    if total>MAX_INPUT:raise ValueError("Maximum input size exceeds worker budget")
+    if total>input_limit:raise ValueError("Maximum input size exceeds worker budget")
     return m
 
 def dimension(f,axis,c):return f[axis] if axis in f else c[f[axis+"_from"]]
@@ -216,7 +216,7 @@ def equal(m,a,b):
 
 def parse_stdin(manifest, stdin):
     """Parse the declared line layout and reject extra lines or tokens."""
-    if type(stdin) is not str or len(stdin.encode("utf-8")) > MAX_INPUT:
+    if type(stdin) is not str or len(stdin.encode("utf-8")) > (MAX_INPUT if manifest.get("schema_version")==2 else LEGACY_MAX_INPUT):
         raise ValueError("Input too large or invalid")
     rows = iter(stdin.splitlines())
     fields = {field["name"]: field for field in manifest["fields"]}
@@ -302,7 +302,7 @@ def validate_package(p, *, allow_pending_review=False):
     if type(p["controls"]) is not list or not min_controls <= len(p["controls"]) <= 8:
         raise ValueError(f"Supply {min_controls}–8 independently known controls")
     for c in p["controls"]:
-        if type(c) is not dict or set(c) not in ({"case","expected"}, {"case","expected","origin"}) or type(c["expected"]) is not str or len(c["expected"])>8192: raise ValueError("Invalid control")
+        if type(c) is not dict or set(c) not in ({"case","expected"}, {"case","expected","origin"}) or type(c["expected"]) is not str or len(c["expected"].encode("utf-8"))>MAX_OUTPUT: raise ValueError("Invalid control")
         if "origin" in c and c["origin"] not in ("published", "independent_calculation", "owner_reviewed"):
             raise ValueError("A control requires an independently known expected output")
         if catalog and "origin" not in c:
