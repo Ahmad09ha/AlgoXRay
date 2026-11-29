@@ -1,6 +1,6 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups")
 
 MANUAL_REVIEWS=(
     "Manual semantic review: repeated cases and count bounds.",
@@ -8,6 +8,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: list ordering and uniqueness.",
     "Manual semantic review: exhaustive text choices.",
     "Manual semantic review: dependent word lengths.",
+    "Manual semantic review: required word character groups.",
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
 )
 
@@ -25,7 +26,7 @@ def literal_numbers(quote):
 
 def alphabet_supported(value, quote):
     return ((value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None and not re.search(r"uppercase",quote,re.I)) or
-            (value == string.ascii_letters and re.fullmatch(r"uppercase and lowercase (?:Latin|English) letters",quote,re.I) is not None))
+            (value == string.ascii_letters and re.fullmatch(r"(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters",quote,re.I) is not None))
 
 def explicit_token_choices(quote):
     """Recognize exhaustive, explicit token lists or two-component permutations.
@@ -172,6 +173,15 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         value=fields[field][attr];found=quote in statement
         if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
             literal=True
+        elif attr=="required_groups" and found:
+            # Exact, deliberately narrow source-language equivalences. The
+            # complete semantic implication still needs operator review.
+            literal=(value==["0","1"] and quote=="There's at least one player from each team present on the field.") or (
+                len(value)==1 and set(value[0])==set(string.ascii_letters)-set("AOYEUIaoyeui") and
+                quote=="It is guaranteed that this string is not empty." and
+                'Vowels are letters "A", "O", "Y", "E", "U", "I", and the rest are consonants.' in statement)
+        elif attr=="alphabet" and found and value=="01" and quote=='characters "0" and "1"':
+            literal=True
         elif attr=="ones" and found:
             literal=(value==1 and re.fullmatch(r"the matrix consists of \d+ zeroes and a single number one",quote,re.I) is not None) or bool(re.fullmatch(r"(?:contains|has) exactly "+str(value)+r" ones",quote,re.I))
         elif attr=="separator" and found:
@@ -206,6 +216,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
+        if any("required_groups" in f for f in manifest["fields"]):pending.append("Manual semantic review: required word character groups.")
         if any("separator" in f or "ones" in f for f in manifest["fields"]):pending.append("Manual semantic review: separated word syntax and binary matrix cardinality.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
@@ -248,6 +259,7 @@ def field_schema(version=1):
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
     if version==2:
         variants.append(variant("word",{"alphabet":{"type":"string"},"length_from":{"type":"string"}}))
+        variants.append(variant("word",{"alphabet":{"type":"string"},"required_groups":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1}}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"separator":{"type":"string","minLength":1,"maxLength":1}}))
         variants.append(variant("matrix",{"rows":{"type":"integer","minimum":1,"maximum":32},"cols":{"type":"integer","minimum":1,"maximum":32},"ones":{"type":"integer","minimum":0,"maximum":1024}}))
         for variant in variants:

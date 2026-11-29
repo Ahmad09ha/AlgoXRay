@@ -215,3 +215,118 @@ def explicit_unsupported(statement):
     if re.search(r"\bstring \w+ is a correct sum of numbers\b",s,re.I) and not structured_domain_candidate(statement,{}):
         return "Expression syntax requires a structured token grammar, not a character alphabet"
     return None
+
+
+def common_counted_candidate(statement,base):
+    """Strict whole-section recognizers for common scalar, word and counted-array layouts."""
+    section=input_section(statement)
+    one=re.fullmatch(r"The single line contains integer ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*the year number\.",section)
+    if one:
+        name,quote=one.groups();parsed=chain_fields(quote,[name])
+        if not parsed:return None
+        fields,_=parsed
+        return {**base,"fields":fields,"lines":[[fields[0]["name"]]]},[{"field":fields[0]["name"],"attribute":a,"quote":quote} for a in ("min","max")]
+    word=re.fullmatch(r"The first line represents input string of [A-Za-z]+'s program\. This string only consists of (uppercase and lowercase Latin letters) and its length is from (\d+) to (\d+), inclusive\.",section)
+    if word:
+        alphabet,lo,hi=word.groups()
+        f={"name":"s","kind":"word","alphabet":string.ascii_letters,"min":int(lo),"max":int(hi)}
+        quotes=[("min",lo),("max",hi),("alphabet",alphabet)]
+        guarantee="It is guaranteed that this string is not empty."
+        if guarantee in statement:
+            if 'Vowels are letters "A", "O", "Y", "E", "U", "I", and the rest are consonants.' not in statement:return None
+            if "deletes all the vowels," not in statement:return None
+            f["required_groups"]=["".join(c for c in string.ascii_letters if c not in "aoyeuiAOYEUI")]
+            quotes.append(("required_groups",guarantee))
+        return {**base,"fields":[f],"lines":[["s"]]},[{"field":"s","attribute":a,"quote":q} for a,q in quotes]
+    football=re.fullmatch(r'The first input line contains a (non-empty string) consisting of (characters "0" and "1"), which represents players\. The length of the string does not exceed (\d+) characters\. (There\'s at least one player from each team present on the field\.)',section)
+    if football:
+        lo,abc,hi,group=football.groups()
+        f={"name":"s","kind":"word","alphabet":"01","min":1,"max":int(hi),"required_groups":["0","1"]}
+        return {**base,"fields":[f],"lines":[["s"]]},[{"field":"s","attribute":a,"quote":q} for a,q in (("min",lo),("max",hi),("alphabet",abc),("required_groups",group))]
+    capital=re.fullmatch(r"A single line contains a (non-empty word)\. This word consists of (lowercase and uppercase English letters)\. The length of the word will not exceed ("+_NUM+r")\.",section)
+    if capital:
+        qlo,abc,qhi=capital.groups();hi=numeric(qhi)
+        if not 1<=hi<=1000:return None
+        f={"name":"s","kind":"word","alphabet":string.ascii_letters,"min":1,"max":hi}
+        return {**base,"fields":[f],"lines":[["s"]]},[{"field":"s","attribute":x,"quote":q} for x,q in (("min",qlo),("max",qhi),("alphabet",abc))]
+    counted=re.fullmatch(r"The first line contains integer ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of [A-Za-z]+\.\s+The second line contains a sequence of (\1) integers (?P<coin>[A-Za-z])1, (?P=coin)2, \.\.\., (?P=coin)\1 \(([^()]+)\)\s*[\u2014\u2013-]\s*the [A-Za-z]+' values\. All numbers are separated with spaces\.",section)
+    if counted:
+        n,nquote,_,a,quote=counted.groups();parsed=chain_fields(nquote,[n]);values=chain_fields(quote,[a+"i"])
+        if not parsed or not values:return None
+        fields,_=parsed;v=values[0][0]
+        f={"name":a.lower(),"kind":"ints","min":v["min"],"max":v["max"],"length_from":n.lower()}
+        return {**base,"fields":[*fields,f],"lines":[[n.lower()],[a.lower()]]},[
+            *[{"field":n.lower(),"attribute":x,"quote":nquote} for x in ("min","max")],
+            *[{"field":a.lower(),"attribute":x,"quote":quote} for x in ("min","max")],
+            {"field":a.lower(),"attribute":"length_from","quote":"a sequence of "+n+" integers"}]
+    dependent=re.fullmatch(r"The first line contains a single integer ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*(the number of characters in the string)\.\nThe second line contains the string\. The string consists only of (uppercase and lowercase Latin letters)\.",section)
+    if dependent:
+        n,quote,_,alphabet=dependent.groups();parsed=chain_fields(quote,[n])
+        if not parsed:return None
+        fields,_=parsed;c=fields[0]
+        f={"name":"s","kind":"word","min":c["min"],"max":c["max"],"alphabet":string.ascii_letters,"length_from":n.lower()}
+        return {**base,"fields":[c,f],"lines":[[n.lower()],["s"]]},[
+            *[{"field":name,"attribute":x,"quote":quote} for name in (n.lower(),"s") for x in ("min","max")],
+            {"field":"s","attribute":"alphabet","quote":alphabet},{"field":"s","attribute":"length_from","quote":dependent[0].split("\n")[0]}]
+    repeated=re.fullmatch(r"The first line contains a single integer ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of [A-Za-z]+\.\nThe i-th of the next \1 lines contains two integers ([A-Za-z])i and ([A-Za-z])i \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of people who already live in the i-th room and the room's capacity\.",section)
+    if repeated:
+        n,nquote,a,b,quote=repeated.groups();parsed=chain_fields(nquote,[n]);body=chain_fields(quote,[a+"i",b+"i"])
+        if not parsed or not body:return None
+        c=parsed[0][0];fields,relations=body
+        names={a.lower()+"i":a.lower(),b.lower()+"i":b.lower()}
+        for f in fields:f["name"]=names[f["name"]]
+        for r in relations:r.update(left=names[r["left"]],right=names[r["right"]])
+        return {**base,"fields":fields,"lines":[[a.lower(),b.lower()]],"repeat":{"min":c["min"],"max":c["max"]},"relations":relations},[
+            {"field":f["name"],"attribute":x,"quote":quote} for f in fields for x in ("min","max")]
+    return None
+
+
+def correlated_lists_candidate(statement,base):
+    section=input_section(statement)
+    gift=re.fullmatch(r"The first line contains one integer ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*the quantity of friends [A-Za-z]+ invited to the party\. The second line contains \1 space-separated integers: the i-th number is ([A-Za-z])i\s*[\u2014\u2013-]\s*the number of a friend who gave a gift to friend number i\. It is guaranteed that each friend received exactly one gift\. It is possible that some friends do not share [A-Za-z]+'s ideas of giving gifts to somebody else\. Those friends gave the gifts to themselves\.",section)
+    if gift:
+        n,quote,a=gift.groups()
+        # The entire statement supplies the indexing and one-to-one guarantee.
+        if ("He numbered all his friends with integers from 1 to "+n+".") not in statement or ("a friend number i gave a gift to a friend number "+a+"i.") not in statement:return None
+        parsed=chain_fields(quote,[n])
+        if not parsed:return None
+        fields,_=parsed;count=fields[0]
+        if count["min"]!=1:return None
+        f={"name":a.lower(),"kind":"ints","min":1,"max":count["max"],"length_from":n.lower(),"max_from":n.lower(),"unique":True}
+        return {**base,"fields":[count,f],"lines":[[n.lower()],[a.lower()]]},[
+            {"field":name,"attribute":k,"quote":quote} for name in (n.lower(),a.lower()) for k in ("min","max")]+[
+            {"field":a.lower(),"attribute":"length_from","quote":n+" space-separated integers"}]
+    # A count in a header, two separately counted unique subsets. The second
+    # format is explicitly declared identical and named in the body.
+    levels=re.fullmatch(r"The first line contains a single integer ("+_ID+r") \(([^()]+)\)\.\s+The next line contains an integer ("+_ID+r") \(([^()]+)\) at first, then follows \3 distinct integers (?P<level>[A-Za-z])1,\s*(?P=level)2,\s*\.\.\.,\s*(?P=level)\3 \(([^()]+)\)\. These integers denote the indices of levels Little X can pass\. The next line contains the levels Little Y can pass in the same format\. It's assumed that levels are numbered from 1 to \1\.",section)
+    if levels:
+        n,nquote,p,pquote,a,aquote=levels.groups()
+        second=re.search(r"Little Y can pass only ("+_ID+r") levels of the game\.",statement)
+        if not second:return None
+        q=second[1]
+        if len({n,p,q,a})!=4:return None
+        parsed=chain_fields(nquote,[n])
+        if not parsed:return None
+        c=parsed[0][0];pp=[x.strip() for x in re.split(_LE,pquote)];aa=[x.strip() for x in re.split(_LE,aquote)]
+        if c["min"]!=1 or pp!=["0",p,n] or aa!=["1",a+"i",n]:return None
+        if len({n.lower(),p.lower(),q.lower(),a.lower(),"b"})!=5:return None
+        n,p,q,a=n.lower(),p.lower(),q.lower(),a.lower();hi=c["max"]
+        fields=[c,{"name":p,"kind":"int","min":0,"max":hi},{"name":a,"kind":"ints","min":1,"max":hi,"length_from":p,"max_from":n,"unique":True},
+                {"name":q,"kind":"int","min":0,"max":hi},{"name":"b","kind":"ints","min":1,"max":hi,"length_from":q,"max_from":n,"unique":True}]
+        evidence=[{"field":n,"attribute":k,"quote":nquote} for k in ("min","max")]
+        for name in (p,q):evidence.extend([{"field":name,"attribute":"min","quote":pquote},{"field":name,"attribute":"max","quote":nquote}])
+        for name,length,quote in ((a,p,p+" distinct integers"),("b",q,second[0])):
+            evidence.extend([{"field":name,"attribute":"min","quote":aquote},{"field":name,"attribute":"max","quote":nquote},{"field":name,"attribute":"length_from","quote":quote}])
+        return {**base,"fields":fields,"lines":[[n],[p,a],[q,"b"]],"relations":[{"left":n,"right":p,"op":"ge"},{"left":n,"right":q,"op":"ge"}]},evidence
+    soldiers=re.fullmatch(r"The first input line contains the only integer ("+_ID+r") \(([^()]+)\) which represents the number of soldiers in the line\. The second line contains integers (?P<height>[A-Za-z])1,\s*(?P=height)2,\s*\.\.\.,\s*(?P=height)\1 \(([^()]+)\) the values of the soldiers' heights in the order of soldiers' heights' increasing in the order from the beginning of the line to its end\. The numbers are space-separated\. Numbers (?P=height)1,\s*(?P=height)2,\s*\.\.\.,\s*(?P=height)\1 are not necessarily different\.",section)
+    if soldiers:
+        if "the soldiers lined up in the arbitrary order." not in statement:return None
+        n,nquote,a,quote=soldiers.groups();parsed=chain_fields(nquote,[n]);values=chain_fields(quote,[a+"i"])
+        if not parsed or not values:return None
+        c=parsed[0][0];v=values[0][0]
+        f={"name":a.lower(),"kind":"ints","min":v["min"],"max":v["max"],"length_from":n.lower()}
+        return {**base,"fields":[c,f],"lines":[[n.lower()],[a.lower()]]},[
+            *[{"field":n.lower(),"attribute":x,"quote":nquote} for x in ("min","max")],
+            *[{"field":a.lower(),"attribute":x,"quote":quote} for x in ("min","max")],
+            {"field":a.lower(),"attribute":"length_from","quote":nquote}]
+    return None

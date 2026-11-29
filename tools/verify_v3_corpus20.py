@@ -141,7 +141,7 @@ WRITE_LOCK=threading.Lock()
 def save(out,id,row):
     with WRITE_LOCK:
         (out/(id+".json")).write_text(json.dumps(row,ensure_ascii=False,indent=2),encoding="utf-8")
-        print(id,row.get("stage"),row.get("status"),row.get("error",""),flush=True)
+        print(id,row.get("stage"),row.get("status"),str(row.get("error","")).encode("ascii","backslashreplace").decode(),flush=True)
 
 def run_case(path,out,image):
     id=path.stem;start=time.monotonic()
@@ -203,6 +203,12 @@ def run_case(path,out,image):
         for test in a["tests"]:
             assert domain(id,test["stdin"]),"Generated illegal input"
             assert oracle(id,test["stdin"]).split()==test["expected"].split(),"Oracle mismatch"
+        # Retain exact test-only bundles so future regression/pilot reviews can
+        # inspect them. A smoke bundle is NOT an owner-approved catalog edition.
+        bundle_dir=out/"bundles";bundle_dir.mkdir(exist_ok=True)
+        (bundle_dir/(id+".json")).write_text(json.dumps({"scope":"development_smoke_not_publication",
+            "package":pkg,"artifact":a},ensure_ascii=False,indent=2),encoding="utf-8")
+        r["development_bundle"]=str(bundle_dir/(id+".json"))
         q=a["quality"]
         step("prepared",preparation={"status":a["status"],"stop":a["stop_reason"],"tests":len(a["tests"]),"invalid":q["invalid"],"duplicates":q["duplicate"],
             "levels":q["coverage_levels"],"finite":q["finite_body_coverage"],"model_successes":q["model_successes"],"model_errors":q["model_errors"],
