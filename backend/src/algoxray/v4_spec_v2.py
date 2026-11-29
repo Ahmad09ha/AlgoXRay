@@ -7,7 +7,9 @@ import random
 from .v4_domain_shapes import word_extents, repair_word, flow_fields, flow_reductions, decimal_token
 
 VERSION=2
-MAX_CASES=1000
+# Many statements allow t <= 10^4 test cases; serialized bytes and item
+# counts stay bounded independently by MAX_INPUT and the 250000-item budget.
+MAX_CASES=10000
 MAX_SHORT_TOKEN_ROWS=100000
 
 def repeat_capacity(m):

@@ -57,7 +57,7 @@ INVALID=[
  ("decimal", make_ir([[{"name":"x","kind":"decimal","min":0,"max":1}]]),"unsupported_structure"),
  ("graph", make_ir([[{"name":"g","kind":"graph","min":1,"max":20}]]),"unsupported_structure"),
  ("unknown_predicate", {**make_ir([[integer()]]),"predicate":"exec('print(1)')"},"unsupported_structure"),
- ("repeat_over_budget",make_ir([[integer()]],rep(1,1001)),"execution_capacity_or_domain"),
+ ("repeat_over_budget",make_ir([[integer()]],rep(1,10001)),"execution_capacity_or_domain"),
  ("byte_over_budget",make_ir([[{**ints(length=150000),"max":10**15}]]),"execution_capacity_or_domain"),
  ("impossible_unique",make_ir([[{"name":"v","kind":"ints","min":0,"max":1,"length":3,"unique":True}]]),"invalid_contract"),
 ]

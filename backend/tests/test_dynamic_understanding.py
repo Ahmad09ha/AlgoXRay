@@ -1,7 +1,7 @@
 ﻿import pytest
 
-from algoxray.problem_engine_v3 import (CompileError, INSTRUCTIONS, canonical_ir, compile_ir, infer_layout, layout_hints,
-                                        quoted_field_bounds, structural_repair)
+from algoxray.problem_engine_v3 import (CompileError, INSTRUCTIONS, canonical_ir, cite_dependent_lengths, compile_ir, infer_layout,
+                                        layout_hints, quoted_field_bounds, structural_repair)
 from algoxray.v4_contracts import validate_manifest
 from algoxray.v4_draft_review import element_bound_hints, quote_in_source
 
@@ -37,6 +37,8 @@ def test_only_verbatim_instruction_echoes_are_removed():
     parrot = "The problem statement does not provide any constraints or guarantees between fields of one input body."
     fixed, _ = canonical_ir(ir(unresolved=[parrot, "The maximum length of the string is not stated."]))
     assert fixed["unresolved"] == ["The maximum length of the string is not stated."]
+    fixed, _ = canonical_ir(ir(unresolved=["The problem statement does not provide any constraints or guarantees between the fields of one input body."]))
+    assert fixed["unresolved"] == []
 
 
 def test_declared_guarantee_reaches_the_manifest_and_requires_review():
@@ -133,6 +135,10 @@ def test_samples_decide_repeat_structure():
     fixed, evidence, note = structural_repair(m, intake, [{"field": "n", "attribute": "min", "quote": "1 ≤ n ≤ 100"}])
     assert fixed["repeat"] == {"min": 1, "max": 100} and [f["name"] for f in fixed["fields"]] == ["x", "y"]
     assert evidence == [] and "repeat" in note
+    same_line = validate_manifest({**BASE, "fields": [{"name": "t", "kind": "int", "min": 1, "max": 10000},
+        {"name": "n", "kind": "int", "min": 1, "max": 2 * 10**9}], "lines": [["t", "n"]]})
+    fixed, _, _ = structural_repair(same_line, {"samples": [{"stdin": "3\n7\n1\n2000000000", "stdout": "3\n0\n999999999"}]}, [])
+    assert fixed["repeat"] == {"min": 1, "max": 10000} and fixed["lines"] == [["n"]]
 
 
 def test_samples_falsify_a_wrong_element_reference_and_fix_a_cited_length():
@@ -151,3 +157,10 @@ def test_structural_repair_refuses_uncited_or_ambiguous_changes():
         {"name": "a", "kind": "ints", "min": 1, "max": 100, "length": 1}], "lines": [["n"], ["a"]]})
     intake = {"samples": [{"stdin": "5\n2 4 7 8 10", "stdout": "3"}]}
     assert structural_repair(m, intake, [{"field": "a", "attribute": "length", "quote": "some numbers"}]) is None
+
+
+def test_uncited_dependent_length_gets_the_exact_source_phrase_only_when_unique():
+    m = {"fields": [{"name": "n", "kind": "int", "min": 1, "max": 9}, {"name": "a", "kind": "ints", "min": 0, "max": 9, "length_from": "n"}]}
+    added, _ = cite_dependent_lengths("Input\nThe next line contains n integers ai.\nOutput\nx\n", m, [])
+    assert added == [{"field": "a", "attribute": "length_from", "quote": "n integers"}]
+    assert cite_dependent_lengths("Input\nn integers, then n integers again.\nOutput\nx\n", m, [])[0] == []

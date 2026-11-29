@@ -215,7 +215,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if field not in fields or attr not in ATTRS or attr not in fields[field] or not 1<=len(quote)<=600:
             raise ValueError("Unknown quoted field attribute")
         value=fields[field][attr];found=quote_in_source(quote,statement)
-        if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.fullmatch(r"non-empty (?:string|word)|The words are not empty",quote,re.I):
+        if attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.search(r"\bnon-?empty\b|\bnot empty\b",quote,re.I):
             literal=True
         elif attr=="exclude_repeated_token" and found:
             literal=(value=="WUB" and quote=="It is also guaranteed that initially the song had at least one word." and 'no word contained substring "WUB" in it' in statement)

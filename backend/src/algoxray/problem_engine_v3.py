@@ -182,6 +182,9 @@ def compile_ir(statement,ir,intake=None):
                   and any(x in error.lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length","invalid matrix dimension","invalid dependent dimension","invalid word length bounds","invalid integer bounds")))
         raise CompileError("execution_capacity_or_domain" if capacity else "invalid_contract",error) from None
     evidence=ir["evidence"]
+    added,note=cite_dependent_lengths(statement,manifest,evidence)
+    if added:
+        evidence=evidence+added;canonical_notes.append(note)
     if intake and sample_issues(manifest,intake):
         repaired=structural_repair(manifest,intake,evidence)
         if repaired is not None:
@@ -222,6 +225,19 @@ def compile_ir(statement,ir,intake=None):
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
 
+def cite_dependent_lengths(statement,manifest,evidence):
+    """Locate the exact Input-section phrase ("n integers") for an uncited list length."""
+    section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
+    if not section:return [],""
+    text=section.group(1);added=[]
+    cited={(e.get("field"),e.get("attribute")) for e in evidence if type(e) is dict}
+    for f in manifest["fields"]:
+        g=f.get("length_from")
+        if f["kind"]!="ints" or type(g) is not str or (f["name"],"length_from") in cited:continue
+        found=re.findall(r"(?<![A-Za-z0-9_])"+re.escape(g)+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers|integer numbers)\b",text,re.I)
+        if len(found)==1:added.append({"field":f["name"],"attribute":"length_from","quote":found[0]})
+    return added,("Located exact source phrase for %d uncited list length(s)"%len(added)) if added else ""
+
 def _names(quote,name):
     from .v4_draft_review import notation
     return re.search(r"(?<![A-Za-z0-9_])"+re.escape(name)+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
@@ -243,7 +259,7 @@ def unsupported_element_refs(manifest,evidence):
 def _structural_edits(manifest,intake,evidence):
     """Candidate structural edits; each returns (manifest, evidence) or None."""
     samples=intake.get("samples") or [];fields=manifest["fields"];first=fields[0];order=[f["name"] for f in fields];edits=[]
-    if "repeat" not in manifest and first["kind"]=="int" and manifest["lines"][0]==[first["name"]] and first["min"]>=1 and len(fields)>1:
+    if "repeat" not in manifest and first["kind"]=="int" and manifest["lines"][0][0]==first["name"] and first["min"]>=1 and len(fields)>1:
         shapes=set()
         for s in samples:
             rows=_sample_lines(s["stdin"]);head=rows[0].split()
@@ -253,7 +269,8 @@ def _structural_edits(manifest,intake,evidence):
         if shapes and len(shapes)==1 and not used:
             def to_repeat(m,ev,c=first):
                 rest=[f for f in m["fields"] if f["name"]!=c["name"]]
-                out={**m,"fields":rest,"lines":[r for r in m["lines"] if r!=[c["name"]]],"repeat":{"min":c["min"],"max":c["max"]}}
+                lines=[[n for n in row if n!=c["name"]] for row in m["lines"]]
+                out={**m,"fields":rest,"lines":[row for row in lines if row],"repeat":{"min":c["min"],"max":c["max"]}}
                 out["relations"]=[r for r in m.get("relations",[]) if c["name"] not in (r["left"],r["right"])]
                 if not out["relations"]:out.pop("relations")
                 return out,[e for e in ev if e.get("field")!=c["name"]]
@@ -399,7 +416,7 @@ def _normal(value):
     return " ".join(str(value).lower().split())
 
 def _grams(value,n=6):
-    words=re.findall(r"[a-z0-9_]+",str(value).lower())
+    words=[w for w in re.findall(r"[a-z0-9_]+",str(value).lower()) if w not in ("the","a","an")]
     return {tuple(words[i:i+n]) for i in range(len(words)-n+1)}
 
 def canonical_ir(ir):
