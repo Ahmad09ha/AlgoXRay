@@ -410,16 +410,20 @@ MODEL_LOCK = threading.Lock()
 
 
 class SerialModel:
+    """One model for the whole run; cloud models only with the owner's explicit consent flag."""
     model = "qwen2.5-coder:7b"
+    consent = False
 
     def __init__(self):
         self.calls = []
+        from algoxray.v4_gemini import provider_for
+        self.provider = provider_for(self.model, cloud_consent=self.consent)
 
     def propose(self, task, data, schema):
         with MODEL_LOCK:
             started = time.monotonic()
             try:
-                result = OllamaProvider().propose(task, data, schema)
+                result = self.provider.propose(task, data, schema)
             except Exception as exc:
                 self.calls.append({"task": task, "feedback": data.get("repair_feedback") if type(data) is dict else None,
                                    "error": str(exc)[:300], "seconds": round(time.monotonic() - started, 1)})
@@ -583,14 +587,21 @@ def main():
     p.add_argument("--set", choices=sorted(SETS), default="de05", help="Held-out problem set when --only is not given")
     p.add_argument("--parallel", type=int, default=2)
     p.add_argument("--stop-after", choices=["authoring", "all"], default="all")
+    p.add_argument("--model", default="qwen2.5-coder:7b", help="Model for every stage of this run")
+    p.add_argument("--cloud-consent", action="store_true",
+                   help="Owner consent to send the statement and samples to a cloud model (required for cloud models)")
     args = p.parse_args(); os.environ["ALGOXRAY_V4_IMAGE"] = args.image
+    SerialModel.model, SerialModel.consent = args.model, args.cloud_consent
+    if args.cloud_consent and args.stop_after != "authoring":
+        p.error("Cloud consent covers understanding only (statement and samples): use --stop-after authoring")
     args.output.mkdir(parents=True, exist_ok=True)
     ids = args.only or list(SETS[args.set])
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
         for f in as_completed([pool.submit(run_case, pid, args.output, args.cache, args.image, args.stop_after) for pid in ids]):
             f.result()
     rows = [json.loads((args.output / (pid + ".json")).read_text(encoding="utf-8")) for pid in ids]
-    (args.output / "report.json").write_text(json.dumps({"scope": "held-out development journeys; not publication", "rows": rows},
+    (args.output / "report.json").write_text(json.dumps({"scope": "held-out development journeys; not publication", "model": args.model,
+                                                         "cloud_consent": args.cloud_consent, "stop_after": args.stop_after, "rows": rows},
                                                         ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     print("FINAL", [(x["id"], x["status"], x["stage"]) for x in rows], flush=True)
 
