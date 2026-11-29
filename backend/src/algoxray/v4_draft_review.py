@@ -1,6 +1,6 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
-ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor")
+ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max")
 
 MANUAL_REVIEWS=(
     "Manual semantic review: repeated cases and count bounds.",
@@ -8,6 +8,9 @@ MANUAL_REVIEWS=(
     "Manual semantic review: list ordering and uniqueness.",
     "Manual semantic review: exhaustive text choices.",
     "Manual semantic review: dependent word lengths.",
+    "Manual semantic review: positive decimal transition steps.",
+    "Manual semantic review: balanced repeated flow and terminal state.",
+    "Manual semantic review: exact positive decimal integer representation.",
     "Manual semantic review: required word character groups.",
     "Manual semantic review: excluded repeated-token words and scaled element bounds.",
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
@@ -182,6 +185,21 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             f=fields[field];parent=fields.get(f["max_from"],{});factor=f["max_from_factor"]
             relation=re.fullmatch(r"1\s*(?:<=|\u2264)\s*[A-Za-z]i\s*(?:<=|\u2264)\s*(\d+)\s*([A-Za-z][A-Za-z0-9_]*)",quote)
             literal=bool(relation and int(relation[1])==factor and relation[2].lower()==f["max_from"] and f["max"]==factor*parent.get("max",-1))
+        elif "decimal_min" in fields[field] and found and attr in ("min","max","alphabet","decimal_min","decimal_max"):
+            f=fields[field];numbers=literal_numbers(quote)
+            if attr=="alphabet":literal=value=="0123456789" and "integer" in quote
+            elif attr in ("decimal_min","decimal_max"):literal=value in numbers
+            else:
+                bound=f["decimal_min" if attr=="min" else "decimal_max"]
+                literal=bound in numbers and value==len(bound)
+        elif attr=="flow_role" and found:
+            literal=(value=="out" and quote=="The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop.") or (
+                value=="in" and quote=="No passenger will enter the train at the last stop.")
+        elif attr=="positive_steps_from" and found:
+            literal=(quote=="It is guaranteed that the result will be positive integer number." and
+                "if the last digit of the number is non-zero, she decreases the number by one;" in statement and
+                "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit)." in statement and
+                "You are given an integer number $$$"+value+"$$$." in statement)
         elif attr=="required_groups" and found:
             # Exact, deliberately narrow source-language equivalences. The
             # complete semantic implication still needs operator review.
@@ -226,6 +244,9 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
         if any("exclude_repeated_token" in f or "max_from_factor" in f for f in manifest["fields"]):pending.append("Manual semantic review: excluded repeated-token words and scaled element bounds.")
+        if any("decimal_min" in f for f in manifest["fields"]):pending.append("Manual semantic review: exact positive decimal integer representation.")
+        if any("flow_role" in f for f in manifest["fields"]):pending.append("Manual semantic review: balanced repeated flow and terminal state.")
+        if any("positive_steps_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: positive decimal transition steps.")
         if any("required_groups" in f for f in manifest["fields"]):pending.append("Manual semantic review: required word character groups.")
         if any("separator" in f or "ones" in f for f in manifest["fields"]):pending.append("Manual semantic review: separated word syntax and binary matrix cardinality.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
@@ -268,6 +289,9 @@ def field_schema(version=1):
             variants.append(variant("matrix",{rows:{"type":"string"} if rows.endswith("_from") else {"type":"integer","minimum":1,"maximum":32},
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
     if version==2:
+        variants.append(variant("int",{"positive_steps_from":{"type":"string"}}))
+        variants.append(variant("int",{"flow_role":{"enum":["out","in"]}}))
+        variants.append(variant("word",{"alphabet":{"const":"0123456789"},"decimal_min":{"type":"string","pattern":"^[1-9][0-9]{0,39}$"},"decimal_max":{"type":"string","pattern":"^[1-9][0-9]{0,39}$"}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"length_from":{"type":"string"}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"exclude_repeated_token":{"type":"string","minLength":1,"maxLength":16}}))
         variants.append(variant("word",{"alphabet":{"type":"string"},"required_groups":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1}}}))

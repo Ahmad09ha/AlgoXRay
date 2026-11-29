@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor,as_completed
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"backend/src"),str(ROOT/"results/private-deps")]
-from algoxray.problem_engine_v3 import understand,CompileError
+from algoxray.problem_engine_v3 import understand,CompileError,source_candidate,compile_ir
 from algoxray.v4_provider import OllamaProvider
 from algoxray.v4_contracts import parse_stdin,serialize,validate_package,generate,smaller
 from algoxray.v4_draft_review import resolve_semantic_review
@@ -22,6 +22,8 @@ from algoxray.learning_hints import tutor
 # Independently specified witness, expected output, reference, single injected
 # student error, valid-domain shape. None of these is sent to the draft model.
 DATA={
+"110A":("7777777\n","YES","n=input().strip()\nc=n.count('4')+n.count('7')\nprint('YES' if c in (4,7) else 'NO')\n","c in (4,7)","c==4",[("word",1,19)]),
+"116A":("3\n0 1\n1 1\n1 0\n","1","n=int(input())\ncur=peak=0\nfor _ in range(n):\n    a,b=map(int,input().split())\n    cur=cur-a+b\n    peak=max(peak,cur)\nprint(peak)\n","cur-a+b","cur+b",[(0,1000),(0,1000)]),
 "263A":("1 0 0 0 0\n"+"0 0 0 0 0\n"*4,"4","for i in range(5):\n    a=list(map(int,input().split()))\n    if 1 in a:\n        print(abs(i-2)+abs(a.index(1)-2))\n",
         "abs(i-2)","abs(i-1)",[("matrix",0,1)]),
 "339A":("3+2+1\n","1+2+3","s=input().strip()\nprint('+'.join(sorted(s.split('+'))))\n",
@@ -57,7 +59,7 @@ DATA={
 "977A":("10 1\n","1","n,k=map(int,input().split())\nfor _ in range(k):\n    n=n-1 if n%10 else n//10\nprint(n)\n",
         "if n%10 else","if n%10==0 else",[(2,10**9),(1,50)]),
 }
-UNSUPPORTED={"110A","116A","977A"}
+UNSUPPORTED=set()
 # Independent domain and oracle for all accepted test inputs, not just examples.
 def domain(id,raw):
     t=raw.split()
@@ -68,6 +70,15 @@ def domain(id,raw):
             if id=="71A":return len(t)==n+1 and all(1<=len(x)<=100 and x.isascii() and x.islower() and x.isalpha() for x in t[1:])
             if id=="282A":return len(t)==n+1 and all(x in ("++X","X++","--X","X--") for x in t[1:])
             return len(t)==1+n*3 and all(x in ("0","1") for x in t[1:])
+        if id=="110A":return len(t)==1 and t[0].isascii() and t[0].isdigit() and t[0]==str(int(t[0])) and 1<=int(t[0])<=10**18
+        if id=="116A":
+            n=int(t[0]);v=list(map(int,t[1:]))
+            if not 2<=n<=1000 or len(v)!=2*n or not all(0<=x<=1000 for x in v):return False
+            balance=0
+            for a,b in zip(v[::2],v[1::2]):
+                if a>balance:return False
+                balance+=b-a
+            return balance==0 and v[-1]==0
         if id=="263A":
             rows=raw.splitlines()
             return len(rows)==5 and all(len(x.split())==5 for x in rows) and all(x in ("0","1") for x in t) and t.count("1")==1
@@ -93,6 +104,13 @@ def domain(id,raw):
 def oracle(id,raw):
     assert domain(id,raw),(id,raw[:150])
     t=raw.split()
+    if id=="110A":
+        count=sum(c in "47" for c in t[0])
+        return "YES" if count>0 and all(c in "47" for c in str(count)) else "NO"
+    if id=="116A":
+        import itertools
+        v=list(map(int,t[1:]))
+        return str(max(itertools.accumulate(b-a for a,b in zip(v[::2],v[1::2]))))
     if id=="263A":
         row,col=divmod(t.index("1"),5);return str(max(row-2,2-row)+max(col-2,2-col))
     if id=="339A":
@@ -126,11 +144,11 @@ def oracle(id,raw):
         return str(n)
     raise KeyError(id)
 
-INVALID={"263A":["0 0 0 0 0\n"*5,"1 1 0 0 0\n"+"0 0 0 0 0\n"*4],"339A":["1++2","1+","12","4","+1"],"112A":["a\nbb","a1\nbb"],"266A":["3\nRG","2\nRX","51\n"+"R"*51],"1A":["0 2 1","1000000001 2 1"],"4A":["0","101"],"50A":["3 2","1 17"],
+INVALID={"110A":["0","-1","01","1000000000000000001","9999999999999999999","1e18"],"116A":["1\n0 0","2\n1 0\n0 1","2\n0 2\n1 0","2\n0 1\n1 1","2\n0 1001\n1001 0"],"263A":["0 0 0 0 0\n"*5,"1 1 0 0 0\n"+"0 0 0 0 0\n"*4],"339A":["1++2","1+","12","4","+1"],"112A":["a\nbb","a1\nbb"],"266A":["3\nRG","2\nRX","51\n"+"R"*51],"1A":["0 2 1","1000000001 2 1"],"4A":["0","101"],"50A":["3 2","1 17"],
  "71A":["1\nABC","2\na"],"158A":["2 3\n100 0","2 1\n0 100","2 1\n101 0"],
  "231A":["1\n0 1 2","2\n1 1 0"],"236A":["A","a1"],"282A":["1\n+-X","1\nXXX"],
  "41A":["a\nB","a1\nb"],"546A":["0 0 2","1 1000000001 1"],"59A":["a1","+"],
- "617A":["0","1000001"],"791A":["4 3","1 11"],"977A":["1 1","2 51"]}
+ "617A":["0","1000001"],"791A":["4 3","1 11"],"977A":["1 1","2 51","2 2","1000000000 10","10 2"]}
 
 MODEL_LOCK=threading.Lock()
 class SerialModel:
@@ -143,7 +161,7 @@ def save(out,id,row):
         (out/(id+".json")).write_text(json.dumps(row,ensure_ascii=False,indent=2),encoding="utf-8")
         print(id,row.get("stage"),row.get("status"),str(row.get("error","")).encode("ascii","backslashreplace").decode(),flush=True)
 
-def run_case(path,out,image):
+def run_case(path,out,image,source_review=False):
     id=path.stem;start=time.monotonic()
     d=json.loads(path.read_text(encoding="utf-8"))
     r={"id":id,"stage":"intake","status":"running","samples":len(d["intake"]["samples"])}
@@ -152,7 +170,19 @@ def run_case(path,out,image):
     try:
         step("authoring")
         try:
-            draft=understand(d["statement"],d["intake"],SerialModel(),attempts=2,wall_seconds=110)
+            if source_review:
+                # Test exact source-derived grammar independently of a model
+                # false-negative review. No approval, publication, or research
+                # independence claim; AI still participates in preparation.
+                if id not in ("110A","116A","977A"):raise ValueError("Source-review mode restricted to the explicit state/decimal regression fixtures")
+                ir=source_candidate(d["statement"])
+                if not ir:raise ValueError("No exact source-derived candidate")
+                draft=compile_ir(d["statement"],ir,d["intake"])
+                draft["compiler"]["history"]=[{"stage":"explicit_source_review_test","status":draft["compiler"]["status"]}]
+                r["authoring_mode"]="explicit_source_review_test_not_automatic_model_review"
+            else:
+                draft=understand(d["statement"],d["intake"],SerialModel(),attempts=2,wall_seconds=110)
+                r["authoring_mode"]="automatic_model_review"
         except CompileError as exc:
             r.update(status="unsupported" if id in UNSUPPORTED and exc.code=="unsupported_structure" else "authoring_failed",
                      error=exc.code+": "+str(exc));return r
@@ -176,6 +206,9 @@ def run_case(path,out,image):
         if id in ("71A","231A","282A"):assert m["repeat"]=={"min":1,"max":{"71A":100,"231A":1000,"282A":150}[id]}
         if id=="263A":assert fields[0]["ones"]==1 and fields[0]["rows"]==fields[0]["cols"]==5
         if id=="339A":assert fields[0]["separator"]=="+" and set(fields[0]["alphabet"])==set("123+")
+        if id=="110A":assert fields[0]["decimal_min"]=="1" and fields[0]["decimal_max"]=="1000000000000000000"
+        if id=="116A":assert [f["flow_role"] for f in fields]==["out","in"] and draft["manifest"]["repeat"]=={"min":2,"max":1000}
+        if id=="977A":assert fields[1]["positive_steps_from"]==fields[0]["name"]
         if id in ("112A","266A"):assert fields[1]["length_from"]==fields[0]["name"]
         if id=="282A":assert set(fields[0]["choices"])=={"++X","--X","X++","X--"}
         assert all(domain(id,serialize(m,c)) for c in generate(m,2026,12))
@@ -263,6 +296,7 @@ def main():
     p.add_argument("--parallel",type=int,default=2)
     p.add_argument("--only",nargs="*")
     p.add_argument("--retry-budget",action="store_true",help="Use a larger bounded preparation budget; report separately from the default smoke.")
+    p.add_argument("--source-review-test",action="store_true",help="Separate exact-source development test; not automatic authoring or approval")
     args=p.parse_args();os.environ["ALGOXRAY_V4_IMAGE"]=args.image
     os.environ["ALGOXRAY_CORPUS_RETRY_BUDGET"]="1" if args.retry_budget else "0"
     args.output.mkdir(parents=True,exist_ok=True)
@@ -270,10 +304,10 @@ def main():
     paths.sort(key=lambda p:(p.stem!="158A",p.stem not in UNSUPPORTED,p.stem))
     assert len(paths)==len(args.only or (set(DATA)|UNSUPPORTED)),[x.stem for x in paths]
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
-        futures=[pool.submit(run_case,path,args.output,args.image) for path in paths]
+        futures=[pool.submit(run_case,path,args.output,args.image,args.source_review_test) for path in paths]
         for future in as_completed(futures):future.result()
     rows=[json.loads((args.output/(p.stem+".json")).read_text(encoding="utf-8")) for p in paths]
-    report={"scope":"Private development smoke, reduced per-case budgets; blocked domains never execute","rows":rows}
+    report={"scope":"Explicit exact-source development test, not automated model review" if args.source_review_test else "Private development smoke, reduced per-case budgets; blocked domains never execute","rows":rows}
     (args.output/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print("FINAL",[(r["id"],r["status"],r["stage"]) for r in rows],flush=True)
 

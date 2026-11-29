@@ -9,7 +9,7 @@ from itertools import product
 from math import prod
 from .v4_contracts import parse_stdin, serialize
 from .v4_spec_v2 import bounds, element_bounds, word_bounds
-from .v4_domain_shapes import matrix_binary
+from .v4_domain_shapes import matrix_binary,flow_fields,flow_peak
 from .v4_run_report import sha
 
 LEVELS=("published","minimum","maximum","near_limits","middle","varied")
@@ -23,6 +23,10 @@ def extent_matches(manifest, case, side):
     bodies=case["cases"] if "repeat" in manifest else [case]
     if "repeat" in manifest and case["t"]!=manifest["repeat"]["min" if minimum else "max"]:
         return False
+    if flow_fields(manifest):
+        _,_,cap=flow_fields(manifest)
+        peak=flow_peak(manifest,bodies)
+        return peak==(0 if minimum else (case["t"]//2)*cap)
     for body in bodies:
         for f in manifest["fields"]:
             name=f["name"];v=body[name];kind=f["kind"]
@@ -32,7 +36,9 @@ def extent_matches(manifest, case, side):
                 if v!=(lo if minimum else hi):return False
             elif kind=="word":
                 lo,hi=word_bounds(f,body)
-                if len(v)!=(lo if minimum else hi):return False
+                if "decimal_min" in f:
+                    if v!=f["decimal_min" if minimum else "decimal_max"]:return False
+                elif len(v)!=(lo if minimum else hi):return False
             elif kind=="ints":
                 lo,hi=element_bounds(f,body)
                 if f.get("unique"):
@@ -62,6 +68,7 @@ def coverage(manifest, rows):
 
 def finite_bodies(manifest, cap=16):
     """Exact Cartesian product for small scalar/finite-token bodies only."""
+    if flow_fields(manifest):return []  # rows have dependent state, not a Cartesian product
     names=[];domains=[]
     for f in manifest["fields"]:
         if f["kind"]=="int" and f["max"]-f["min"]+1<=cap:

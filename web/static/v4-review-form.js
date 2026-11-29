@@ -17,8 +17,8 @@ window.AlgoXRayReviewForm=(()=>{
    const c=Object.create(null);
    for(const f of m.fields){
     if(!f||typeof f.name!=="string"||! /^[a-z][a-z0-9_]{0,30}$/.test(f.name))throw Error("اسم حقل غير صالح.");
-    if(f.kind==="int"){const n=integer();if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
-    else if(f.kind==="word"){const w=take();if(f.exclude_repeated_token&&w===f.exclude_repeated_token.repeat(Math.floor(w.length/f.exclude_repeated_token.length)))throw Error("Repeated-token-only word forbidden: "+f.name);if(f.required_groups?.some(g=>!Array.from(w).some(x=>g.includes(x))))throw Error("Required character group missing: "+f.name);if(f.separator&&w.split(f.separator).some(x=>x.length!==1||!f.alphabet.includes(x)))throw Error("تركيب النص المفصول غير صالح: "+f.name);if(f.length_from){const parent=c[f.length_from],length=typeof parent==="string"?parent.length:parent;if(w.length!==length)throw Error("طول النص لا يطابق الحقل المرتبط: "+f.length_from);}if(w.length<f.min||w.length>f.max||(f.choices?!f.choices.includes(w):[...w].some(ch=>!f.alphabet.includes(ch))))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
+    if(f.kind==="int"){const n=integer();if(f.positive_steps_from){const digits=String(c[f.positive_steps_from]);const bound=Array.from(digits).reduce((a,x)=>a+Number(x),0)+digits.length-2;if(n>bound)throw Error("Positive decimal transition bound violated: "+f.name);}if(n<f.min||n>f.max)throw Error("الحقل "+f.name+" خارج النطاق "+f.min+" .. "+f.max+".");c[f.name]=n;}
+    else if(f.kind==="word"){const w=take();if(f.decimal_min!==undefined&&(!/^[1-9][0-9]{0,39}$/.test(w)||BigInt(w)<BigInt(f.decimal_min)||BigInt(w)>BigInt(f.decimal_max)))throw Error("Exact integer range violated: "+f.name);if(f.exclude_repeated_token&&w===f.exclude_repeated_token.repeat(Math.floor(w.length/f.exclude_repeated_token.length)))throw Error("Repeated-token-only word forbidden: "+f.name);if(f.required_groups?.some(g=>!Array.from(w).some(x=>g.includes(x))))throw Error("Required character group missing: "+f.name);if(f.separator&&w.split(f.separator).some(x=>x.length!==1||!f.alphabet.includes(x)))throw Error("تركيب النص المفصول غير صالح: "+f.name);if(f.length_from){const parent=c[f.length_from],length=typeof parent==="string"?parent.length:parent;if(w.length!==length)throw Error("طول النص لا يطابق الحقل المرتبط: "+f.length_from);}if(w.length<f.min||w.length>f.max||(f.choices?!f.choices.includes(w):[...w].some(ch=>!f.alphabet.includes(ch))))throw Error("الحقل "+f.name+": طول الكلمة أو أحرفها لا تطابق القيود.");c[f.name]=w;}
     else if(f.kind==="ints"){
      const a=Array.from({length:dim(f,"length",c,m.schema_version===2?1000:100)},integer);
      const lo=Math.max(f.min,f.min_from?c[f.min_from]:f.min),hi=Math.min(f.max,f.max_from?c[f.max_from]*(f.max_from_factor??1):f.max);
@@ -44,6 +44,13 @@ window.AlgoXRayReviewForm=(()=>{
   if(m.repeat){
    const t=integer();if(t<m.repeat.min||t>m.repeat.max||t>1000)throw Error("عدد الحالات يجب أن يكون بين "+m.repeat.min+" و "+m.repeat.max+".");
    c={t,cases:Array.from({length:t},body)};
+   const out=m.fields.find(f=>f.flow_role==="out"),enter=m.fields.find(f=>f.flow_role==="in");
+   if(out||enter){
+    if(!out||!enter)throw Error("Incomplete flow roles");
+    let balance=0;
+    for(const row of c.cases){if(row[out.name]>balance)throw Error("Flow departure exceeds balance");balance+=row[enter.name]-row[out.name];}
+    if(balance!==0||c.cases[t-1][enter.name]!==0)throw Error("Flow must end empty");
+   }
   }else c=body();
   if(i!==tokens.length)throw Error("توجد "+(tokens.length-i)+" قيمة إضافية بعد قراءة المدخل. راجع عدد الحالات وترتيب الحقول.");
   return c;

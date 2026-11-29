@@ -434,3 +434,116 @@ def test_scaled_list_and_excluded_repeated_token_domains():
     for token in ("","wub",1,"W"*17):
         bad=copy.deepcopy(m);bad["fields"][0]["exclude_repeated_token"]=token
         with pytest.raises(ValueError):validate_manifest(bad)
+
+
+def test_positive_decimal_transition_domain():
+    from algoxray.v4_domain_shapes import positive_decimal_steps
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.problem_engine_source import explicit_unsupported
+    def simulate(n,k):
+        for _ in range(k):n=n-1 if n%10 else n//10
+        return n
+    for n in [*range(2,5000),10**9,10**9-1,9999999]:
+        k=positive_decimal_steps(n)
+        assert simulate(n,k)>0 and simulate(n,k+1)==0
+    statement=("You are given an integer number $$$n$$$.\nTanya will subtract one from it $$$k$$$ times.\n"
+       "if the last digit of the number is non-zero, she decreases the number by one;\n"
+       "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit).\n"
+       "It is guaranteed that the result will be positive integer number.\n"
+       "Input\nThe first line of the input contains two integer numbers $$$n$$$ and $$$k$$$ ($$$2 \\le n \\le 10^9$$$, $$$1 \\le k \\le 50$$$) - the number from which Tanya will subtract and the number of subtractions correspondingly.\n"
+       "Output\nPrint the answer.\nExamples\nInput\n512 4\nOutput\n50")
+    ir=source_candidate(statement);assert ir["rows"][0][1]["positive_steps_from"]=="n"
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
+    assert not explicit_unsupported(statement)
+    m=d["manifest"];validate_manifest(m)
+    c=parse_stdin(m,"999999999 50")
+    assert parse_stdin(m,"1000000000 9")=={"n":10**9,"k":9}
+    for bad in ("1000000000 10","2 2","9 9","10 2","1 1","999999999 51"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for x in [*generate(m,2026,100),*hypothesis_cases(m,9,15),*smaller(m,c),
+              *[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")]]:
+        assert simulate(x["n"],x["k"])>0 and parse_stdin(m,serialize(m,x))==x
+    bad=copy.deepcopy(ir);del bad["rows"][0][1]["positive_steps_from"]
+    bad["evidence"]=[e for e in bad["evidence"] if e["attribute"]!="positive_steps_from"]
+    with pytest.raises(CompileError,match="transition constraint"):compile_ir(statement,bad)
+    assert explicit_unsupported(statement.replace("divides the number by 10","divides the number by 2"))
+    for field in ("k","missing"):
+        bad=copy.deepcopy(m);bad["fields"][1]["positive_steps_from"]=field
+        with pytest.raises(ValueError):validate_manifest(bad)
+
+
+def test_balanced_flow_generation_and_exact_source():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_preparation_quality import extent_matches,finite_bodies
+    from algoxray.v4_domain_shapes import flow_peak
+    from algoxray.problem_engine_source import explicit_unsupported
+    statement=("The tram is empty before it arrives at the first stop. Note that at each stop all exiting passengers exit before any entering passenger enters the tram.\n"
+        "Input\nThe first line contains a single number n (2 <= n <= 1000) - the number of the tram's stops.\n"
+        "Then n lines follow, each contains two integers ai and bi (0 <= ai, bi <= 1000) - the number of passengers that exits the tram at the i-th stop, and the number of passengers that enter the tram at the i-th stop. The stops are given from the first to the last stop in the order of tram's movement.\n"
+        "The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop. More formally, . This particularly means that a1 = 0.\n"
+        "At the last stop, all the passengers exit the tram and it becomes empty. More formally, .\n"
+        "No passenger will enter the train at the last stop. That is, bn = 0.\n"
+        "Output\nPrint the answer.\nExamples\nInput\n4\n0 3\n2 5\n4 2\n4 0\nOutput\n6")
+    ir=source_candidate(statement);assert ir and ir["rows"][0][0]["flow_role"]=="out"
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated",d
+    m=d["manifest"];validate_manifest(m);assert not explicit_unsupported(statement)
+    for raw in ("2\n1 0\n0 1","2\n0 2\n1 0","2\n0 1\n1 1","1\n0 0","2\n0 1001\n1001 0"):
+        with pytest.raises(ValueError):parse_stdin(m,raw)
+    example=parse_stdin(m,"4\n0 3\n2 5\n4 2\n4 0")
+    assert flow_peak(m,example["cases"])==6
+    maximum=construct(m,17,"maximum");minimum=construct(m,17,"minimum")
+    assert maximum["t"]==1000 and flow_peak(m,maximum["cases"])==500000
+    assert minimum["t"]==2 and flow_peak(m,minimum["cases"])==0
+    assert extent_matches(m,maximum,"maximum") and extent_matches(m,minimum,"minimum")
+    assert not finite_bodies(m)
+    reduced=list(smaller(m,example));assert reduced
+    # Hypothesis samples exercise conditional ranges without rejection.
+    for c in [*generate(m,19,12),*hypothesis_cases(m,5,6),*reduced,maximum,minimum]:
+        balance=0
+        for row in c["cases"]:
+            assert 0<=row["a"]<=min(1000,balance)
+            assert 0<=row["b"]<=1000
+            balance+=row["b"]-row["a"]
+        assert balance==0 and c["cases"][-1]["b"]==0
+        assert parse_stdin(m,serialize(m,c))==c
+    bad=copy.deepcopy(ir);bad["rows"][0][1].pop("flow_role")
+    bad["evidence"]=[x for x in bad["evidence"] if not (x["field"]=="b" and x["attribute"]=="flow_role")]
+    with pytest.raises(CompileError,match="balanced repeated flow"):compile_ir(statement,bad)
+    assert explicit_unsupported(statement.replace("No passenger will enter","Some passenger will enter"))
+
+
+def test_exact_large_decimal_integer_domain():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_preparation_quality import extent_matches
+    from algoxray.problem_engine_source import explicit_unsupported
+    statement=("Input\nThe only line contains an integer n (1 <= n <= 10^(18)).\n"
+      "Please do not use the %lld specificator to read or write 64-bit numbers in \u0421++. It is preferred to use the cin, cout streams or the %I64d specificator.\n"
+      "Output\nPrint the answer.\nExamples\nInput\n1000000000000000000\nOutput\nNO")
+    ir=source_candidate(statement);assert ir
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+    assert not explicit_unsupported(statement)
+    m=d["manifest"];f=m["fields"][0];validate_manifest(m)
+    assert f["decimal_min"]=="1" and f["decimal_max"]=="1000000000000000000"
+    for value in ("1","9007199254740993","999999999999999999","1000000000000000000"):
+        assert parse_stdin(m,value)=={"n":value}
+        assert serialize(m,{"n":value}).strip()==value
+    for bad in ("0","-1","00","01","1000000000000000001","9999999999999999999","1.2","1e18"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    c=parse_stdin(m,"1000000000000000000")
+    cases=[*generate(m,2026,20),*hypothesis_cases(m,5,10),*smaller(m,c),
+           *[construct(m,5,l) for l in ("minimum","maximum","near_limits","middle","varied")]]
+    assert all(type(x["n"]) is str and 1<=int(x["n"])<=10**18 and parse_stdin(m,serialize(m,x))==x for x in cases)
+    for side in ("minimum","maximum"):assert extent_matches(m,construct(m,4,side),side)
+    assert not extent_matches(m,{"n":"9"},"minimum")
+    for change in ({"decimal_max":10**18},{"decimal_max":"01"},{"max":18},{"alphabet":"1234567890"},{"decimal_min":"0"}):
+        bad=copy.deepcopy(m);bad["fields"][0].update(change)
+        with pytest.raises(ValueError):validate_manifest(bad)
+    bad=copy.deepcopy(ir);bad["rows"][0][0].pop("decimal_max");bad["rows"][0][0].pop("decimal_min")
+    bad["evidence"]=[e for e in bad["evidence"] if not e["attribute"].startswith("decimal_")]
+    with pytest.raises(CompileError,match="precision loss"):compile_ir(statement,bad)

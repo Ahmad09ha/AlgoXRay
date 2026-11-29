@@ -15,6 +15,11 @@ def word_value(field,rng,size=None,index=None):
     if "choices" in field:
         values=field["choices"]
         return values[index % len(values)] if index is not None else rng.choice(values)
+    if "decimal_min" in field:
+        from .v4_domain_shapes import decimal_bounds
+        lo,hi=decimal_bounds(field)
+        if size is not None:lo,hi=max(lo,10**(size-1)),min(hi,10**size-1)
+        return str(rng.randint(lo,hi))
     if "separator" in field:
         from .v4_domain_shapes import word_size
         size=word_size(field,size)
