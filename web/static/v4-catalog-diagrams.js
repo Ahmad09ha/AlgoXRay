@@ -1,14 +1,15 @@
 "use strict";
 
 window.CatalogDiagrams = (() => {
-  const labels = {graph: "الغراف", array: "مصفوفة المدخل", grid: "شبكة المدخل", numeric: "قيم المتغيّرات"};
+  const labels = {graph: "الغراف", array: "مصفوفة المدخل", grid: "شبكة المدخل", numeric: "قيم المتغيّرات", trace_table: "حالة الجدول"};
   const by = id => document.getElementById(id);
   const select = by("diagram-choice");
   const recommendation = by("diagram-recommendation");
   const input = by("input-diagram");
   const info = by("diagram-state");
   const graph = by("diagram-graph");
-  let structure, hint, touched, event, vertices;
+  const tableVariable = by("trace-table-variable");
+  let structure, hint, touched, event, vertices, tables = [], selectedEvents = [], selectedPosition = 0;
 
   function svg(tag, attrs, label) {
     const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -47,7 +48,8 @@ window.CatalogDiagrams = (() => {
     vertices = new Map(structure.vertices.map(id => {
       const [x, y] = points.get(id);
       const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node", "data-vertex": id});
-      node.append(svg("circle", {r: 13}), svg("text", {"text-anchor": "middle", y: 4}, id));
+      node.append(svg("circle", {r: 13}), svg("text", {"text-anchor": "middle", y: 4}, id),
+        svg("text", {"text-anchor": "middle", y: 27, class: "graph-distance"}));
       graph.append(node);
       return [id, node];
     }));
@@ -69,14 +71,17 @@ window.CatalogDiagrams = (() => {
     const boolFlags = Boolean(visited?.length && visited.every(value => typeof value === "boolean"));
     const marked = new Set(boolFlags ? structure.vertices.filter((id, i) => visited[i]) : visited);
     const queue = new Set(frontier);
-    for (const [id, node] of vertices) {
+    for (const [index, [id, node]] of [...vertices].entries()) {
       node.classList.toggle("visited", marked.has(id));
       node.classList.toggle("queued", queue.has(id));
       node.classList.toggle("current", current === id);
+      const distance = distances?.[index];
+      node.querySelector(".graph-distance").textContent = Number.isSafeInteger(distance) ? String(distance) : "";
     }
     const rows = [];
     if (vertices.has(current)) rows.push("العقدة الحالية · " + current);
-    if (visited) rows.push("المزارة في اللقطة · " + (structure.vertices.filter(id => marked.has(id)).join(", ") || "—"));
+    if (visited) rows.push("المزارة في اللقطة · " + (structure.vertices.filter(id => marked.has(id)).join(", ") || "—") +
+      (pick("visited")?.truncated ? " …" : ""));
     if (frontier) {
       const queueText = frontier.map(id => vertices.has(id) ? id : "؟").join(" → ");
       rows.push("الطابور أو المكدّس · " + (queueText || "فارغ") + (pick("frontier")?.truncated ? " …" : ""));
@@ -90,7 +95,7 @@ window.CatalogDiagrams = (() => {
       "العقد والحواف من المدخل. حالة الزيارة تظهر عند وجود قيم مرصودة للخطوة.";
   }
 
-  function setInput(diagram, events) {
+  function setInput(diagram, events, traceTables = []) {
     structure = diagram;
     event = hint = null;
     touched = false;
@@ -103,6 +108,9 @@ window.CatalogDiagrams = (() => {
     const edges = by("diagram-edges");
     edges.hidden = true;
     const options = [];
+    tables = traceTables;
+    tableVariable.replaceChildren(...tables.map((binding, index) =>
+      new Option(binding.name + " · " + binding.function + " · " + binding.frame_id, String(index))));
     if (diagram && !diagram.too_large) {
       options.push(diagram.kind);
       graph.toggleAttribute("hidden", diagram.kind !== "graph");
@@ -131,12 +139,83 @@ window.CatalogDiagrams = (() => {
     }
     if (events.some(sample => Object.values(sample.locals ?? {}).some(value => typeof value === "number" &&
         Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))))) options.push("numeric");
+    if (tables.length) options.push("trace_table");
     select.replaceChildren(...options.map(key => new Option(labels[key], key)));
     by("diagram-picker").hidden = options.length < 2;
     recommendation.hidden = true;
   }
 
+  function tableRows(binding, sample) {
+    if (sample?.frame_id !== binding.frame_id || sample.function !== binding.function) return null;
+    function complete(value) {
+      if (Array.isArray(value) && value.length <= 24) return value;
+      return value && ["list", "tuple"].includes(value.kind) && value.truncated === false &&
+        Array.isArray(value.items) && value.items.length === value.size && value.size <= 24 ? value.items : null;
+    }
+    const collection = complete(sample.locals?.[binding.name]);
+    if (!collection?.length) return null;
+    const rows = binding.layout === "list" ? [collection] : collection.map(complete);
+    const width = rows[0]?.length;
+    if (!width || rows.length * width > 144 || rows.some(row => !row || row.length !== width ||
+      row.some(value => value !== null && typeof value !== "boolean" &&
+        !(Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)))))) return null;
+    return rows;
+  }
+
+  function paintTable(events, position) {
+    const panel = by("trace-table");
+    panel.hidden = select.value !== "trace_table";
+    if (panel.hidden) return;
+    const binding = tables[Number(tableVariable.value)];
+    const sample = events[position];
+    const rows = binding && tableRows(binding, sample);
+    const host = by("trace-table-grid"), caption = by("trace-table-caption");
+    host.replaceChildren();
+    if (!rows) {
+      caption.textContent = "لا توجد لقطة كاملة لهذا المتغيّر عند هذه الخطوة.";
+      return;
+    }
+    const prior = events.slice(0, position).reverse().find(entry => entry.frame_id === binding.frame_id);
+    const previous = tableRows(binding, prior);
+    const comparable = previous?.length === rows.length && previous[0]?.length === rows[0].length;
+    const table = document.createElement("table");
+    const header = table.createTHead().insertRow();
+    header.append(document.createElement("td"));
+    rows[0].forEach((_, column) => {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = column;
+      header.append(cell);
+    });
+    const body = table.createTBody();
+    let changes = 0;
+    rows.forEach((row, y) => {
+      const line = body.insertRow();
+      const heading = document.createElement("th");
+      heading.scope = "row";
+      heading.textContent = y;
+      line.append(heading);
+      row.forEach((value, x) => {
+        const cell = line.insertCell();
+        const display = value === null ? "None" : String(value);
+        const changed = comparable && previous[y][x] !== value;
+        cell.classList.toggle("trace-cell-changed", changed);
+        if (changed) {
+          changes++;
+          cell.title = "القيمة السابقة: " + (previous[y][x] === null ? "None" : previous[y][x]);
+        }
+        cell.textContent = display;
+      });
+    });
+    host.append(table);
+    caption.textContent = sample.event_id + " · السطر " + sample.line +
+      (comparable ? " · خلايا مختلفة عن اللقطة " + prior.event_id + ": " + changes : "");
+  }
+  tableVariable.addEventListener("change", () => paintTable(selectedEvents, selectedPosition));
+
   function render(events, position) {
+    selectedEvents = events;
+    selectedPosition = position;
     event = events[position];
     const showInput = Boolean(structure && !structure.too_large && select.value === structure.kind);
     input.hidden = !showInput;
@@ -151,6 +230,7 @@ window.CatalogDiagrams = (() => {
     }
     window.CatalogVariableChart.render(events, position);
     if (select.value !== "numeric") by("variable-chart").hidden = true;
+    paintTable(events, position);
   }
 
   function choose(key) {

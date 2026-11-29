@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from statistics import median
 from tempfile import NamedTemporaryFile
 
 from .v4_checker import judge_output
@@ -219,6 +220,24 @@ def _case_summary(row):
             "input_sha256": row["id"]}
 
 
+def _reference_sample(result):
+    profile = result.get("profile", {})
+    values = {name: profile.get(name) for name in ("execution_wall_ns", "execution_cpu_ns")}
+    if profile.get("method") != "uninstrumented_execution" or any(
+            type(value) is not int or not 0 <= value < 2**53 for value in values.values()):
+        return None
+    return values
+
+
+def _reference_performance(rows):
+    per_case = [median(s["execution_wall_ns"] for s in row["reference_samples"])
+                for row in rows if row.get("reference_samples")]
+    return {"measured_cases": len(per_case), "samples": sum(len(r.get("reference_samples", [])) for r in rows),
+            "median_case_wall_ms": round(median(per_case) / 1e6, 4) if per_case else None,
+            "slowest_case_wall_ms": round(max(per_case) / 1e6, 4) if per_case else None,
+            "scope": "Primary reference compile and execution inside the pinned worker. No tracing or startup."}
+
+
 def _decision_schema(targets, tools=TOOLS):
     return {"type": "object", "additionalProperties": False,
             "properties": {"tool": {"type": "string", "enum": list(tools)},
@@ -414,6 +433,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         "resolved_pairs": selection["resolved_pairs"], "possible_pairs": selection["possible_pairs"],
                         "known_mutants_preserved": selection["covered_confirmed_mutants"],
                         "knowledge_records": len(knowledge["reviewed_observations"]),
+                        "reference_performance": _reference_performance(rows),
                         "publication": "not_evaluated"},
         }
 
@@ -472,6 +492,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         row = {"id": key, "case": case, "stdin": stdin, "expected": expected,
                "origin": origin, "level": level, "strategy": strategy, "seed": seed,
                "mandatory": key in mandatory, "reference_repetitions": 2,
+               "reference_samples": [sample for result in (first, second) if (sample := _reference_sample(result)) is not None],
                "reviewed_properties": property_observations(package, case, expected)}
         rows.append(row)
         seen.add(key)

@@ -391,7 +391,7 @@ def router_for(require_loopback,token):
                 public["complexity"] = analyze_blocks(body.source, package["manifest"])
             witness = result.get("witness")
             if body.defer_ai and body.use_ai and result["status"] == "observed_mismatch" and witness["student"].get("events"):
-                choices = diagram_choices(public.get("diagram"), witness)
+                choices = diagram_choices(public.get("diagram"), witness, public.get("trace_tables", ()))
                 explain = partial(diagnose_execution, package, body.source, witness,
                                   localization=result.get("evidence_localization"), reduction=result.get("reduction"),
                                   branches=result.get("student_graph", {}).get("branches"),

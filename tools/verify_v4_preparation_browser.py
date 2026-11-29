@@ -65,7 +65,7 @@ def main():
                 page.reload()
                 page.locator("#ux-tab-author").click()
                 page.locator("#ux-author-step-2").click()
-                expect(page.locator("#deep-prepare-quality")).to_be_visible(timeout=15000)
+                expect(page.locator("#deep-quality-counts")).to_be_visible(timeout=15000)
                 expect(page.locator("#deep-prepare-publish")).to_be_disabled()
                 page.locator("#deep-prepare-reviewed").check()
                 expect(page.locator("#deep-prepare-publish")).to_be_enabled()
@@ -83,9 +83,23 @@ def main():
                     page.locator("#deep-knowledge-revoke").click()
                     expect(page.locator("#deep-knowledge-status")).to_contain_text("تم سحب الدليل", timeout=15000)
                 page.screenshot(path=str(args.output / "operator-preparation.png"), full_page=True)
+                history = page.locator("#deep-load-history").locator("xpath=ancestor::details[1]")
+                history.locator("summary").click()
+                versions = page.locator("#catalog-published").locator("xpath=ancestor::details[1]")
+                versions.locator("summary").click()
+                page.locator("#catalog-published").select_option(fixture["job"]["package_key"])
+                page.locator("#deep-load-history").click()
+                expect(page.locator("#deep-rollback")).to_be_enabled()
+                page.locator("#deep-rollback").click()
+                expect(page.locator("#deep-edition-status")).to_contain_text("تمت استعادة الإصدار")
+                page.locator("#deep-load-history").click()
+                expect(page.locator("#deep-rollback")).to_be_enabled()
+                page.locator("#deep-rollback").click()
+                expect(page.locator("#deep-edition-status")).to_contain_text("تمت استعادة الإصدار")
                 page.goto(url + "/v4/catalog")
                 page.locator("#problem").select_option(args.problem)
-                source = ("n=int(input())\nprint('YES' if n>2 and not n%2 else 'NO')\n" if args.problem == "cf4a" else
+                source = ("n=int(input())\ndp=[0,0,0]\nfor i in range(3):\n    dp[i]=n+i\n"
+                          "print('YES' if n>2 and not n%2 else 'NO')\n" if args.problem == "cf4a" else
                           "n,L=map(int,input().split())\na=sorted(map(int,input().split()))\nprint(max(a[0], L-a[-1], max(((y-x)/2 for x,y in zip(a,a[1:])), default=0)))\n")
                 page.locator("#student-source").fill(source)
                 with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/analyze"), timeout=330000) as response:
@@ -97,10 +111,26 @@ def main():
                 assert result["search"]["unique_executed"] == fixture["published_tests"]
                 expect(page.locator("#verdict")).to_contain_text(str(fixture["published_tests"]) + "/" + str(fixture["published_tests"]))
                 page.screenshot(path=str(args.output / "student-prepared-suite.png"), full_page=True)
+                if args.problem == "cf4a":
+                    binding = next(row for row in result["trace_tables"] if row["name"] == "dp")
+                    events = result["witness"]["trace"]["events"]
+                    step = next(index for index, event in enumerate(events)
+                                if event["frame_id"] == binding["frame_id"] and event["locals"].get("dp", [0])[0] != 0)
+                    page.locator("#tab-trace").click()
+                    page.locator("#diagram-choice").select_option("trace_table")
+                    page.locator("#step").evaluate("(slider, step) => {slider.value = step; slider.dispatchEvent(new Event('input'));}", step + 1)
+                    expect(page.locator("#trace-table-grid .trace-cell-changed")).to_have_count(1)
+                    expect(page.locator("#trace-table-caption")).to_contain_text(events[step]["event_id"])
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    expect(page.locator("#trace-table-grid")).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    page.screenshot(path=str(args.output / "student-trace-table-mobile.png"), full_page=True)
                 browser.close()
             assert not errors, errors
             print(json.dumps({"status": "passed", "operator_restored_job": True,
+                              "catalog_rollback_smoke": True,
                               "student_prepared_tests": result["search"]["unique_executed"],
+                              "trace_table_smoke": args.problem == "cf4a",
                               "knowledge_review_smoke": args.knowledge_review_smoke, "browser_errors": errors}, ensure_ascii=True))
         finally:
             server.terminate()

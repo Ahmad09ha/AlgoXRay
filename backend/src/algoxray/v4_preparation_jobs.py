@@ -155,7 +155,11 @@ def publication_readiness(package, artifact, *, cancelled=False):
         blockers.append("mandatory_tests_missing")
     if not quality["model_successes"] or artifact.get("policy") not in (None, "model"):
         blockers.append("local_planning_incomplete")
-    if not any(not row["mandatory"] for row in artifact["tests"]):
+    manifest = package["manifest"]
+    fields = manifest["fields"]
+    exhaustive_scalar = ("repeat" not in manifest and len(fields) == 1 and fields[0]["kind"] == "int"
+                         and len(artifact["tests"]) == fields[0]["max"] - fields[0]["min"] + 1)
+    if not exhaustive_scalar and not any(not row["mandatory"] for row in artifact["tests"]):
         blockers.append("no_additional_legal_tests")
     gaps = []
     if "reference_alt" not in package and "checker" not in package:

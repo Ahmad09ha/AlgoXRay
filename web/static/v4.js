@@ -711,7 +711,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  </details>
  <p id="deep-prepare-status" role="status" aria-live="polite">لم يبدأ التحضير.</p>
  <p id="deep-prepare-revision" dir="ltr"></p>
- <div id="deep-quality-summary" hidden><p id="deep-quality-counts"></p><ul id="deep-quality-gaps"></ul></div>
+ <div id="deep-quality-summary" hidden><p id="deep-quality-counts"></p><p id="deep-reference-timing" hidden></p><ul id="deep-quality-gaps"></ul></div>
  <details id="deep-prepare-quality-details" hidden><summary>تفاصيل أدلة التحضير</summary><pre id="deep-prepare-quality" dir="ltr"></pre></details>
  <div class="toolbar"><button type="button" id="deep-prepare-cancel" disabled>إلغاء</button>
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
@@ -775,6 +775,11 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   if (job.quality) {
    msg("deep-quality-counts", "المجموعة الأساسية: " + job.core + "، الموسّعة: " + job.tests +
     "، أخطاء منطقية مثبتة: " + job.quality.confirmed_wrong_answer_mutants);
+   const timing = job.quality.reference_performance;
+   $("deep-reference-timing").hidden = !timing?.measured_cases;
+   if (timing?.measured_cases) msg("deep-reference-timing", "زمن المرجع داخل العامل · الوسيط " +
+    timing.median_case_wall_ms + " ms · أبطأ وسيط " + timing.slowest_case_wall_ms +
+    " ms · المدخلات المقاسة: " + timing.measured_cases);
    const gaps = [...(job.readiness?.blocking || []), ...(job.readiness?.limitations || [])];
    $("deep-quality-gaps").replaceChildren(...gaps.map(code => {
     const item = document.createElement("li");

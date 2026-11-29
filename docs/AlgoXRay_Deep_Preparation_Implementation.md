@@ -175,3 +175,10 @@ Focused regression after this fix: 32 passed. The prior phase 3 corpus and audit
 - The comparison freezes programs, packages, engine commit, budgets, seeds, worker image and local model digest. It keeps held-out candidate programs outside preparation and reports unsupported arms, incomplete trials, stable wrong answers, false alarms, stage timings and physical worker calls. A disclosed development run qualifies the harness. An independent reviewer must still approve a private held-out bundle and its provenance, labels and rights.
 
 The historical package stores remain readable. Prepared artifacts from earlier engine revisions must be regenerated. The local server continues to assume one API process per preparation/catalog store.
+
+## Phase 5 — execution tables, reference timing and location metrics
+
+- The student workspace can display a recorded list or matrix as an execution table. A table is available when complete snapshots with the same shape show a change in one frame. The user can select the variable and step. The view marks changes relative to the preceding comparable observation and identifies its event. It does not assign a dynamic-programming meaning or a causal line to a list. The model can only select this visualization among server-validated options.
+- Graph nodes can show recorded integer distances when the approved diagram binds a compatible distance vector. The graph marks when visible visit/frontier collections were truncated.
+- Preparation saves uninstrumented primary-reference wall and CPU observations from existing oracle executions. The private readiness report shows the number of cases and samples, median per-case wall time and slowest case median, excluding startup, tracing and student work.
+- The comparison can score Top-1 and Top-3 locations when the covered defective source has explicit, independently reviewed source lines. Unsupported or undiagnosed labelled trials count as abstentions in that denominator.

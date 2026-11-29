@@ -1,9 +1,66 @@
 """Checked input bindings for data-structure diagrams in the student catalog."""
 import math
+from collections import Counter
 
 
 FIELD_KINDS = {"graph": "matrix", "array": "ints", "grid": "matrix"}
 GRAPH_ROLES = {"current", "visited", "frontier", "distances"}
+
+
+def _number(value):
+    return ((type(value) is int and abs(value) <= 2**53 - 1) or
+            (type(value) is float and math.isfinite(value) and (not value.is_integer() or abs(value) <= 2**53 - 1)))
+
+
+def _complete_list(value):
+    if type(value) is list and len(value) <= 24:
+        return value
+    if (type(value) is dict and value.get("kind") in ("list", "tuple") and value.get("truncated") is False
+            and type(value.get("items")) is list and len(value["items"]) == value.get("size") <= 24):
+        return value["items"]
+    return None
+
+
+def _table(value):
+    def cells(row):
+        return row and all(_number(cell) or type(cell) is bool or cell is None for cell in row)
+
+    items = _complete_list(value)
+    if cells(items):
+        return "list", (len(items),), items
+    if items:
+        matrix = [_complete_list(row) for row in items]
+        if all(cells(row) for row in matrix):
+            width = len(matrix[0])
+            if len(matrix) * width <= 144 and all(len(row) == width for row in matrix):
+                return "matrix", (len(matrix), width), matrix
+    return None
+
+
+def trace_tables(events):
+    """Find finite, complete collections with a changed snapshot in one frame."""
+    previous = {}
+    changes = Counter()
+    for event in events:
+        frame = event.get("frame_id")
+        function = event.get("function")
+        if type(frame) is not str or type(function) is not str or type(event.get("locals")) is not dict:
+            continue
+        current = {}
+        for name, value in event["locals"].items():
+            table = _table(value)
+            if table is None:
+                continue
+            layout, shape, values = table
+            identity = (frame, function, name, layout)
+            current[identity] = (shape, values)
+            if identity in previous.get(frame, {}):
+                prior_shape, prior = previous[frame][identity]
+                if prior_shape == shape and prior != values:
+                    changes[identity] += 1
+        previous[frame] = current
+    return [{"frame_id": frame, "function": function, "name": name, "layout": layout, "observed_changes": count}
+            for (frame, function, name, layout), count in changes.most_common(8)]
 
 
 def validate_diagram(manifest, kind, config):
@@ -58,13 +115,14 @@ def input_diagram(package, witness):
             "function": config.get("function", "<module>")}
 
 
-def diagram_choices(structure, witness):
+def diagram_choices(structure, witness, tables=()):
     choices = [structure["kind"]] if structure and not structure.get("too_large") else []
     numeric = any(
-        (type(value) is int and abs(value) <= 2**53 - 1) or
-        (type(value) is float and math.isfinite(value) and (not value.is_integer() or abs(value) <= 2**53 - 1))
+        _number(value)
         for event in witness["student"].get("events", []) for value in event.get("locals", {}).values()
     )
     if numeric:
         choices.append("numeric")
+    if tables:
+        choices.append("trace_table")
     return choices

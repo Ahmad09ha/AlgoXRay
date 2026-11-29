@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import FIELD_KINDS, input_diagram, validate_diagram
+from .v4_catalog_diagrams import FIELD_KINDS, input_diagram, trace_tables, validate_diagram
 from .v4_run_report import sha
 
 
@@ -258,6 +258,7 @@ def student_analysis(package, result):
     raw = result.get("witness") or result.get("example_observation", {}).get("witness")
     if raw:
         public["witness"] = _witness(raw, show_trace=True)
+        public["trace_tables"] = trace_tables(raw["student"].get("events", []))
     if result.get("original_witness"):
         public["original_witness"] = _witness(result["original_witness"])
     if result.get("partial_observation", {}).get("witness"):

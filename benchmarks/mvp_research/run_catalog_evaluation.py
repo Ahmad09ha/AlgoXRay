@@ -138,6 +138,13 @@ def load_bundle(config, root):
             source = verify_bytes(root, entry, "file", "sha256").decode("utf-8")
             if not source.strip() or len(source.encode("utf-8")) > MAX_SOURCE:
                 raise ValueError("Invalid candidate source size")
+            if "fault_lines" in entry:
+                lines = entry["fault_lines"]
+                if (label != "defective" or type(lines) is not list or not 1 <= len(lines) <= 12
+                        or any(type(line) is not int or not 1 <= line <= len(source.splitlines()) for line in lines)
+                        or len(set(lines)) != len(lines)):
+                    raise ValueError("Invalid independently reviewed fault location")
+                required_text(entry, "fault_line_review")
             source_id = program_identity(source)
             if source_id in sources or source_id in oracle_hashes or (heldout and source_id in disclosed_sources):
                 raise ValueError("Duplicate, reference-identical or disclosed candidate")
@@ -214,6 +221,8 @@ def trial(task, package, program, seed, arm, budget, worker, *, generator=None, 
     search = result["search"]
     reduction = result.get("reduction") or result.get("partial_observation", {}).get("reduction")
     witness = result.get("witness")
+    fault_lines = entry.get("fault_lines")
+    ranked_lines = [row["line"] for row in result.get("evidence_localization", {}).get("ranked", [])]
     worker_rows = report["workers"]
     checker = package.get("checker", {})
     return {
@@ -241,6 +250,10 @@ def trial(task, package, program, seed, arm, budget, worker, *, generator=None, 
         "witness": {"stdin": witness["stdin"], "input_sha256": sha(witness["stdin"]), "kind": witness["kind"],
                     "original_stdin": result["original_witness"]["stdin"]} if witness else None,
         "trace_status": witness["student"].get("trace_status") if witness else None,
+        **({"fault_localization": {"labelled_lines": fault_lines, "ranked_lines": ranked_lines[:5],
+                                   "top_1": bool(set(fault_lines).intersection(ranked_lines[:1])),
+                                   "top_3": bool(set(fault_lines).intersection(ranked_lines[:3])),
+                                   "abstained": not ranked_lines}} if fault_lines else {}),
     }
 
 

@@ -126,6 +126,7 @@ def summarize(rows, preparations):
     for arm in ARMS:
         trials = [r for r in rows if r["arm"] == arm]
         prepared = [r for r in preparations if r["arm"] == arm]
+        labelled = [r.get("fault_localization", {}) for r in trials if r.get("fault_lines_labelled")]
         result[arm] = {
             "expected_trials": len(trials),
             "correct": sum(r["label"] == "correct" for r in trials),
@@ -138,6 +139,10 @@ def summarize(rows, preparations):
             "preparation_ms": round(sum(r["elapsed_ms"] for r in prepared), 2),
             "student_wall": latency([r["elapsed_ms"] for r in trials if r["status"] in COMPLETE]),
             "first_verified": latency([r["first_verified_ms"] for r in trials if r.get("first_verified_ms") is not None]),
+            "fault_localization": {"labelled": len(labelled),
+                                   "top_1": sum(bool(row.get("top_1")) for row in labelled),
+                                   "top_3": sum(bool(row.get("top_3")) for row in labelled),
+                                   "abstained": sum(row.get("abstained", True) for row in labelled)},
         }
     groups = {}
     for row in rows:
@@ -231,6 +236,7 @@ def run(freeze_path, fingerprint_value, output):
                                    "status": "unsupported" if status == "unsupported" else "preparation_inconclusive",
                                    "stop_reason": reason, "elapsed_ms": 0, "worker_calls": 0, "witness": None}
                         row["artifact_sha256"] = digest(artifact) if artifact is not None else None
+                        row["fault_lines_labelled"] = bool(program[0].get("fault_lines"))
                         rows.append(row)
                         write_row(file, row)
         summary = summarize(rows, preparations)

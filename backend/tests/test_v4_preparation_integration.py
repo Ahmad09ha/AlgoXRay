@@ -484,3 +484,38 @@ def test_interrupted_job_can_restart_before_first_checkpoint(package, tmp_path):
             break
         time.sleep(.01)
     assert status["status"] == "completed"
+
+
+def test_trace_tables_require_same_frame_complete_changed_collection():
+    from algoxray.v4_catalog_diagrams import diagram_choices, trace_tables
+
+    def event(frame, values):
+        return {"frame_id": frame, "function": "solve", "locals": values}
+
+    events = [
+        event("F1", {"dp": [[0, 0], [0, 0]], "large": {"kind": "list", "items": [0], "size": 25, "truncated": True}}),
+        event("F2", {"dp": [[1, 0], [0, 0]]}),
+        event("F1", {"dp": [[0, 2], [0, 0]], "large": {"kind": "list", "items": [2], "size": 25, "truncated": True}}),
+        event("F1", {"dp": [[0, 2], [0]]}),
+    ]
+    tables = trace_tables(events)
+    assert tables == [{"name": "dp", "frame_id": "F1", "function": "solve", "layout": "matrix", "observed_changes": 1}]
+    witness = {"student": {"events": events}}
+    assert diagram_choices(None, witness, tables) == ["trace_table"]
+    assert not diagram_choices(None, witness)
+
+
+def test_reference_runtime_uses_only_uninstrumented_guest_clock(package):
+    worker, _ = worker_for(package)
+
+    def measured(source, stdin, **kwargs):
+        result = worker(source, stdin, **kwargs)
+        return {**result, "profile": {"method": "uninstrumented_execution",
+                                      "execution_wall_ns": 250_000, "execution_cpu_ns": 230_000},
+                "elapsed_ms": 50}
+
+    artifact = prepare(package, limits=limits(), image=IMAGE, run=measured, provider=Planner())
+    timing = artifact["quality"]["reference_performance"]
+    assert timing["measured_cases"] == len(artifact["tests"])
+    assert timing["samples"] == 2 * len(artifact["tests"])
+    assert timing["median_case_wall_ms"] == timing["slowest_case_wall_ms"] == .25
