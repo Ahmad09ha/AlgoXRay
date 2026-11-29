@@ -24,12 +24,13 @@ from .v4_provider import OllamaProvider, ProviderError, bounded_propose, validat
 from .v4_run_report import sha
 from .v4_test_plan import LEVELS, construct, plan
 from . import v4_preparation_symbolic as symbolic
+from . import v4_preparation_structured as structured
 from .v4_preparation_suite import select_suite
 from .v4_preparation_properties import property_observations, relation_observation, transform
 from .v4_preparation_knowledge import context as knowledge_context_for
 
 VERSION = 1
-TOOLS = ("targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries", "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe")
+TOOLS = ("targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries", "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe", "structured_cases")
 GENERATED_LEVELS = LEVELS[1:]
 SCOPE = "Finite prepared observations under the reviewed package; not proof of correctness or permission to publish."
 
@@ -82,46 +83,71 @@ def _canonical(manifest, case):
 
 
 def mutation_candidates(source, limit):
-    """Single AST edits; candidates are not bugs until a legal witness is confirmed."""
+    """Diverse first-order AST mutations, not confirmed defects until replay."""
     tree = ast.parse(source)
-    replacements = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
-                    ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.And: ast.Or, ast.Or: ast.And,
-                    ast.Add: ast.Sub, ast.Sub: ast.Add}
+    comparison = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
+                  ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn, ast.NotIn: ast.In}
+    arithmetic = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Add, ast.Div: ast.FloorDiv,
+                  ast.FloorDiv: ast.Div, ast.Mod: ast.FloorDiv}
+    boolean = {ast.And: ast.Or, ast.Or: ast.And}
     nodes = list(ast.walk(tree))
-    output = []
-    seen = {sha(ast.unparse(tree))}
-    for index, node in enumerate(nodes):
-        if isinstance(node, ast.Compare):
-            edits = [("ops", i, op) for i, op in enumerate(node.ops)]
-        elif isinstance(node, (ast.BoolOp, ast.BinOp)):
-            edits = [("op", None, node.op)]
-        else:
+    families = {}
+    def offer(family, index, attr, slot, replacement, label):
+        if len(families.setdefault(family, [])) < 128:
+            families[family].append((index, attr, slot, replacement, label))
+    for index,node in enumerate(nodes):
+        if isinstance(node,ast.Compare):
+            for i,op in enumerate(node.ops):
+                if type(op) in comparison:
+                    offer("comparison",index,"ops",i,comparison[type(op)](),type(op).__name__+"_to_"+comparison[type(op)].__name__)
+        if isinstance(node,ast.BoolOp) and type(node.op) in boolean:
+            offer("boolean",index,"op",None,boolean[type(node.op)](),type(node.op).__name__+"_to_"+boolean[type(node.op)].__name__)
+        if isinstance(node,(ast.BinOp,ast.AugAssign)) and type(node.op) in arithmetic:
+            offer("arithmetic",index,"op",None,arithmetic[type(node.op)](),type(node.op).__name__+"_to_"+arithmetic[type(node.op)].__name__)
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name):
+            if node.func.id in ("min","max"):
+                other="max" if node.func.id=="min" else "min"
+                offer("aggregation",index,"func",None,ast.Name(id=other,ctx=ast.Load()),node.func.id+"_to_"+other)
+            if node.func.id=="range" and 1<=len(node.args)<=3 and not node.keywords and not any(isinstance(a,ast.Starred) for a in node.args):
+                slot=0 if len(node.args)==1 else 1
+                for delta,op in (("minus_one",ast.Sub()),("plus_one",ast.Add())):
+                    offer("loop_bound",index,"args",slot,ast.BinOp(left=copy.deepcopy(node.args[slot]),op=op,right=ast.Constant(value=1)),"range_stop_"+delta)
+                if len(node.args)>=2:
+                    offer("loop_bound",index,"args",0,ast.BinOp(left=copy.deepcopy(node.args[0]),op=ast.Add(),right=ast.Constant(value=1)),"range_start_plus_one")
+        if isinstance(node,ast.Subscript) and not isinstance(node.slice,(ast.Slice,ast.Tuple)) and isinstance(node.ctx,ast.Load):
+            if isinstance(node.slice,(ast.Name,ast.BinOp,ast.Constant)) and not (isinstance(node.slice,ast.Constant) and type(node.slice.value) is not int):
+                for delta,op in (("minus_one",ast.Sub()),("plus_one",ast.Add())):
+                    offer("index",index,"slice",None,ast.BinOp(left=copy.deepcopy(node.slice),op=op,right=ast.Constant(value=1)),"index_"+delta)
+        if isinstance(node,ast.Constant) and type(node.value) is int and -100<=node.value<=100:
+            offer("literal",index,"value",None,node.value+1,"literal_plus_one")
+            offer("literal",index,"value",None,node.value-1,"literal_minus_one")
+        if isinstance(node,(ast.If,ast.While,ast.IfExp)):
+            offer("condition",index,"test",None,ast.UnaryOp(op=ast.Not(),operand=copy.deepcopy(node.test)),"condition_negated")
+    # Round-robin across different categories and then lines. A bounded number
+    # of candidates should not be consumed by the first long expression.
+    priority=("comparison","loop_bound","index","arithmetic","aggregation","boolean","condition","literal")
+    ordered=[]
+    for offset in range(max((len(v) for v in families.values()),default=0)):
+        for family in priority:
+            values=families.get(family,[])
+            if offset<len(values):
+                ordered.append((family,values[offset]))
+    output=[];seen={sha(ast.unparse(tree)+"\n")}
+    for family,(index,attr,slot,replacement,label) in ordered:
+        altered=copy.deepcopy(tree);target=list(ast.walk(altered))[index]
+        if slot is None:setattr(target,attr,copy.deepcopy(replacement))
+        else:getattr(target,attr)[slot]=copy.deepcopy(replacement)
+        try:
+            text=ast.unparse(ast.fix_missing_locations(altered))+"\n"
+            compile(text,"<mutation-candidate>","exec")
+        except (SyntaxError,ValueError,RecursionError,TypeError):
             continue
-        for attr, slot, old in edits:
-            new = replacements.get(type(old))
-            if new is None:
-                continue
-            altered = copy.deepcopy(tree)
-            target = list(ast.walk(altered))[index]
-            if slot is None:
-                setattr(target, attr, new())
-            else:
-                getattr(target, attr)[slot] = new()
-            try:
-                text = ast.unparse(altered) + "\n"
-                # Parse/compile only; never execute a generated program on the host.
-                compile(text, "<mutation-candidate>", "exec")
-            except (SyntaxError, ValueError, RecursionError):
-                continue
-            identity = sha(text)
-            if identity in seen or len(text.encode("utf-8")) > MAX_SOURCE:
-                continue
-            seen.add(identity)
-            output.append({"id": identity, "source": text, "line": node.lineno,
-                           "change": type(old).__name__ + "_to_" + new.__name__,
-                           "status": "UNRESOLVED", "witness": None})
-            if len(output) >= limit:
-                return output
+        identity=sha(text)
+        if identity in seen or len(text.encode("utf-8"))>MAX_SOURCE:continue
+        seen.add(identity)
+        output.append({"id":identity,"source":text,"line":nodes[index].lineno,"change":label,
+                       "family":family,"status":"UNRESOLVED","witness":None})
+        if len(output)>=limit:break
     return output
 
 
@@ -298,7 +324,7 @@ def _semantic_mutant(provider, data, decision, source, candidates, session):
     if identity in {m["id"] for m in candidates}:
         raise ValueError("Duplicate mutation")
     return {"id": identity, "source": text, "line": proposal["line"], "change": "model_single_line",
-            "hypothesis": proposal["reason"], "status": "UNRESOLVED", "witness": None}
+            "hypothesis": proposal["reason"], "family": "model_semantic", "status": "UNRESOLVED", "witness": None}
 
 
 def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
@@ -496,8 +522,10 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                     available.append("pattern")
                 if symbolic.scalar_field(package):
                     available.append("literal_boundaries")
-                    if symbolic.available():
-                        available.append("symbolic_predicate")
+                if symbolic.supports(package):
+                    available.append("symbolic_predicate")
+                if structured.supported(package):
+                    available.append("structured_cases")
                 if len(candidates) < limits.mutants:
                     available.append("semantic_mutation")
                 if alive and manifest.get("schema_version") == 2:
@@ -524,7 +552,7 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         "mutant_slots": limits.mutants - len(candidates), "allowed_tools": available,
                         "retrieved_knowledge": knowledge,
                         "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
-                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar branch predicates. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
+                        "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar input predicates including multiple integers; target a surviving mutant to seek a predicate difference. structured_cases proposes deterministic array, matrix, string or repeated-case patterns; no extra arguments. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
                 started = time.monotonic()
                 try:
                     proposal = _ask(provider, "preparation_plan", data, schema, session)
@@ -561,11 +589,18 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         except (NoSuchExample, Unsatisfiable):
                             record["outcomes"].append("no_witness_in_budget")
                     elif proposal["tool"] == "symbolic_predicate":
-                        generated = symbolic.proposals(package, [r["case"] for r in rows])
+                        target_mutant = next((m for m in alive if m["id"] == proposal["target"]), None)
+                        generated = symbolic.proposals(package, [r["case"] for r in rows],
+                                                       target_source=target_mutant["source"] if target_mutant else None)
                         for target in generated:
                             outcome = add(target["case"], "model_guided", "near_limits",
                                           "symbolic_predicate", preferred_target=proposal["target"])
                             record["outcomes"].append({**target, "outcome": outcome})
+                    elif proposal["tool"] == "structured_cases":
+                        for generated in structured.proposals(package, rng.getrandbits(32), max_cases=6):
+                            outcome = add(generated["case"], "model_guided", "varied", "structured_cases",
+                                          preferred_target=proposal["target"])
+                            record["outcomes"].append({"kind":generated["kind"], "field":generated["field"], "outcome":outcome})
                     elif proposal["tool"] == "metamorphic_probe":
                         # Reordering is a hypothesis only. Both inputs receive
                         # independent verified oracle results; only the normal

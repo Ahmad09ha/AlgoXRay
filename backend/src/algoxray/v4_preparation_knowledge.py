@@ -14,7 +14,7 @@ from .v4_contracts import digest
 
 HASH = re.compile(r"[a-f0-9]{64}")
 STRATEGIES = {"targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries",
-              "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe"}
+              "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe", "structured_cases"}
 KINDS = {"int", "word", "ints", "matrix", "edges", "graph"}
 GUIDANCE = (
     "Preserve reviewed constraints and controls; validate every proposed input and run the reviewed oracle.",

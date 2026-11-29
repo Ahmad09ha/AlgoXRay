@@ -123,3 +123,34 @@ These are local development observations, not independent accuracy or generaliza
 ### Compatibility and outstanding work
 
 Prepared artifacts fingerprint the engine revision: artifacts from older revisions must be prepared again; do not bypass staleness validation. Remaining work includes qualification of CrossHair/Pynguin adapters, broader semantic properties and multi-input symbolic execution, richer adaptive graph/DP visualizations, broader fault-localization validation, scalable rights-reviewed human bug corpus, full independent frozen B0-B5 experiments, and eventual model training. No deployment, research certification, or full-plan completion is claimed.
+
+## Phase 3 — broader generators and disclosed development dataset (2026-11-29)
+
+- Expanded the AST-to-SMT adapter to one through six integer input fields, supported direct input bindings and reviewed V2 scalar relations. It can propose inputs where structurally corresponding reference/mutant predicates differ. It does not prove path feasibility, perform whole-program symbolic execution, or import/execute arbitrary source on the host.
+- Added model-selectable structured legal-input proposals: array extrema, spikes, repeated symbols, matrix patterns (including binary square chain/cycle/star/disconnected structures), and mixed repeated bodies. Every input still needs the existing reviewed oracle and canonical grammar round-trip.
+- Expanded first-order AST mutation candidates across comparison, loop bounds, indexes, arithmetic, aggregation, Boolean operators, condition negation and literals; generated candidates remain unresolved until a reproduced wrong answer. The model also retains semantic edits.
+- Added six original disclosed development problem families, each with two different reference implementations, one separate correct program, and two authored defective variants. Known authored witness inputs are used to establish labels, not included in the preparation package. These are not human bug reports or held-out data.
+- The private dataset builder records verified authored defects, verified generated defects, knowledge observations and model action records. The auditor checks record and file fingerprints, source linkage, reproduced worker evidence, group identity, rights-basis metadata, eligibility and duplicate code-pair counts. It does not grant training or redistribution rights. The evaluation loader excludes the new disclosed family names, problem IDs and normalized source identities from held-out data. Semantic leakage/near-duplicate review still needs independent review.
+- Tools: `tools/build_v4_development_dataset.py`, `tools/audit_v4_development_dataset.py`, and `tools/verify_v4_extended_generators.py`. Their `--help` documents the private commands; live outputs remain under the isolated worktree's ignored results directory.
+- External-tool research: CrossHair [diffbehavior](https://crosshair.readthedocs.io/en/latest/diff_behavior.html) executes annotated functions, and Pynguin [quickstart](https://pynguin.readthedocs.io/en/latest/user/quickstart.html) executes the module under test. Pynguin's [assertion generation](https://pynguin.readthedocs.io/latest/user/assertions.html) is based on observed behavior. These are candidate-generation tools, not trusted independent oracles. No direct integration was installed in this phase; a separate isolated function-level adapter must be qualified before use. Z3 solver calls have bounded timeouts ([Z3 parameters](https://microsoft.github.io/z3guide/programming/Parameters/)).
+- Existing published prepared artifacts fingerprint the engine, so earlier-revision artifacts require re-preparation. No legacy branch or public deployment was changed.
+
+### Verified development evidence
+
+Full backend regression: 370 passed, with the existing deprecation warning. Both targeted generator qualifications found reproduced wrong-answer witnesses in Docker without being given the known authored witness. The corpus verified all successfully completed authored cases under two agreeing reference implementations. Corpus build status: completed.
+
+| Problem | Authored defects verified | Prepared tests | Core | Generated mutants confirmed | Correct suite verdict | Authored defects detected |
+|---|---:|---:|---:|---:|---|---:|
+| dev_interval_overlap | 2 | 14 | 6 | 4 | passed_selected_suite | 2/2 |
+| dev_max_segment | 2 | - | - | - | not_run | - |
+| dev_unbounded_coins | 2 | 14 | 8 | 3 | passed_selected_suite | 2/2 |
+| dev_directed_distance | 2 | 12 | 5 | 3 | passed_selected_suite | 1/2 |
+| dev_obstacle_grid | 2 | - | - | - | not_run | - |
+| dev_lower_bound | 2 | - | - | - | not_run | - |
+
+- authored_defects: 12
+- synthetic_defects: 10
+- knowledge_observations: 40
+- tool_actions: 9
+
+Audit reports 21 unique defect code pairs across the two defect streams. All records are development-only; training and retrieval are not automatically approved. No hidden evaluation, production release, or model fine-tuning occurred. The remaining gaps include broader/adaptive visualizations, true isolated CrossHair/Pynguin function-level integration, full B0-B5 independent evaluation with reviewer-approved data, and model training after rights and leakage reviews.

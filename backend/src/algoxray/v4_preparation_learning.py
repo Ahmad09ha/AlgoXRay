@@ -35,7 +35,7 @@ def development_records(package, artifact, *, image, rights_basis, eligible_deve
                      "reference_code": package["reference"], "mutant_code": mutant["source"],
                      "mutant_id": mutant["id"], "edit_line": mutant["line"],
                      "label_scope": "known intervention, not proof of unique root cause",
-                     "change": mutant["change"], "test_id": row["id"], "stdin": row["stdin"],
+                     "change": mutant["change"], "mutation_family": mutant.get("family", "legacy_unknown"), "test_id": row["id"], "stdin": row["stdin"],
                      "expected": row["expected"], "actual": evidence["actual"],
                      "reproduced": True})
     knowledge = [{**provenance, "record_type": "observed_test_strategy",

@@ -1,6 +1,7 @@
 """Freeze and run a paired catalog evaluation with pinned inputs and budget."""
 
 import argparse
+import ast
 from collections import Counter
 from datetime import datetime, timezone
 from functools import partial
@@ -61,7 +62,11 @@ def validate_budget(budget):
 
 
 def program_identity(source):
-    return sha(source.replace("\r\n", "\n").strip())
+    # Ignore layout and comments in Python code; this is not semantic clone detection.
+    try:
+        return sha(ast.dump(ast.parse(source), include_attributes=False))
+    except (SyntaxError, ValueError, RecursionError):
+        return sha(source.replace("\r\n", "\n").strip())
 
 
 def development_identities():
@@ -70,7 +75,21 @@ def development_identities():
     for filename in ("development-inventory.json", "catalog-development-inventory.json"):
         inventory = json.loads((directory / filename).read_bytes())
         families.update(row["family"].casefold() for row in inventory["entries"])
-    return families, {program_identity(source) for programs in PROGRAMS.values() for _, _, source in programs}
+    from deep_development_cases import cases
+    ids = set(PROGRAMS)
+    sources = {program_identity(source) for programs in PROGRAMS.values() for _, _, source in programs}
+    for task in cases():
+        package = task["package"]
+        families.add(task["family"].casefold())
+        ids.add(package["manifest"]["id"])
+        sources.update(program_identity(package[key]) for key in ("reference", "reference_alt") if key in package)
+        sources.update(program_identity(row["source"]) for row in task["programs"])
+    # The catalog fixtures have also been disclosed, including the graph demo.
+    for path in (ROOT / "fixtures/v4_catalog").glob("*.json"):
+        package = json.loads(path.read_bytes())
+        ids.add(package["manifest"]["id"])
+        sources.update(program_identity(package[key]) for key in ("reference", "reference_alt") if key in package)
+    return families, sources, ids
 
 
 def load_bundle(config, root):
@@ -83,7 +102,7 @@ def load_bundle(config, root):
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", config["worker_image"]):
         raise ValueError("Use a pinned Docker image ID")
     validate_budget(config["budget"])
-    development_families, disclosed_sources = development_identities()
+    development_families, disclosed_sources, disclosed_ids = development_identities()
     heldout = split == "heldout"
     if heldout:
         if root.is_relative_to(ROOT):
@@ -100,11 +119,13 @@ def load_bundle(config, root):
         if "test_plan" not in package:
             raise ValueError("Evaluation packages require a saved test plan")
         task_id = package["manifest"]["id"]
-        if family in families or task_id in task_ids or (heldout and task_id in PROGRAMS):
+        if family in families or task_id in task_ids or (heldout and task_id in disclosed_ids):
             raise ValueError("Problem family or identity is duplicated or disclosed")
         families.add(family)
         task_ids.add(task_id)
         oracle_hashes = {program_identity(package[key]) for key in ("reference", "reference_alt") if key in package}
+        if heldout and oracle_hashes & disclosed_sources:
+            raise ValueError("Held-out reference duplicates a disclosed development source")
         labels, programs = set(), []
         for entry in task["programs"]:
             required_text(entry, "id", "provenance")
