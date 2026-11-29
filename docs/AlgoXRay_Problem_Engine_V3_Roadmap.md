@@ -137,3 +137,29 @@ entries were changed. The remaining unsupported problems (110A, 116A, 977A)
 stay excluded. The next catalog task is review and complete deep preparation of
 the staged candidates followed by ordinary prepared-suite publication, preserving
 the existing catalog.
+
+
+## Forty-problem expansion checkpoint (2026-11-29)
+
+See [the detailed 40-problem regression report](AlgoXRay_40_Problem_Regression_Report.md).
+20 additional real sources imported. Ten passed complete reduced-budget live
+Qwen/Docker smokes, with 79 generated cases, zero invalid, 71/79 resolved
+mutation pairs, 10/10 correct and deliberately wrong solution behavior,
+9/10 fault locations and 5/10 verified witness fixes. Cumulative evidence
+27/40, not a fresh held-out test. Ten new sources only inspected for gaps;
+three old unsupported domains remain. Native required character groups,
+1000-character alphabet words, correlated unique lists, exact source
+recognition and stronger model review implemented. 450 full regression
+tests passed, final focused 58 passed, wheel and isolated browser verified.
+
+Under explicit operator delegation, 1A and 617A were separately reviewed,
+deep-prepared, checked and published on the original port 8014 through
+the normal endpoints, 10 cases and 40/40 matrix pairs each. 158A remains
+unpublished (41/44 logic-resolved pairs, three observed exceptions).
+No personal human review or research-independence claim. All 91 saved
+tests from five prepared published packages were replayed twice with
+the new engine, 44 backup files verified unchanged before switch.
+The unified site on 8014 returned HTTP 200 for both operator and student.
+Six of the 40 corpus problems visible (eight total catalog entries).
+Twenty-one further passed domains are staged but not yet published.
+No weakened publication gate; no rights or training approval.
