@@ -8,7 +8,7 @@ from copy import deepcopy
 from itertools import product
 from math import prod
 from .v4_contracts import parse_stdin, serialize
-from .v4_spec_v2 import bounds, element_bounds, word_bounds
+from .v4_domain_runtime import DomainRuntime,bounds,element_bounds,word_bounds
 from .v4_domain_shapes import matrix_binary,flow_fields,flow_peak
 from .v4_run_report import sha
 
@@ -27,20 +27,18 @@ def extent_matches(manifest, case, side):
         _,_,cap=flow_fields(manifest)
         peak=flow_peak(manifest,bodies)
         return peak==(0 if minimum else (case["t"]//2)*cap)
+    runtime=DomainRuntime(manifest)
     for body in bodies:
-        for f in manifest["fields"]:
+        for f in runtime.fields:
             name=f["name"];v=body[name];kind=f["kind"]
-            lo,hi=f["min"],f["max"]
+            d=runtime.resolve(f,body);lo,hi=d.lo,d.hi
             if kind=="int":
-                lo,hi=bounds(manifest,f,body)
                 if v!=(lo if minimum else hi):return False
             elif kind=="word":
-                lo,hi=word_bounds(f,body)
                 if "decimal_min" in f:
                     if v!=f["decimal_min" if minimum else "decimal_max"]:return False
                 elif len(v)!=(lo if minimum else hi):return False
             elif kind=="ints":
-                lo,hi=element_bounds(f,body)
                 if f.get("unique"):
                     expected=range(lo,lo+len(v)) if minimum else range(hi-len(v)+1,hi+1)
                     if sorted(v)!=list(expected):return False

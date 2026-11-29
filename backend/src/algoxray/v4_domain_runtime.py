@@ -1,0 +1,199 @@
+"""Canonical execution model for the existing declarative input domain.
+
+The persisted V1/V2 formats remain unchanged. All runtime consumers resolve
+field extents and dependent value ranges through this module; constructor
+policies select values, never reinterpret constraints. A compiled plan owns
+a private snapshot of its manifest and indexes incoming relations once.
+No source/AI supplied executable predicates are accepted.
+"""
+from dataclasses import dataclass
+from copy import deepcopy
+from .v4_domain_shapes import (
+    word_extents, word_valid, matrix_binary, matrix_valid, positive_decimal_steps,
+    flow_fields, flow_peak, flow_rows, decimal_bounds,
+)
+
+FLAGS=("sorted","descending","unique")
+ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
+
+def legacy_body(m):
+    return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"]]}
+
+def _scalar_interval(f,values,incoming):
+    low,high=f["min"],f["max"]
+    if "positive_steps_from" in f:
+        high=min(high,positive_decimal_steps(values[f["positive_steps_from"]]))
+    for r in incoming:
+        x=values[r["left"]];op=r["op"]
+        if op in ("le","lt","eq"):low=max(low,x+(op=="lt"))
+        if op in ("ge","gt","eq"):high=min(high,x-(op=="gt"))
+    return low,high
+
+def bounds(m,f,values):
+    return _scalar_interval(f,values,(r for r in m.get("relations",[]) if r["right"]==f["name"]))
+
+def word_bounds(field,values):
+    if "length_from" not in field:return word_extents(field)
+    v=values[field["length_from"]]
+    n=len(v) if type(v) is str else v
+    return n,n
+
+def element_bounds(field,values):
+    low,high=field["min"],field["max"]
+    if "min_from" in field:low=max(low,values[field["min_from"]])
+    if "max_from" in field:high=min(high,values[field["max_from"]]*field.get("max_from_factor",1))
+    return low,high
+
+def dimension(f,axis,c):
+    return f[axis] if axis in f else c[f[axis+"_from"]]
+
+@dataclass(frozen=True)
+class Extent:
+    """Resolved field interval and shape at a particular prefix of input."""
+    lo:int
+    hi:int
+    length:int|None=None
+    rows:int|None=None
+    cols:int|None=None
+    decimal:tuple[int,int]|None=None
+
+class DomainRuntime:
+    """Internal plan; callers must pass an admitted manifest.
+
+    This is not a replacement for static schema/constructibility/capacity
+    admission. Validation of all concrete values remains mandatory.
+    """
+    def __init__(self,manifest):
+        self._manifest=deepcopy(manifest)
+        self._base=legacy_body(self._manifest)
+        self.fields=tuple(self._manifest["fields"])
+        self.repeat=self._manifest.get("repeat")
+        self.flow=flow_fields(self._manifest)
+        self._incoming={f["name"]:[] for f in self.fields}
+        for r in self._manifest.get("relations",[]):self._incoming[r["right"]].append(r)
+
+    def resolve(self,f,values):
+        kind=f["kind"];lo,hi=f["min"],f["max"]
+        if kind=="int":
+            lo,hi=_scalar_interval(f,values,self._incoming[f["name"]])
+        elif kind=="word":
+            lo,hi=word_bounds(f,values)
+            return Extent(lo,hi,decimal=decimal_bounds(f) if "decimal_min" in f else None)
+        elif kind=="ints":
+            lo,hi=element_bounds(f,values)
+            return Extent(lo,hi,length=dimension(f,"length",values))
+        elif kind=="matrix":
+            return Extent(lo,hi,rows=dimension(f,"rows",values),cols=dimension(f,"cols",values))
+        return Extent(lo,hi)
+
+    def validate_body(self,c):
+        # Keep legacy structural/type checks and error behavior, but reuse the
+        # normalized schema instead of rebuilding it for each repeated row.
+        from .v4_contracts import validate_case as legacy_validate
+        legacy_validate(self._base,c)
+        for f in self.fields:
+            name=f["name"];v=c[name];d=self.resolve(f,c)
+            if f["kind"]=="ints":
+                if any(not d.lo<=item<=d.hi for item in v):raise ValueError("Element bound violated: "+name)
+                if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+name)
+                if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+name)
+                if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+name)
+            elif f["kind"]=="matrix":
+                if not matrix_valid(f,v):raise ValueError("Matrix ones count violated: "+name)
+            elif f["kind"]=="word":
+                if not word_valid(f,v):
+                    raise ValueError(("Exact decimal range violated: " if "decimal_min" in f else "Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+name)
+                if "length_from" in f and not d.lo<=len(v)<=d.hi:raise ValueError("Dependent word length violated: "+name)
+            elif f["kind"]=="int" and not d.lo<=v<=d.hi:raise ValueError("Scalar relation violated: "+name)
+        return c
+
+    def validate(self,c):
+        if self.repeat is None:return self.validate_body(c)
+        if type(c) is not dict or set(c)!={"t","cases"} or type(c["t"]) is not int or type(c["cases"]) is not list:
+            raise ValueError("Repeated case requires t and cases")
+        if c["t"]!=len(c["cases"]) or not self.repeat["min"]<=c["t"]<=self.repeat["max"]:
+            raise ValueError("Invalid repeated case count")
+        for item in c["cases"]:self.validate_body(item)
+        if self.flow:flow_peak(self._manifest,c["cases"])
+        return c
+
+    def serialize(self,c):
+        from .v4_contracts import _format_body
+        from .v4_isolation import MAX_INPUT
+        self.validate(c)
+        if self.repeat is None:s=_format_body(self._base,c)
+        else:s=str(c["t"])+"\n"+"".join(_format_body(self._base,x) for x in c["cases"])
+        if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")
+        return s
+
+    def build_body(self,choose):
+        c={}
+        for f in self.fields:
+            c[f["name"]]=choose(f,self.resolve(f,c))
+        return c
+
+    def build(self,choose,choose_count,flow_pick,flow_mode=None):
+        if self.repeat is None:return self.build_body(choose)
+        t=choose_count(self.repeat["min"],self.repeat["max"])
+        rows=flow_rows(self._manifest,t,flow_pick,flow_mode) if self.flow else [self.build_body(choose) for _ in range(t)]
+        return {"t":t,"cases":rows}
+
+def position(lo,hi,level,rng):
+    if level=="minimum":return lo
+    if level=="maximum":return hi
+    if level=="near_limits":return rng.choice((lo+1,hi-1)) if hi-lo>=2 else rng.randint(lo,hi)
+    if level=="middle":return (lo+hi)//2
+    return rng.randint(lo,hi)
+
+def _ordered(values,f,pattern=None):
+    if f.get("descending"):values.sort(reverse=True)
+    elif f.get("sorted") or pattern=="ascending":values.sort()
+    elif pattern=="descending":values.sort(reverse=True)
+    return values
+
+def _list_values(n,lo,hi,level,rng,f,pattern,number,edge_biased):
+    if f.get("unique"):
+        if level=="minimum":values=list(range(lo,lo+n))
+        elif level=="maximum":values=list(range(hi-n+1,hi+1))
+        else:
+            values=rng.sample(range(lo,hi+1),n)
+            if edge_biased and not (f.get("sorted") or f.get("descending")):rng.shuffle(values)
+    else:
+        start,end=lo,hi;span=(hi-lo)//8
+        if pattern=="left_cluster":end=lo+span
+        elif pattern=="right_cluster":start=hi-span
+        elif pattern=="interior_cluster":start,end=(lo+hi)//2-span,(lo+hi)//2+span
+        if pattern=="duplicate":values=[rng.randint(lo,hi)]*n
+        elif pattern=="dominant_inner_gap":
+            values=[rng.randint(lo,lo+span) if i%2==0 else rng.randint(hi-span,hi) for i in range(n)]
+        else:values=[number(start,end) for _ in range(n)]
+    return _ordered(values,f,pattern)
+
+def construct(runtime,rng,level,patterns=None,*,edge_biased=False):
+    """One constructor, distinct sampling policies retaining prior seeds."""
+    from .v4_contracts import word_value
+    patterns=patterns or {}
+    def number(lo,hi):
+        if edge_biased and level=="varied":return rng.choice([lo,hi,rng.randint(lo,hi)])
+        return position(lo,hi,level,rng)
+    def choose(f,d):
+        kind=f["kind"]
+        if kind=="int":return number(d.lo,d.hi)
+        if kind=="word":
+            if edge_biased:
+                return str(number(*d.decimal)) if d.decimal else word_value(f,rng,number(d.lo,d.hi))
+            # The original planned sampler consumes a length draw even when
+            # the numeric representation or finite choices determines value.
+            size=number(d.lo,d.hi)
+            if d.decimal:return str(number(*d.decimal))
+            if "choices" in f:
+                choices=sorted(f["choices"],key=lambda v:(len(v),v))
+                return choices[0] if level=="minimum" else choices[-1] if level=="maximum" else rng.choice(choices)
+            return word_value(f,rng,size)
+        if kind=="matrix":
+            return matrix_binary(f,rng,(None if edge_biased and level=="varied" else level)) if "ones" in f else [[number(d.lo,d.hi) for _ in range(d.cols)] for _ in range(d.rows)]
+        options=patterns.get(f["name"],[])
+        pattern=rng.choice(options) if level=="varied" and options else None
+        return _list_values(d.length,d.lo,d.hi,level,rng,f,pattern,number,edge_biased)
+    return runtime.build(choose,number,rng.randint,None if edge_biased and level=="varied" else level)

@@ -1,10 +1,9 @@
 """Versioned input strategies for catalog packages."""
 import random
 
-from .v4_contracts import dimension, parse_stdin, serialize
+from .v4_contracts import parse_stdin, serialize
 from .v4_run_report import sha
-from .v4_spec_v2 import bounds, element_bounds, word_bounds
-from .v4_domain_shapes import matrix_binary,flow_fields,flow_rows,decimal_bounds
+from .v4_domain_runtime import DomainRuntime,construct as construct_domain
 
 
 VERSION = 1
@@ -47,87 +46,9 @@ def validate_test_plan(package):
             raise ValueError("Ascending pattern conflicts with descending input")
 
 
-def _position(lo, hi, level, rng):
-    if level == "minimum":
-        return lo
-    if level == "maximum":
-        return hi
-    if level == "near_limits":
-        return rng.choice((lo + 1, hi - 1)) if hi - lo >= 2 else rng.randint(lo, hi)
-    if level == "middle":
-        return (lo + hi) // 2
-    return rng.randint(lo, hi)
-
-
-def _list_values(n, lo, hi, level, rng, field, pattern):
-    if field.get("unique"):
-        if level == "minimum":
-            values = list(range(lo, lo + n))
-        elif level == "maximum":
-            values = list(range(hi - n + 1, hi + 1))
-        else:
-            values = rng.sample(range(lo, hi + 1), n)
-    else:
-        start, end = lo, hi
-        span = (hi - lo) // 8
-        if pattern == "left_cluster":
-            end = lo + span
-        elif pattern == "right_cluster":
-            start = hi - span
-        elif pattern == "interior_cluster":
-            start, end = (lo + hi) // 2 - span, (lo + hi) // 2 + span
-        if pattern == "duplicate":
-            values = [rng.randint(lo, hi)] * n
-        elif pattern == "dominant_inner_gap":
-            values = [rng.randint(lo, lo + span) if i % 2 == 0 else rng.randint(hi - span, hi) for i in range(n)]
-        else:
-            values = [_position(start, end, level, rng) for _ in range(n)]
-    if field.get("descending"):
-        values.sort(reverse=True)
-    elif field.get("sorted") or pattern == "ascending":
-        values.sort()
-    elif pattern == "descending":
-        values.sort(reverse=True)
-    return values
-
-
 def construct(manifest, seed, level, patterns=None):
     """Uniform conditional sampling when level is varied and patterns are empty."""
-    rng = random.Random(seed)
-    patterns = patterns or {}
-
-    def body():
-        case = {}
-        for field in manifest["fields"]:
-            name, kind = field["name"], field["kind"]
-            lo, hi = field["min"], field["max"]
-            if kind == "int":
-                value = _position(*bounds(manifest, field, case), level, rng)
-            elif kind == "word":
-                size = _position(*word_bounds(field,case), level, rng)
-                from .v4_contracts import word_value
-                if "decimal_min" in field:value=str(_position(*decimal_bounds(field),level,rng))
-                elif "choices" in field:
-                    choices=sorted(field["choices"],key=lambda v:(len(v),v))
-                    value=choices[0] if level=="minimum" else choices[-1] if level=="maximum" else rng.choice(choices)
-                else:value=word_value(field,rng,size)
-            elif kind == "matrix":
-                value = matrix_binary(field,rng,level) if "ones" in field else [[_position(lo, hi, level, rng) for _ in range(dimension(field, "cols", case))]
-                         for _ in range(dimension(field, "rows", case))]
-            else:
-                n = dimension(field, "length", case)
-                lo, hi = element_bounds(field, case)
-                choices = patterns.get(name, [])
-                pattern = rng.choice(choices) if level == "varied" and choices else None
-                value = _list_values(n, lo, hi, level, rng, field, pattern)
-            case[name] = value
-        return case
-
-    if "repeat" in manifest:
-        repeat = manifest["repeat"]
-        t = _position(repeat["min"], repeat["max"], level, rng)
-        return {"t": t, "cases":flow_rows(manifest,t,rng.randint,level) if flow_fields(manifest) else [body() for _ in range(t)]}
-    return body()
+    return construct_domain(DomainRuntime(manifest),random.Random(seed),level,patterns)
 
 
 def plan(package, seed, count, generator="catalog"):

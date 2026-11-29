@@ -115,7 +115,7 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
     if total>input_limit:raise ValueError("Maximum input size exceeds worker budget")
     return m
 
-def dimension(f,axis,c):return f[axis] if axis in f else c[f[axis+"_from"]]
+from .v4_domain_runtime import dimension
 
 def validate_case(m,case):
     if type(m) is dict and "schema_version" in m:
@@ -134,15 +134,19 @@ def validate_case(m,case):
         if not ok: raise ValueError("Illegal "+f["name"])
     return case
 
+def _format_body(m,case):
+    """Internal encoder: caller must already have validated the concrete body."""
+    def token(v):
+        if type(v) is list and v and type(v[0]) is list:return "\n".join(" ".join(map(str,row)) for row in v)
+        return " ".join(map(str,v)) if type(v) is list else str(v)
+    return "\n".join(" ".join(token(case[n]) for n in line) for line in m["lines"])+"\n"
+
 def serialize(m,case):
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.serialize(m,case)
     validate_case(m,case)
-    def token(v):
-        if type(v) is list and v and type(v[0]) is list:return "\n".join(" ".join(map(str,row)) for row in v)
-        return " ".join(map(str,v)) if type(v) is list else str(v)
-    s="\n".join(" ".join(token(case[n]) for n in line) for line in m["lines"])+"\n"
+    s=_format_body(m,case)
     if len(s.encode())>MAX_INPUT: raise ValueError("Input too large")
     return s
 
