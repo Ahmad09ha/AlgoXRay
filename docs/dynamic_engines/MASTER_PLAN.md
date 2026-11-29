@@ -1,0 +1,77 @@
+﻿# Dynamic engines — master execution plan
+
+Branch `feature/dynamic-engines`. Goal: add a Codeforces problem (non-interactive,
+Python) and get constraints → tests → execution → drawing → hints → performance
+with no per-problem engine code, measured on problems the system has never seen.
+
+## Execution rules
+
+1. Work through the steps in order without asking what comes next.
+2. After every step: focused tests → full backend suite → 537-fingerprint
+   differential → commit → push → tick the step in "Progress" below.
+3. Every gate is measured on held-out data with independent oracles and
+   legality checkers; report failures as they are, never relax a gate.
+4. Stop and ask the owner **only** for: (a) a cloud/bigger model or any data
+   leaving the machine, (b) public schema admission or publication authority,
+   (c) merge into `feature/problem-engine-v3` / `feature/deep-problem-preparation`
+   or deployment on 8014, (d) deleting anything, (e) Docker/Ollama/network down
+   for more than one retry. Everything else proceeds.
+5. No change to stored packages, the running site or other branches.
+
+## Phase 1 — Graphs (finish)
+
+| Step | Work | Gate |
+|---|---|---|
+| 1.1 G3 understanding | core schema `edges` variant; fixed instruction paragraph (n/m, base, directed, simple, connected, tree, weights); quotation checks for graph flags; structural repair: a repeated `u v [w]` body counted by m (or n-1) becomes `edges` when every sample agrees | unit tests; 3 held-out graph statements reach `draft_validated` |
+| 1.2 Default graph drawing | packages with an `edges` field get `graph` visualization unless configured otherwise | diagram present in student result |
+| 1.3 Trace overlay | per-vertex observed values: any integer list local of length n or n+1 that changes during the trace (visited/dist/parent-like), chosen without variable-name rules, labelled "observed" | unit tests on BFS/DFS/Dijkstra traces |
+| 1.4 Browser check | existing Playwright/Edge tooling, desktop 1280px + mobile 390px: graph, weights, too-large state, overlay | screenshots, no page errors |
+| 1.5 G5 held-out graph journeys | 8 problems: components, reachability/BFS distance, tree DFS, tree diameter, bipartite, DAG/topological order, Dijkstra, cycle detection | report measured journeys; generic fixes only |
+
+## Phase 2 — Fundamental array/string families
+
+For each family: 6 held-out problems with oracle + legality + injected bug,
+run journeys, fix generic gaps, report.
+
+| Step | Family | Drawing |
+|---|---|---|
+| 2.1 | sorting / greedy | array diagram |
+| 2.2 | binary search (array and on the answer) | array + pointer values from trace |
+| 2.3 | prefix sums / counting | array + trace table |
+| 2.4 | two pointers / sliding window | array + two index locals |
+| 2.5 | simple DP (1-D/2-D, strings) | DP table from trace |
+
+## Phase 3 — Understanding quality
+
+| Step | Work |
+|---|---|
+| 3.1 | dedicated guarantee-extraction pass (constraints only, short prompt) after the field draft |
+| 3.2 | prefix-scan constraint (running balance) in the expression language |
+| 3.3 | importer: keep Codeforces math symbols (lost `n` in 381A) |
+| 3.4 | model choice — **owner decision**: larger local model or consented cloud model; until then Qwen 7B |
+| 3.5 | rerun all held-out sets (Phase 1–2 + DE-05) and report the totals |
+
+## Phase 4 — Operator review UI
+
+| Step | Work | Gate |
+|---|---|---|
+| 4.1 | operator page shows fields, constraints, edges flags, canonicalization notes and citations; server-side validation | browser journey |
+| 4.2 | explicit approve resolves manifest-derived reviews only | provenance validation tests |
+
+## Phase 5 — Release readiness (stops for owner at 5.3)
+
+| Step | Work |
+|---|---|
+| 5.1 | archived replay of the 10 prepared packages (165 cases), backup integrity |
+| 5.2 | full browser suites, catalog filter regression, live Bit++ smoke on a staging port |
+| 5.3 | **owner decision**: merge and deploy |
+
+## Progress
+
+- [x] DE-01..DE-05 dynamic path (4/10 held-out journeys vs 1/10 drafts at baseline)
+- [x] G1 edges kind · [x] G2 consumers + probe · [~] G4 diagram (browser check pending)
+- [ ] 1.1 · [ ] 1.2 · [ ] 1.3 · [ ] 1.4 · [ ] 1.5
+- [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5
+- [ ] 3.1 · [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
+- [ ] 4.1 · [ ] 4.2
+- [ ] 5.1 · [ ] 5.2 · [ ] 5.3 (owner)
