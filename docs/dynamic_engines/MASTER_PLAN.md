@@ -77,6 +77,7 @@ run journeys, fix generic gaps, report.
 - [x] 1.5 held-out graph journeys (`DE-11_Graph_Journeys.md`): **1/8 full journeys** (862B; 0/8 before the fixes), no illegal input prepared, no false accusation. Generic fixes: n-1 count of a stated tree → `tree=true`; quoted `m ≤ n(n-1)/2` → exact maximum + constraint; edge-list structural repair (missing from 1.1). Blockers: worker capacity (580C, 938D, 977E — **owner decision**), model notes (601A, 690C2, 825E), importer math loss (445B) (621 passed, 537/537)
 - [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5
 - [x] Capacity decision (owner, 2026-11-29): **generate within capacity** — `declared_max` on size fields and repeat, proportional cap, citation checked against the declared bound, explicit review item (`ed70bad`, `65c3afa`). Graph run 5: capacity blocks 0/9; still 1/8 journeys; main blocker model notes (5/9) → raises the priority of 3.1
-- [ ] 3.1 · [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
+- [~] 3.1 clause coverage (DE-12): code, tests and offline gate check done (48 historical: 0 approved blocked; replay: 0 illegal inputs among validated drafts, 938D blocked on «vi ≠ ui», 486A newly validated); live journeys on DE-05 + graph set pending
+- [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
 - [ ] 4.1 · [ ] 4.2
 - [ ] 5.1 · [ ] 5.2 · [ ] 5.3 (owner)

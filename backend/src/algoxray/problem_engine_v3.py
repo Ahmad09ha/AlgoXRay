@@ -16,12 +16,15 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
+from .v4_clause_coverage import clause_coverage, note_blocks, public
 from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,large_counted_candidate,short_token_rows_candidate,explicit_unsupported
 
 REVISION="v3-compiler-preview-9"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
 SUPPORTED_KINDS={"int","word","ints","matrix","edges"}
+# Issued by the compiler, never a model note: it always blocks.
+FALLBACK_NOTE="V3 model review did not complete; regenerate or review the complete source constraints."
 
 class CompileError(ValueError):
     def __init__(self,code,message):
@@ -166,12 +169,13 @@ def compile_ir(statement,ir,intake=None):
     known_decimal=exact_decimal_candidate(statement,{})
     if known_decimal is not None and (manifest["fields"]!=known_decimal[0]["fields"] or manifest["lines"]!=known_decimal[0]["lines"] or ir.get("repeat") or ir.get("relations")):
         raise CompileError("missing_exact_range","Exact source integer range must be represented without precision loss")
-    pending=list(ir["unresolved"])
+    pending=list(ir["unresolved"]);repeat_quote=""
     if "repeat" in ir:
         r=ir["repeat"]
         manifest["repeat"]={"min":r["min"],"max":r["max"]}
         exact=r["quote"] in statement and repeat_evidence(r["quote"],r)
         if not exact:pending.append("Unverified repeat count bounds: cite the exact source inequality.")
+        else:repeat_quote=r["quote"]
     if "relations" in ir:manifest["relations"]=deepcopy(ir["relations"])
     for note in quoted_field_bounds(manifest,ir.get("evidence",[])):
         canonical_notes.append(note)
@@ -246,13 +250,25 @@ def compile_ir(statement,ir,intake=None):
             checks.append({"level":level,"bytes":len(stdin.encode()),"roundtrip":True})
         except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
             raise CompileError("generation_check_failed",level+": "+str(exc)) from None
-    blockers=[x for x in review["provenance"]["unresolved"] if not x.startswith("Manual semantic review:")]
+    # DE-12 clause coverage: every constraint-bearing source clause must map to
+    # the manifest. An unmapped clause blocks and is fed back verbatim; only
+    # when all clauses are mapped does a model note that quotes nothing
+    # uncovered become an operator note instead of a blocker.
+    coverage=clause_coverage(statement,manifest,evidence,review["checks"],
+        [(c["predicate"],c["quote"]) for c in ir.get("constraints") or [] if type(c) is dict],repeat_quote)
+    unmapped=["Not represented: \u00ab%s\u00bb"%x[:370] for x in coverage["unmapped"]]
+    model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
+    if model_notes:
+        canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
+    provenance={**review["provenance"],"unresolved":(unmapped+[x for x in review["provenance"]["unresolved"] if x not in model_notes])[:48]}
+    review={**review,"provenance":provenance}
+    blockers=[x for x in provenance["unresolved"] if not x.startswith("Manual semantic review:")]
     return {"manifest":manifest,"provenance":review["provenance"],"constraint_review":review,
             "compiler":{"revision":REVISION,"status":"needs_review" if blockers else "draft_validated",
                         "lowered_to":2,"ir_sha256":digest(ir),"declared_bounds_preserved":True,
                         "sample_count":len((intake or {}).get("samples",[])),
                         "roundtrip_checks":checks,"blockers":blockers,"approval_required":True,"semantic_completeness_verified":False,
-                        "canonicalization":canonical_notes}}
+                        "canonicalization":canonical_notes,"clause_coverage":public(coverage),"model_notes":model_notes}}
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
 
@@ -876,7 +892,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
         # automatic approval; ordinary human review path remains available.
         if known:
             try:
-                best=compile_ir(statement,{**known,"unresolved":["V3 model review did not complete; regenerate or review the complete source constraints."]},intake)
+                best=compile_ir(statement,{**known,"unresolved":[FALLBACK_NOTE]},intake)
                 history.append({"stage":"source_fallback","status":"needs_review"})
             except CompileError as exc:last=exc
         if best is None:

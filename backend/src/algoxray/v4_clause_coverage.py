@@ -1,0 +1,615 @@
+﻿"""Clause-level coverage of source guarantees (DE-12, step 3.1).
+
+Every constraint-bearing clause of the Input section, and of each sentence
+elsewhere that states a guarantee, must map to an element of the manifest:
+a verified field bound, a relation, a graph or list flag, the repeat count,
+or a declared constraint whose quotation contains the clause. An unmapped
+clause blocks and is returned verbatim as repair feedback. Only when every
+clause is mapped may a model note that quotes nothing uncovered be recorded
+for the operator instead of blocking.
+
+The mapping is literal and structural (positions of verified quotations,
+declared values, field names, flags). It never proves that a predicate means
+what its sentence says; the owner's semantic review is still required.
+"""
+import json
+import re
+
+from .v4_draft_review import notation, literal_numbers
+
+# Attributes whose literal checks are exact and narrow enough to stand for
+# the meaning of the clause they quote (legacy recognizer semantics).
+LEGACY_SEMANTIC = {"choices", "ones", "separator", "required_groups", "exclude_repeated_token",
+                   "max_from_factor", "positive_steps_from", "flow_role", "length_from"}
+GROUP_SEP = "\x00"
+
+
+def _pre(text):
+    t = re.sub(r"\\neq?(?![A-Za-z])|!=|\u2260", "\u2260", text)
+    t = re.sub(r"\\cdot|\\times|\u22c5|\u00d7|\u2219", "\u00b7", t)
+    return t.replace("\u2212", "-")
+
+
+def norm(text):
+    """The typographic normal form used for quotation matching, plus != and TeX \\ne."""
+    return notation(_pre(text))
+
+
+def normalized_source(statement):
+    """Normalized statement that keeps its line structure (empty lines dropped).
+
+    With newlines read as spaces it is the flat normal form, so positions
+    found on either agree.
+    """
+    lines = (norm(x) for x in statement.split("\n"))
+    return "\n".join(x for x in lines if x)
+
+
+_OPS = re.compile("[\u2264<\u2265>\u2260=]")
+_NUM = r"[-+]?\d+\s*\u00b7\s*10\s*\^\s*\d+|[-+]?10\s*\^\s*\d+|[-+]?\d{1,3}(?: \d{3})+(?!\d)|[-+]?\d+"
+_ID = r"[A-Za-z][A-Za-z0-9]*(?:_\{[^{}\s]{1,12}\}|_[A-Za-z0-9]{1,6})?'*"
+_PAREN = r"\((?:[^()]|\([^()]*\))*\)"
+# "2h" (implicit product) before a plain number so that it is one term.
+_ATOM = r"(?:\d+%s|%s|%s(?:\s*%s)?|%s)" % (_ID, _NUM, _ID, _PAREN, _PAREN)
+_EXPR = r"%s(?:\s*[-+*/\u00b7]\s*%s)*" % (_ATOM, _ATOM)
+_GROUP = r"%s(?:\s*\x00\s*%s)+" % (_EXPR, _EXPR)
+_TERM_END = re.compile(r"(?:%s|%s)\s*$" % (_GROUP, _EXPR))
+_TERM_START = re.compile(r"^\s*(?:%s|%s)" % (_GROUP, _EXPR))
+_TERM_FULL = re.compile(r"^\s*(?:%s|%s)\s*$" % (_GROUP, _EXPR))
+_NUM_FULL = re.compile(r"^\s*(?:%s)\s*$" % _NUM)
+# "1 <= v, u <= n": the commas of a variable group are not clause boundaries.
+_VAR_GROUP = re.compile(r"((?:^|(?<=[\s(,;]))(?:%s)\s*[\u2264<\u2265>])(\s*%s(?:\s*,\s*%s)+\s*)(?=[\u2264<\u2265>])" % (_NUM, _ID, _ID))
+_SPLIT = re.compile(r";|(?<!guaranteed),|:(?=\s)|(?<![0-9)])\s+(?:and|but|while|whereas)\s+(?![0-9(])")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"\u00ab(])")
+_RESTATE = re.compile(r"^(?:that is|i\.\s?e\.?|in other words|more formally|formally|this (?:particularly |also )?means(?: that)?)\b", re.I)
+_MARKER = re.compile(r"\bguaranteed\b|\bit is known\b|\byou may assume\b", re.I)
+# "You are given a directed acyclic graph ...": a sentence outside Input that
+# describes the input graph. It selects the sentence; it is not itself a guarantee.
+_GIVEN = re.compile(r"\byou are given an? (?:[\w-]+,?\s+){0,5}?(?:graph|tree|forest|DAG)\b", re.I)
+_MARKER_PREFIX = re.compile(r"^(?:it(?:'|\u2019| i)s (?:also )?guaranteed,? that|it is known that|you may assume that|guaranteed that)\s+", re.I)
+# A guarantee about the solution, not the input format: the manifest cannot
+# state it, so it is listed for the operator instead of blocking.
+_ORACLE = re.compile(r"\b(?:answer|solution)s?\s+(?:always\s+)?exists?\b|\bthere (?:is|exists) (?:always )?(?:at least one |an? )?(?:valid )?(?:answer|solution)\b|\b(?:answer|solution) (?:is|will be) (?:always )?(?:possible|defined)\b", re.I)
+_NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bnecessarily )"
+_GRAPH_CONTEXT = re.compile(r"\b(?:vert(?:ex|ices)|nodes?|edges?|graph)\b", re.I)
+_SIMPLE = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:self-?loops?|loops?|multiple|parallel|duplicate|repeated)\b|"
+                     r"\b(?:does not|doesn't|do not|don't|cannot|can't|will not|won't)\s+(?:contain|have)\s+(?:any\s+)?(?:self-?loops?|loops?|multiple|parallel)\b|"
+                     r"\bwithout\s+(?:self-?loops?|loops?|multiple|parallel)\b|\bat most one\b|\bat most once\b|\bno two\b|\bno other pairs?\b", re.I)
+WORDS = (
+    ("tree", re.compile(r"\btree\b", re.I)),
+    ("connected", re.compile(_NOT + r"\bconnected\b(?!\s+(?:by|with|to|via|components?)\b)", re.I)),
+    ("acyclic", re.compile(r"\bacyclic\b|\bno cycles?\b|\bwithout cycles\b|\b(?:does not|doesn't|do not|don't)\s+(?:contain|have)\s+(?:any\s+)?cycles\b|\bDAG\b")),
+    ("directed", re.compile(r"\bdirected\s+(?:graph|edges?|arcs?)\b|\b(?:edges|arcs|roads|graph)\s+(?:is|are)\s+directed\b|\bone-way\b", re.I)),
+    ("simple", _SIMPLE),
+    ("unique", re.compile(_NOT + r"\bdistinct\b|\bpairwise (?:different|distinct)\b|\ball different\b", re.I)),
+    ("permutation", re.compile(r"\bpermutation\b", re.I)),
+    ("sorted", re.compile(r"\bsorted\b|\bnon-?decreasing\b|\bin (?:strictly )?(?:increasing|ascending) order\b|\bascending\b", re.I)),
+    ("descending", re.compile(r"\bnon-?increasing\b|\bin (?:strictly )?(?:decreasing|descending) order\b|\bdescending\b", re.I)),
+    ("exactly", re.compile(r"\bexactly\b(?!\s+(?:\d+|[a-z]|one|two|three|four|five|six)\s+(?:space-separated\s+)?(?:integers?|numbers?|lines?|words?|strings?|characters?|letters?|tokens?|values?)\b)", re.I)),
+    ("at_least_once", re.compile(r"\bat least once\b", re.I)),
+)
+_BOUND_NUM = r"(?:\d+\s*\u00b7\s*10\s*\^\s*\d+|10\s*\^\s*\d+|\d{1,3}(?: \d{3})+(?!\d)|\d+)"
+_CMP_WORD = r"(?:(?:\bnot|n't|\bnever)\s+exceed(?:s|ing)?|\b(?:no |not )?(?:more|greater|larger|bigger|higher|less|smaller|lower) than(?: or equal to)?|\bat most|\bat least|\bup to)\b"
+_CMP = re.compile(_CMP_WORD, re.I)
+_CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
+_RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
+_AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
+_ACROSS_CASES = re.compile(r"\b(?:all|every|each of the) (?:test ?cases|cases|tests|queries)\b|\bin one (?:input|test)\b", re.I)
+_OUTPUT_TERMS = re.compile(r"\b(?:output|print|prints|printed|answers?|checker|special judge|any of them|interactive)\b", re.I)
+# A note that only says the statement gives no (further) constraint: the class
+# of notes DE-12 lets the operator read instead of blocking. Any other note,
+# e.g. one naming a constraint in its own words, keeps blocking.
+_ABSENCE = re.compile(r"\b(?:not|n't|no|without)\b(?:\s+[\w-]+){0,4}?\s+(?:provid|specif|stat|mention|giv|defin|includ|list|impos|constraint|guarantee|restrict|limit|bound)\w*", re.I)
+_FLIP = {"\u2264": "\u2265", "<": ">", "\u2265": "\u2264", ">": "<", "=": "=", "\u2260": "\u2260"}
+_REL = {"\u2264": "le", "<": "lt", "\u2265": "ge", ">": "gt", "=": "eq"}
+
+
+def _base(name):
+    """Variable name without its index: a_i, a_{i}, ai, a1 -> a."""
+    n = name.lower().replace("{", "").replace("}", "").rstrip("'")
+    m = re.fullmatch(r"([a-z]+?)_?(?:i|j|\d+)", n)
+    return m.group(1) if m else n.split("_")[0]
+
+
+def _value(term):
+    found = literal_numbers(term)
+    if len(found) != 1:
+        return None
+    try:
+        return int(next(iter(found)))
+    except ValueError:
+        return None
+
+
+def _idents(term):
+    return [m.group(0) for m in re.finditer(_ID, term)]
+
+
+def _members(term):
+    return [x.strip() for x in term.split(GROUP_SEP)]
+
+
+def show(text):
+    return text.replace(GROUP_SEP, ",")
+
+
+def _segments(text, offset):
+    """Group parentheses holding a relation or a guarantee word become their own segment."""
+    chars = list(text)
+    groups = []
+    i = 0
+    while i < len(text):
+        if text[i] == "(" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'")):
+            depth, j = 0, i
+            while j < len(text):
+                depth += text[j] == "("
+                depth -= text[j] == ")"
+                if depth == 0:
+                    break
+                j += 1
+            inner = text[i + 1:j]
+            if _OPS.search(inner) or _MARKER.search(inner) or _CMP.search(inner) or any(rx.search(inner) for _, rx in WORDS):
+                groups.append((offset + i + 1, inner))
+                for k in range(i, min(j + 1, len(text))):
+                    chars[k] = " "
+                i = j + 1
+                continue
+        i += 1
+    return [(offset, "".join(chars))] + groups
+
+
+def _clauses(segment, offset):
+    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), segment)
+    out, start = [], 0
+    for m in list(_SPLIT.finditer(masked)) + [None]:
+        end = m.start() if m else len(masked)
+        piece = masked[start:end].rstrip(" .;:")
+        stripped = piece.strip()
+        if stripped:
+            out.append((offset + start + len(piece) - len(piece.lstrip()), stripped))
+        if m:
+            start = m.end()
+    return out
+
+
+def source_clauses(statement):
+    """(normalized source, [(start, clause, in_input, sentence_end)]) in document order.
+
+    The clause list is None when the statement has no Input section: coverage
+    then cannot be complete and model notes keep blocking. Variable-group
+    commas inside a clause are kept as GROUP_SEP (same length).
+    """
+    s = normalized_source(statement)
+    head = re.search(r"(?m)^Input$", s)
+    tail = re.search(r"(?m)^Output$", s[head.end():]) if head else None
+    if not head or not tail:
+        return s, None
+    a, b = head.end(), head.end() + tail.start()
+    stop = re.search(r"(?m)^(?:Examples?|Sample (?:Tests?|Examples?)|Notes?)$", s[b:])
+    regions = [(0, s[:head.start()], False), (a, s[a:b], True), (b, s[b:b + stop.start()] if stop else s[b:], False)]
+    found = []
+    for base, region, inside in regions:
+        pos = 0
+        for line in region.split("\n"):
+            line_at = base + pos
+            pos += len(line) + 1
+            cuts = [0] + [m.end() for m in _SENTENCE.finditer(line)] + [len(line)]
+            for x, y in zip(cuts, cuts[1:]):
+                sentence = line[x:y]
+                if not sentence.strip() or (not inside and not _MARKER.search(sentence) and not _GIVEN.search(sentence)):
+                    continue
+                end = line_at + x + len(sentence.rstrip(" .;:"))
+                for seg_at, seg in _segments(sentence, line_at + x):
+                    found.extend((at, text, inside, end) for at, text in _clauses(seg, seg_at))
+    found.sort()
+    return s, found
+
+
+def _chain(text):
+    """Relation chains of a clause: [([(offset, term)], [op])]."""
+    parts, ops, pos = [], [], 0
+    for m in _OPS.finditer(text):
+        parts.append((pos, text[pos:m.start()]))
+        ops.append(m.group(0))
+        pos = m.end()
+    parts.append((pos, text[pos:]))
+    chains, terms, cur = [], [], []
+
+    def close():
+        if len(terms) >= 2:
+            chains.append((list(terms), list(cur)))
+        terms.clear()
+        cur.clear()
+
+    def tail_of(at, part):
+        m = _TERM_END.search(part)
+        if m and m.group(0).strip():
+            terms.append((at + m.start() + len(m.group(0)) - len(m.group(0).lstrip()), m.group(0).strip()))
+
+    if not ops:
+        return []
+    for i, (at, part) in enumerate(parts):
+        if i == 0:
+            tail_of(at, part)
+            continue
+        if i < len(parts) - 1 and _TERM_FULL.match(part):
+            if terms:
+                cur.append(ops[i - 1])
+            terms.append((at + len(part) - len(part.lstrip()), part.strip()))
+            continue
+        m = _TERM_START.match(part)
+        if m and m.group(0).strip() and terms:
+            cur.append(ops[i - 1])
+            terms.append((at + len(m.group(0)) - len(m.group(0).lstrip()), m.group(0).strip()))
+        close()
+        if i < len(parts) - 1:
+            tail_of(at, part)
+    close()
+    return chains
+
+
+class _Manifest:
+    def __init__(self, s, manifest, evidence, checks, constraints, repeat_quote):
+        self.flat = s.replace("\n", " ")
+        self.fields = {f["name"]: f for f in manifest["fields"]}
+        self.manifest = manifest
+        self.relations = manifest.get("relations") or []
+        covered = {(c.get("field"), c.get("attribute"), c.get("quote")) for c in checks
+                   if c.get("status") == "literal_present_requires_semantic_review"}
+        self.evidence = [(e["field"], e["attribute"], self.spans(e["quote"])) for e in evidence
+                         if type(e) is dict and (e.get("field"), e.get("attribute"), e.get("quote")) in covered]
+        self.constraints = [(p, self.spans(q)) for p, q in constraints if type(q) is str and q.strip()]
+        self.declared = list(manifest.get("constraints") or [])
+        self.repeat = manifest.get("repeat")
+        self.repeat_spans = self.spans(repeat_quote) if repeat_quote else []
+        self.edges = [f for f in manifest["fields"] if f.get("kind") == "edges"]
+        self.edge_names = {e["name"] for e in self.edges}
+
+    def spans(self, quote):
+        q = norm(quote)
+        if not q:
+            return []
+        rx = re.compile(r"(?<![0-9A-Za-z])" + re.escape(q) + r"(?![0-9A-Za-z])")
+        return [(m.start(), m.end()) for m in rx.finditer(self.flat)]
+
+    @staticmethod
+    def covers(spans, start, end):
+        return any(a <= start and end <= b for a, b in spans)
+
+    def named(self, names):
+        out = set()
+        for x in names:
+            for f in self.fields:
+                if x.lower() == f.lower() or _base(x) == f.lower():
+                    out.add(f)
+        return out
+
+    def values(self, field, attr):
+        f = self.fields[field]
+        if attr == "max":
+            return {v for v in (f.get("max"), f.get("declared_max")) if type(v) is int}
+        if attr == "weights" and type(f.get("weights")) is dict:
+            return {v for v in f["weights"].values() if type(v) is int}
+        if attr in ("decimal_min", "decimal_max"):
+            return {int(f[attr])}
+        v = f.get(attr)
+        return {v} if type(v) is int else set()
+
+    def constraint_at(self, start, end, names=()):
+        named = self.named(names)
+        for predicate, spans in self.constraints:
+            if not self.covers(spans, start, end):
+                continue
+            refs = set(re.findall(r'"(?:ref|len|sum|min_of|max_of|distinct|of)": "([A-Za-z][A-Za-z0-9_]*)"', json.dumps(predicate)))
+            if not named or refs & named:
+                return "constraint"
+        return None
+
+    def legacy_at(self, start, end):
+        for field, attr, spans in self.evidence:
+            if attr in LEGACY_SEMANTIC and self.covers(spans, start, end):
+                return "%s.%s" % (field, attr)
+        # A clause that names, in quotation marks, the declared value of a
+        # verified legacy attribute (no word contained "WUB") is stated by it.
+        text = self.flat[start:end]
+        for field, attr, _ in self.evidence:
+            value = self.fields[field].get(attr)
+            for v in (value if type(value) is list else [value]):
+                if attr in LEGACY_SEMANTIC and type(v) is str and len(v) >= 2 and re.search('["\u00ab\u201c]' + re.escape(v) + '["\u00bb\u201d]', text):
+                    return "%s.%s" % (field, attr)
+        return None
+
+    def ints(self, flag):
+        return next((f["name"] for f in self.fields.values() if f.get("kind") == "ints" and f.get(flag)), None)
+
+    def edge_flag(self, flag):
+        for e in self.edges:
+            if e.get(flag):
+                return "%s.%s" % (e["name"], flag)
+            if flag in ("connected", "acyclic") and e.get("tree"):
+                return "%s.tree" % e["name"]
+        return None
+
+
+def _number_atom(mf, value, start, end, names, aggregate, across):
+    if aggregate:
+        # A total is a constraint of one body; a total over all cases is not expressible.
+        if across or mf.repeat:
+            return None
+        for predicate, spans in mf.constraints:
+            if mf.covers(spans, start, end) and "sum" in json.dumps(predicate):
+                return "constraint"
+        return None
+    named = mf.named(names) - mf.edge_names
+    found = {}
+    for field, attr, spans in mf.evidence:
+        if not mf.covers(spans, start, end) or value not in mf.values(field, attr):
+            continue
+        if named and field not in named and field not in mf.edge_names:
+            continue
+        found.setdefault(field, "%s.%s" % (field, attr))
+    if named and named <= set(found):
+        return ", ".join(found[f] for f in sorted(named))
+    if not named and found:
+        return next(iter(found.values()))
+    if mf.repeat and not named and mf.covers(mf.repeat_spans, start, end) and \
+            value in {v for v in (mf.repeat.get("min"), mf.repeat.get("max"), mf.repeat.get("declared_max")) if type(v) is int}:
+        return "repeat"
+    return mf.constraint_at(start, end, names) or mf.legacy_at(start, end)
+
+
+def _endpoint_chain(mf, terms, ops):
+    """`base <= u, v <= n` (or `0 <= u < n`) over an edge list's vertex count is the edge list itself."""
+    if len(terms) != 3:
+        return None
+    (_, low), (_, mid), (_, high) = terms
+    if mf.named(_idents(mid)) - mf.edge_names:
+        return None
+    for e in mf.edges:
+        base, n = e.get("base", 1), e.get("vertices_from")
+        if _value(low) != base or ops[0] != "\u2264" or not _NUM_FULL.match(low):
+            continue
+        top = high.replace(" ", "")
+        if (base == 1 and ops[1] == "\u2264" and top == n) or \
+                (base == 0 and ((ops[1] == "<" and top == n) or (ops[1] == "\u2264" and top == n + "-1"))):
+            return "%s.endpoints" % e["name"]
+    return None
+
+
+def _relation(mf, left, op, right, start, end):
+    ln, rn = _idents(left), _idents(right)
+    lf, rf = mf.named(ln), mf.named(rn)
+    lb, rb = {_base(x) for x in ln}, {_base(x) for x in rn}
+    # Order between neighbouring elements: a_i >= a_{i+1}.
+    if re.search(r"[+-]\s*1\b", left + " " + right) and lb == rb and len(lb) == 1 and lf:
+        f = mf.fields[next(iter(lf))]
+        if f.get("kind") == "ints":
+            later_is_right = "+" in right or "-" in left
+            descending = (op in "\u2265>") == later_is_right
+            if (f.get("descending") if descending else f.get("sorted")) and (op not in "<>" or f.get("unique")):
+                return "%s.%s" % (f["name"], "descending" if descending else "sorted")
+        return mf.constraint_at(start, end, ln + rn)
+    if op == "\u2260":
+        # Distinct endpoints: a simple graph, a tree or an acyclic graph has no loops.
+        e = next((e for e in mf.edges if e.get("simple") or e.get("tree") or e.get("acyclic")), None)
+        if e and not (lf | rf) - mf.edge_names:
+            return "%s.%s" % (e["name"], next(k for k in ("simple", "tree", "acyclic") if e.get(k)))
+        return mf.constraint_at(start, end, ln + rn)
+    # m <= n(n-1)/2 over the edge list's vertex count.
+    for e in mf.edges:
+        n, m = e.get("vertices_from"), e.get("count_from")
+        if m and n and lf == {m} and op == "\u2264" and re.fullmatch(re.escape(n) + r"\(" + re.escape(n) + r"-1\)(?:/2)?", right.replace(" ", "")):
+            if any(re.search(r'"ref": "%s"' % re.escape(m), json.dumps(p)) for p in mf.declared):
+                return "constraint"
+    if len(lf) == 1 and len(rf) == 1 and len(ln) == 1 and len(rn) == 1:
+        a, b = next(iter(lf)), next(iter(rf))
+        for r in mf.relations:
+            if (r.get("left"), r.get("right"), r.get("op")) in ((a, b, _REL.get(op)), (b, a, _REL.get(_FLIP[op]))):
+                return "relation %s %s %s" % (r["left"], r["op"], r["right"])
+        fa, fb = mf.fields[a], mf.fields[b]
+        for lst, par, rel, bound in ((fa, fb, op, right), (fb, fa, _FLIP[op], left)):
+            if lst.get("kind") == "ints" and par.get("kind") == "int":
+                coef = re.fullmatch(r"(\d*)\s*[*\u00b7]?\s*" + re.escape(next(iter(_idents(bound)), "")), bound.strip(), re.I)
+                factor = int(coef.group(1)) if coef and coef.group(1) else 1
+                if rel == "\u2264" and lst.get("max_from") == par["name"] and coef and factor == lst.get("max_from_factor", 1):
+                    return "%s.max_from" % lst["name"]
+                if rel == "\u2265" and lst.get("min_from") == par["name"] and coef and factor == 1:
+                    return "%s.min_from" % lst["name"]
+    return mf.constraint_at(start, end, ln + rn)
+
+
+def _relation_atom(mf, left, op, right, start, end):
+    found = []
+    for a in _members(left):
+        for b in _members(right):
+            by = _relation(mf, a, op, b, start, end)
+            if not by:
+                return None
+            found.append(by)
+    return ", ".join(dict.fromkeys(found))
+
+
+def _word_atom(mf, word, start, end, graph):
+    if word in ("tree", "connected", "acyclic") and not graph:
+        return "not a graph statement"
+    if word in ("tree", "connected", "acyclic", "directed"):
+        return mf.edge_flag(word) or mf.constraint_at(start, end)
+    if word in ("simple", "unique", "permutation"):
+        e = next((e for e in mf.edges if e.get("simple") or (e.get("tree") and not e.get("directed"))), None)
+        if word == "simple" and e:
+            return "%s.%s" % (e["name"], "simple" if e.get("simple") else "tree")
+        f = mf.ints("unique")
+        if f and (word != "permutation" or mf.fields[f].get("max_from") or mf.fields[f].get("length_from")):
+            return "%s.unique" % f
+        if word == "unique" and e:
+            return "%s.simple" % e["name"]
+        return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+    if word in ("sorted", "descending"):
+        f = mf.ints(word)
+        return ("%s.%s" % (f, word)) if f else mf.constraint_at(start, end)
+    return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+
+
+def _verbal(mf, start, end):
+    """A comparison in words names no field; a declared relation or field-bounded list states it."""
+    if mf.relations:
+        return "relation %s %s %s" % tuple(mf.relations[0].get(k) for k in ("left", "op", "right"))
+    for f in mf.fields.values():
+        if f.get("kind") == "ints" and (f.get("max_from") or f.get("min_from")):
+            return "%s.%s" % (f["name"], "max_from" if f.get("max_from") else "min_from")
+    return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+
+
+def _atoms(mf, at, text, graph):
+    atoms, claimed = [], []
+    aggregate = _AGGREGATE.search(text) is not None
+    across = _ACROSS_CASES.search(text) is not None
+    for terms, ops in _chain(text):
+        claimed += [(o, o + len(t)) for o, t in terms]
+        by = _endpoint_chain(mf, terms, ops) if mf.edges else None
+        if not by and mf.repeat and not mf.repeat_spans and len(terms) == 3 and ops == ["\u2264", "\u2264"] \
+                and _NUM_FULL.match(terms[0][1]) and _NUM_FULL.match(terms[2][1]) and not mf.named(_idents(terms[1][1])):
+            # A repeat count without a verified quotation (e.g. made by
+            # structural repair) is anchored by the chain with its exact bounds.
+            r = mf.repeat
+            if (_value(terms[0][1]), _value(terms[2][1])) == (r.get("min"), r.get("declared_max", r.get("max"))):
+                by = "repeat"
+        if by:
+            atoms.append({"kind": "range", "text": show(" ".join(t for _, t in terms)), "mapped_by": by})
+            continue
+        for (o1, t1), op, (o2, t2) in zip(terms, ops, terms[1:]):
+            n1, n2 = _NUM_FULL.match(t1) is not None, _NUM_FULL.match(t2) is not None
+            if n1 and n2:
+                continue
+            label = show("%s %s %s" % (t1, op, t2))
+            if n1 or n2:
+                o, t, var = (o1, t1, t2) if n1 else (o2, t2, t1)
+                names = _idents(var)
+                if len(names) == 1 and names[0] in ("i", "j") and not mf.named(names):
+                    continue  # an index range "(1 <= i <= n)" describes positions
+                v = _value(t)
+                by = None if v is None else _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across)
+                atoms.append({"kind": "aggregate" if aggregate else "bound", "text": label, "mapped_by": by})
+            else:
+                if any(len(_idents(t)) == 1 and _idents(t)[0] in ("i", "j") and not mf.named(_idents(t)) for t in (t1, t2)):
+                    continue  # "i <= n" of an index range
+                atoms.append({"kind": "relation", "text": label, "mapped_by": _relation_atom(mf, t1, op, t2, at + o1, at + o2 + len(t2))})
+    numeric = set()
+    for m in list(_CMP_NUM.finditer(text)) + list(_RANGE_NUM.finditer(text)):
+        numeric.add(m.start())
+        for g in range(1, (m.lastindex or 0) + 1):
+            o = m.start(g)
+            if any(a <= o < b for a, b in claimed):
+                continue
+            v = _value(m.group(g))
+            by = None if v is None else _number_atom(mf, v, at + o, at + m.end(g), [], aggregate, across)
+            atoms.append({"kind": "aggregate" if aggregate else "bound", "text": show(m.group(0)), "mapped_by": by})
+    whole = (at, at + len(text))
+    formal = bool(atoms) or bool(re.search(r"\d", text))
+    for m in _CMP.finditer(text):
+        if m.start() in numeric or _SIMPLE.match(text, m.start()):
+            continue
+        by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal else _verbal(mf, *whole))
+        atoms.append({"kind": "comparison", "text": m.group(0), "mapped_by": by})
+    for word, rx in WORDS:
+        m = rx.search(text)
+        if m:
+            atoms.append({"kind": word, "text": m.group(0), "mapped_by": _word_atom(mf, word, *whole, graph)})
+    return atoms
+
+
+def clause_coverage(statement, manifest, evidence, checks, constraints=(), repeat_quote=""):
+    """Map every constraint-bearing source clause to the manifest.
+
+    `checks` are the literal checks of `review_draft` (only verified quotations
+    count), `constraints` pairs each declared predicate with its quotation, and
+    `repeat_quote` is the verified repeat-count quotation (or empty).
+    """
+    s, found = source_clauses(statement)
+    if found is None:
+        return {"complete": False, "reason": "no Input section", "clauses": [], "unmapped": []}
+    mf = _Manifest(s, manifest, evidence, checks, list(constraints), repeat_quote)
+    graph = _GRAPH_CONTEXT.search(statement) is not None
+    result, oracle = [], []
+    primary = previous = None  # last bearing clause / last clause of any kind
+    pending = False            # a bare "that is" was just read
+    restating_sentence = None  # sentence in which a restatement marker was read
+    for at, text, _inside, sentence_end in found:
+        lead = _MARKER_PREFIX.match(text)
+        body_at, body = (at + lead.end(), text[lead.end():]) if lead and lead.end() < len(text) else (at, text)
+        if _ORACLE.search(body):
+            oracle.append(show(text))
+            continue
+        atoms = _atoms(mf, body_at, body, graph)
+        if not atoms and _MARKER.search(text):
+            # A guarantee without formal content extends to the end of its
+            # sentence ("..., no word contained ..."); only a constraint or an
+            # exact legacy quotation covering it can state it.
+            spans = [(body_at, body_at + len(body))] + ([(body_at, sentence_end)] if sentence_end > body_at + len(body) else [])
+            by = next((x for a, b in spans for x in (mf.constraint_at(a, b), mf.legacy_at(a, b)) if x), None)
+            atoms = [{"kind": "guarantee", "text": show(body[:80]), "mapped_by": by}]
+        bare = _RESTATE.fullmatch(text.strip(" .")) is not None
+        if bare or _RESTATE.match(text):
+            restating_sentence = sentence_end
+        if not atoms:
+            if bare:
+                pending = True
+            elif restating_sentence != sentence_end:
+                previous, pending = (at, at + len(text), show(text), False), False
+            continue
+        entry = {"text": show(text), "start": at, "end": at + len(text), "atoms": atoms}
+        restating = pending or _RESTATE.match(text) is not None or restating_sentence == sentence_end
+        pending = False
+        mapped = all(a["mapped_by"] for a in atoms)
+        if restating and primary is not None and previous is primary:
+            entry.update(status="restates", restates=primary["text"])
+        elif restating and previous is not None and type(previous) is tuple and not mapped:
+            # "No passenger enters at the last stop. That is, b_n = 0": the
+            # restatement and the clause it restates are one guarantee.
+            a, b, said = previous[:3]
+            by = mf.constraint_at(a, b) or mf.legacy_at(a, b)
+            entry.update(status="restates" if by else "unmapped", restates=said, mapped_by=by)
+            primary = entry
+        else:
+            entry["status"] = "mapped" if mapped else "unmapped"
+            primary = entry
+        previous = primary if entry["status"] != "restates" or "mapped_by" in entry else previous
+        result.append(entry)
+    unmapped = list(dict.fromkeys(c["text"] for c in result if c["status"] == "unmapped"))
+    return {"complete": True, "clauses": result, "unmapped": unmapped, "oracle_guarantees": oracle,
+            "_spans": [(c["start"], c["end"]) for c in result if c["status"] != "unmapped"], "_source": mf.flat}
+
+
+_QUOTED = re.compile(r"\"([^\"]{3,300})\"|\u201c([^\u201d]{3,300})\u201d|\u00ab([^\u00bb]{3,300})\u00bb|'([^']{3,300})'")
+_RELATION_SNIPPET = re.compile(r"\S+\s*[\u2264<\u2265>\u2260=]\s*\S+(?:\s*[\u2264<\u2265>\u2260=]\s*\S+)*")
+
+
+def note_blocks(note, coverage):
+    """True when a model note must keep blocking although every clause is mapped.
+
+    Only a note stating that the source gives no (further) constraint can
+    become an operator note. It still blocks if coverage is incomplete, if it
+    is about the output (answers, checkers), or if it quotes source text
+    (quotation marks or a relation) that no mapped clause covers.
+    """
+    if not coverage.get("complete") or coverage.get("unmapped"):
+        return True
+    if _OUTPUT_TERMS.search(note) or not _ABSENCE.search(note):
+        return True
+    flat, mapped = coverage["_source"], coverage["_spans"]
+    text = norm(note)
+    snippets = [next(g for g in m.groups() if g) for m in _QUOTED.finditer(text)]
+    snippets += [m.group(0).strip(".,;()") for m in _RELATION_SNIPPET.finditer(text)]
+    for snippet in snippets:
+        q = norm(snippet)
+        if len(q) < 3:
+            continue
+        for m in re.finditer(r"(?<![0-9A-Za-z])" + re.escape(q) + r"(?![0-9A-Za-z])", flat):
+            if not any(a <= m.start() and m.end() <= b for a, b in mapped):
+                return True
+    return False
+
+
+def public(coverage):
+    """Coverage report without the private position data."""
+    return {k: v for k, v in coverage.items() if not k.startswith("_")}
