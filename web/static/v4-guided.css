@@ -127,13 +127,41 @@ body.guided-workspace{background:var(--ux-bg);color:var(--ux-ink);font:15px/1.75
 
 .ux-full-card[data-tone="warning"]{background:#fff9ee;border-color:#e4cc95}.ux-full-card[data-tone="warning"] strong{color:#854e0f}.ux-full-card[data-tone="positive"]{background:#eef8f3;border-color:#b6dcc7}.ux-full-card[data-tone="positive"] strong{color:var(--ux-positive)}
 
-.guided-workspace .ux-author-shortcut {
-  color: var(--workspace-accent-strong);
-  border-color: #b9d4ca;
-  background: var(--workspace-accent-tint);
-  font-weight: 700;
-}
 .guided-workspace #ux-load-source:hover:not(:disabled) {
   background: #36534e;
   border-color: #a7cdbf;
+}
+.guided-workspace .ux-workspace > .panel { box-shadow: 0 3px 10px #1e42370a; }
+.guided-workspace .ux-workspace > .panel:first-child { border-block-start: 3px solid #87baa9; }
+.guided-workspace .ux-workspace h2 { margin-block-end: 14px; }
+.guided-workspace .ux-workspace #ux-manual-problem { margin: 0; }
+.guided-workspace .ux-workspace #ux-manual-problem[open] { background: var(--ux-bg); }
+.guided-workspace .ux-workspace #ux-auto-url .toolbar { margin-block-end: 12px; }
+.guided-workspace .ux-author-workspace { width: min(100%, 920px); margin-inline: auto; }
+.ux-author-steps { list-style: none; padding: 0; margin: 0 0 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; border-bottom: 1px solid var(--ux-line); }
+.guided-workspace .ux-author-steps button { width: 100%; min-height: 44px; background: transparent; color: var(--ux-muted); border: 1px solid transparent; border-radius: 7px 7px 0 0; scroll-margin-block-start: 82px; }
+.guided-workspace .ux-author-steps button[aria-current=step] { color: var(--ux-primary-hover); background: var(--ux-primary-soft); border-block-end-color: var(--ux-primary); }
+.ux-author-stage { display: grid; gap: 12px; min-width: 0; }
+.ux-author-stage > h3 { margin: 0; font-size: 17px; }
+.ux-author-stage > button { justify-self: start; }
+.ux-author-import, .ux-author-metadata { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: end; gap: 8px 12px; }
+.ux-author-metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ux-author-metadata input, .ux-author-import input { display: block; width: 100%; }
+.ux-author-metadata input { margin-block-start: 4px; }
+.guided-workspace .ux-author-workspace :is(#ux-package-review,#ux-human-review,#catalog-authoring)[open] { border: 0; padding: 0; margin: 0; }
+.guided-workspace .ux-author-workspace :is(#ux-package-review,#ux-human-review,#catalog-authoring)>summary { display: none; }
+.guided-workspace .ux-author-workspace :is(#ux-package-review,#ux-human-review)>.ux-disclosure-content { padding: 0; }
+.guided-workspace .ux-author-workspace .ux-author-disclosure { padding: 0 12px 10px; margin-block: 0 8px; }
+.guided-workspace .ux-author-workspace .ux-author-disclosure:not([open]) { padding-block-end: 0; }
+.guided-workspace .ux-author-workspace .ux-author-disclosure>summary { padding-inline: 0; }
+.ux-author-disclosure > label { margin-inline-end: 10px; }
+.guided-workspace .ux-author-workspace .ux-model-controls label:has(#ai) { display: none; }
+.guided-workspace .ux-author-workspace #ux-preflight-note:empty, .guided-workspace .ux-author-workspace #catalog-author-status:empty { display: none; }
+.guided-workspace .ux-author-workspace #catalog-author-status { margin-block: 10px; }
+.ux-author-status-host:empty { display: none; }
+@media (max-width: 580px) {
+  .ux-author-steps { gap: 3px; }
+  .guided-workspace .ux-author-steps button { font-size: 12px; padding: 6px 4px; }
+  .ux-author-import, .ux-author-metadata { grid-template-columns: minmax(0, 1fr); }
+  .ux-author-stage > button { justify-self: stretch; }
 }

@@ -36,10 +36,9 @@ def test(url,folder):
         page.locator("#ux-package-json").evaluate("(e)=>e.open=true")
         page.locator("#package").fill(json.dumps(PACKAGE))
         page.locator("#ux-package-json").evaluate("(e)=>e.open=false")
-        page.locator("#problem-url").fill("https://codeforces.com/problemset/problem/4/A")
-        n=len(posts);page.locator("#ux-run-full").click();assert len(posts)==n
-        page.locator("#problem-url").fill("")
-        checks.append("unimported_link_cannot_reuse_previous_problem")
+        expect(page.locator("#problem-url")).to_be_hidden()
+        expect(page.locator("#import-problem")).to_be_hidden()
+        checks.append("draft_and_link_checks_have_separate_actions")
         page.locator("#ux-tab-advanced").click()
         page.locator("#ux-tools > summary").click()
         page.locator("#ux-analysis-options > summary").click()

@@ -25,7 +25,7 @@ def test(url,folder):
         expect(page.locator("#ux-separate-modes")).not_to_have_attribute("open","")
         assert not posts
         expect(page.locator("#ux-tab-input")).to_have_attribute("aria-selected","true")
-        assert page.locator("[role=tab]:visible").count()==2
+        assert page.locator("[role=tab]:visible").count()==3
         expect(page.locator("#ux-tab-summary")).to_be_hidden()
         page.screenshot(path=str(folder/"comprehensive-initial.jpg"),type="jpeg",quality=70)
         checks.append("default_comprehensive_no_automatic_execution")
@@ -66,7 +66,7 @@ def test(url,folder):
             expect(page.locator("#ux-run-full")).to_be_enabled(timeout=150000)
             expect(page.locator("#ux-tab-summary")).to_have_attribute("aria-selected","true",timeout=150000)
             assert page.locator("[role=tabpanel]:visible").count()==1
-            assert page.locator("[role=tab]:visible").count()==6
+            assert page.locator("[role=tab]:visible").count()==7
             tab("advanced")
             expect(page.locator("#ux-full-export")).to_be_visible()
             with page.expect_download(timeout=15000) as dl:page.locator("#ux-full-export").click()

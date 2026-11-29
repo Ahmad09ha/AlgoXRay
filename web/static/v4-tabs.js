@@ -15,7 +15,7 @@ window.AlgoXRayTabs=(()=>{
   unstable:"تعذر تثبيت الشاهد",not_passed_or_inconclusive:"لم يكتمل التحقق"
  };
  function mount(o){
-  const {main,intro,workspace,toolsPanel,results,fullPanel,fullProgress,cancel,benchPanel,benchDetails,advancedResult,reports,fullExport,footer,sampleDashboard}=o;
+  const {main,intro,workspace,author,toolsPanel,results,fullPanel,fullProgress,cancel,benchPanel,benchDetails,advancedResult,reports,fullExport,footer,sampleDashboard}=o;
   const host=el("div","ux-tab-workspace");host.id="ux-tab-workspace";
   const anchor=el("div","ux-tab-anchor");anchor.id="ux-tab-anchor";
   const sticky=el("div","ux-tab-sticky"),nav=el("div","ux-tab-list");
@@ -24,7 +24,8 @@ window.AlgoXRayTabs=(()=>{
   const otherProgress=el("p","ux-description","جارٍ تنفيذ الطلب…");otherProgress.setAttribute("role","status");
   add(progress,fullProgress,otherProgress,cancel);add(sticky,nav,progress);add(host,anchor,sticky);
   const tabs={},panels={};
-  const names=[["input","الإدخال"],["summary","الملخص"],["execution","التنفيذ"],["fault","مكان الخطأ"],["performance","الأداء"],["advanced","متقدم"]];
+  const setup=new Set(["input","author","advanced"]);
+  const names=[["input","فحص الحل"],["author","إضافة مسألة"],["summary","النتيجة"],["execution","التنفيذ"],["fault","مكان الخطأ"],["performance","الأداء"],["advanced","الأدوات والتقارير"]];
   for(const [id,title] of names){
    const b=button(title,()=>select(id,true));b.className="ux-tab";b.id="ux-tab-"+id;b.dataset.tab=id;
    b.setAttribute("role","tab");b.setAttribute("aria-controls","ux-tab-panel-"+id);
@@ -42,8 +43,6 @@ window.AlgoXRayTabs=(()=>{
    qPerf=button("شاهد الأداء",()=>select("performance",true)),qAdvanced=button("التفاصيل المتقدمة",()=>select("advanced",true));
   qTrace.id="ux-summary-trace";qFault.id="ux-summary-fault";qShrink.id="ux-summary-shrink";qPerf.id="ux-summary-performance";
   add(quick,qTrace,qFault,qShrink,qPerf,qAdvanced);
-  const settingsLink=button("إعدادات وأدوات إضافية",()=>{select("advanced",true);document.getElementById("ux-tools").open=true});
-  settingsLink.className="ux-tab-settings-link";settingsLink.id="ux-tab-settings-link";
   const execSlot=el("div","ux-tab-story-slot"),faultSlot=el("div","ux-tab-story-slot"),hotSlot=el("div","ux-tab-story-slot");
   const emptyExec=add(el("section","panel ux-tab-empty"),el("h2","","التنفيذ"),el("p","","لا يوجد تتبع مسجل لهذا الطلب."));
   const emptyFault=add(el("section","panel ux-tab-empty"),el("h2","","مكان الخطأ"),el("p",""));
@@ -51,7 +50,8 @@ window.AlgoXRayTabs=(()=>{
   const exportPanel=add(el("section","panel"),el("h2","","التقرير الشامل"),el("p","ux-description","يتضمن التقرير الكود والمدخلات والمخرجات. شاركه فقط إذا رغبت بذلك."),fullExport);
   const techPanel=add(el("section","panel ux-tab-tech"),el("h2","","أدلة التنفيذ"),advancedResult);
   const benchTech=add(el("section","panel ux-tab-tech"),el("h2","","أدلة القياس"),benchDetails);
-  add(panels.input,intro,workspace,settingsLink);
+  add(panels.input,intro,workspace);
+  add(panels.author,author.panel);
   add(panels.summary,sampleDashboard,results,single,quick,fullPanel);
   add(panels.execution,execSlot,emptyExec);
   add(panels.fault,faultSlot,emptyFault);
@@ -64,7 +64,11 @@ window.AlgoXRayTabs=(()=>{
   function goTop(){anchor.scrollIntoView({block:"start",behavior:"instant"})}
   function select(id,navigate=false){
    if(!tabs[id]||tabs[id].hidden)return false;
-   if(active!==id)stopPlayback();
+   if(active!==id){
+    stopPlayback();
+    if(active==="author")author.leave();
+    if(id==="author")author.enter();
+   }
    active=id;
    for(const [key] of names){
     const selected=key===id;tabs[key].setAttribute("aria-selected",String(selected));
@@ -117,7 +121,7 @@ window.AlgoXRayTabs=(()=>{
    // A report panel hidden by invalidation must not keep obsolete navigation alive.
    if(s.reportHidden&&!s.busy&&results.hidden&&benchPanel.hidden&&!s.fullReport?.phases?.length)record=null;
    if(results.hidden&&story)clearStory();
-   for(const [id] of names)tabs[id].hidden=id!=="input"&&id!=="advanced"&&!has;
+   for(const [id] of names)tabs[id].hidden=!setup.has(id)&&!has;
    const traceAvailable=!results.hidden&&execSlot.childElementCount>0;
    const faultAvailable=!results.hidden&&faultSlot.childElementCount>0;
    const hotAvailable=!results.hidden&&hotSlot.childElementCount>0;
@@ -135,7 +139,7 @@ window.AlgoXRayTabs=(()=>{
       "هذا الحكم يخص الحالات المجربة فقط.":record.status==="profiled_execution"?"هذا تنفيذ واحد، لا حكم عام على الصحة.":"راجع الأدلة المتاحة لهذا الطلب."}
    qTrace.hidden=!execSlot.querySelector("#story-slider");qFault.hidden=!faultAvailable;qShrink.hidden=!faultSlot.querySelector("#story-shrink-bars");
    qPerf.hidden=!(hotAvailable||measured);quick.hidden=!has;
-   if(!has&&active!=="input"&&active!=="advanced")select("input",false);
+   if(!has&&!setup.has(active))select("input",false);
    if(previousBusy&&!s.busy&&autoPending&&has){autoPending=false;select("summary",true)}
    if(!s.busy&&!has)autoPending=false;
    previousBusy=s.busy;

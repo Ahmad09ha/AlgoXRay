@@ -21,7 +21,7 @@
  document.body.classList.add("guided-workspace");
  const classic=headerActions.querySelector("a");classic.textContent="النسخة السابقة";classic.target="_blank";classic.rel="noopener";
  const problem=by("demo").closest(".panel"),codePanel=by("source").closest(".panel"),settings=by("health").closest(".status");
- const intro=append(node("div","ux-intro"),node("h2","","جهّز المسائل واختبر الحلول"),desc("راجع حلًا مرجعيًا للنشر في الكتالوج، أو افحص حل Python على عينات رابط Codeforces."));
+ const intro=append(node("div","ux-intro"),node("h2","","فحص حل Python"));
  const modes=node("div","ux-modes");modes.setAttribute("role","group");modes.setAttribute("aria-label","هدف التحليل");
  let mode="full",tabs=null;
  const modeButtons=[];
@@ -91,20 +91,10 @@
  const approvalMessage=node("p","ux-status-message");approvalMessage.hidden=true;
  const approvalDetails=disclosure("تفاصيل فحص المسألة","ux-approval-details",[approval]);approvalDetails.hidden=true;
  const ph=problem.querySelector("h2");packageReview.lastElementChild.append(newProblem,preflightNote,by("catalog-authoring"));
- const manualProblem=disclosure("نص المسألة والأمثلة المحفوظة","ux-manual-problem",[
+ const manualProblem=disclosure("استخدم مسألة مجهّزة أو مثالًا","ux-manual-problem",[
   problemHint,currentProblem,draftEntry,preparationHelp,savedProblem,packageReview,approvalMessage,approvalDetails
  ]);
- const authorShortcut=node("button","ux-author-shortcut","إعداد المرجع والنشر");
- authorShortcut.type="button";
- authorShortcut.addEventListener("click",()=>{
-  manualProblem.open=true;
-  packageReview.open=true;
-  author.open=true;
-  if(!authorForm.isDirty())authorForm.refresh();
-  by("catalog-authoring").open=true;
-  author.querySelector("summary").focus();
- });
- problem.replaceChildren(ph,urlInput,authorShortcut,manualProblem);
+ problem.replaceChildren(ph,urlInput,manualProblem);
  function syncApproval(){
   const raw=approval.textContent.trim();let state;
   try{state=JSON.parse(raw)}catch(e){}
@@ -124,7 +114,7 @@
  approved.firstChild.textContent="المسألة المعتمدة ";
  approve.textContent="فحص واعتماد المسألة";approve.classList.add("ux-primary");
  by("load").textContent="تحميل المثال";by("correct").textContent="حل صحيح";by("mutant").textContent="حل فيه خطأ";
- by("draft").textContent="جهّز المسألة (AI)";by("draft-reference").textContent="اقترح حلاً مرجعياً (AI)";
+ by("draft").textContent="جهّز مسودة القيود (AI)";by("draft-reference").textContent="اقترح حلاً مرجعياً (AI)";
  for(const id of ["load","draft","draft-reference"]){by(id).addEventListener("click",()=>{packageReview.open=true})}
  function renderPackagePreview(){
   packagePreview.replaceChildren();
@@ -177,12 +167,13 @@
   if(!count&&fullTarget.value==="approved")fullTarget.value="draft";
   approved.hidden=!count||(mode==="full"&&fullTarget.value!=="approved");
   const useApproved=mode==="full"&&fullTarget.value==="approved";
+  const showDraft=!useApproved||Boolean(draftEntry.closest(".ux-author-workspace"));
   let title="",ready=false;
   try{const pkg=JSON.parse(by("package").value);title=pkg?.manifest?.title||"";ready=Boolean(title&&pkg.manifest.statement===by("statement").value&&pkg.reference&&pkg.controls?.length>=2)}catch(e){}
-  prepareRow.hidden=ready;preparationHelp.hidden=ready||useApproved;
+  prepareRow.hidden=ready;preparationHelp.hidden=ready||!showDraft;
   currentProblem.querySelector("strong").textContent=useApproved?(by("packages").selectedOptions[0]?.textContent.split(" · ")[0]||"مسألة محفوظة"):title||"مسألة جديدة";
   currentProblem.querySelector("p").textContent=useApproved?"مسألة راجعتها سابقاً":title?"المسودة الحالية · تحتاج المراجعة إذا لم تعتمدها":"ألصق النص أو استورد الرابط";
-  draftEntry.hidden=useApproved;
+  draftEntry.hidden=!showDraft;
   if(mode!=="full")savedProblem.open=true;
  }
  new MutationObserver(updateAvailable).observe(by("packages"),{childList:true});
@@ -222,7 +213,7 @@
  const fullButton=node("button","ux-primary");fullButton.id="ux-run-full";fullButton.type="button";
  const fullConsent=desc("");fullConsent.id="ux-full-consent";
  importButton.textContent="معاينة اختبارات الرابط";importButton.classList.add("ux-primary");
- const autoNote=desc("معاينة الرابط تشغّل العينات والحالات المتاحة. افتح كتالوج الطالب للبحث عن شاهد وتصغيره في مسألة مجهّزة.");autoNote.id="ux-auto-note";
+ const autoNote=desc("يفحص الحل على عينات الرابط والحالات المتاحة.");autoNote.id="ux-auto-note";
  const actionRow=append(node("div","ux-actions"),importButton,fullButton,run,observe,benchmark,cancel);
  const friendly=node("p","ux-status-message","");friendly.hidden=true;friendly.id="ux-friendly-status";friendly.setAttribute("role","status");
  const ch=codePanel.querySelector("h2"),editor=append(node("div","ux-editor-title"),node("span","","solution.py"),fileButton,sourceFile);
@@ -230,6 +221,30 @@
  run.textContent="ابحث عن الخطأ";observe.textContent="ابدأ التتبع";benchmark.textContent="قس زمن التنفيذ";cancel.textContent="إلغاء";
  codePanel.replaceChildren(ch,taskHint,editor,source,trusted,modelControls,independentControls,autoNote,fullConsent,actionRow,advanced,timing,performanceControls,friendly,status);
  heading(codePanel,"الكود والتنفيذ");
+ let statementEdited=false, importedCatalogUrl="";
+ by("statement").addEventListener("input",()=>{statementEdited=true});
+ by("load").addEventListener("click",()=>{
+  statementEdited=false;
+  if(by("catalog-url").value===importedCatalogUrl)by("catalog-url").value="";
+  importedCatalogUrl="";
+ });
+ const authorWorkspace=window.AlgoXRayAuthorWorkspace.mount({
+  draftEntry,preparation:preparationHelp,packageReview,author,reviewLabel,approval:approvalMessage,form:authorForm,
+  setupDetails:newProblem,reviewExtras:[packagePreview,packageJson,draftReference,audit,by("reference-audit")],examples:demoToolbar,
+  modelControls,importSource:async url=>{
+   const loaded=await importProblemStatement(url);
+   if(!loaded)return;
+   statementEdited=true;fullTarget.value="draft";
+   if(!by("catalog-url").value||by("catalog-url").value===importedCatalogUrl){
+    importedCatalogUrl=loaded.source_url||url;by("catalog-url").value=importedCatalogUrl;
+   }
+   updateAvailable();updateFullConsent();
+  },draftIsStale:()=>{
+   if(!statementEdited||!by("statement").value.trim())return false;
+   try{return JSON.parse(by("package").value).manifest?.statement!==by("statement").value}catch(e){return true}
+  },onCheck:()=>{tabs?.select("input",true);setMode("full");manualProblem.open=true;syncManualAction()},
+  isBusy:()=>busy
+ });
  // Settings are available without presenting provider internals on the normal path.
  const settingItems=Array.from(settings.childNodes);
  const settingsDetails=disclosure("إعدادات الذكاء الاصطناعي والاتصال","ux-model-settings",settingItems);
@@ -253,7 +268,7 @@
   modes.classList.toggle("ux-show-full",!full);
   if(!full)tools.open=true;
   timing.hidden=diagnose;sample.hidden=performance;run.hidden=!diagnose;observe.hidden=id!=="understand";benchmark.hidden=!performance;
-  urlInput.hidden=!full;importButton.hidden=!full;autoNote.hidden=!full;targetLabel.hidden=!full;
+  targetLabel.hidden=!full;
   if(!full)manualProblem.open=true;
   syncManualAction();
   trusted.hidden=full;reviewLabel.hidden=full;approve.hidden=full;
@@ -264,7 +279,9 @@
   if(id==="understand")sample.open=false;
  }
  function syncManualAction(){
-  fullButton.hidden=fullConsent.hidden=mode!=="full"||!manualProblem.open;
+  const linkMode=mode==="full"&&!manualProblem.open;
+  urlInput.hidden=importButton.hidden=autoNote.hidden=!linkMode;
+  fullButton.hidden=fullConsent.hidden=mode!=="full"||linkMode;
  }
  manualProblem.addEventListener("toggle",syncManualAction);
  function updateFullConsent(){
@@ -371,6 +388,7 @@
  const originalBusy=setBusy;setBusy=function(value){
   originalBusy(value);for(const b of modeButtons)b.disabled=value;
   fullTarget.disabled=fullButton.disabled=fileButton.disabled=value;authorForm.setBusy(value);
+  authorWorkspace.setBusy(value);
   updateFullConsent();
   tabs?.refresh();
  };
@@ -524,9 +542,6 @@
   if(fromDraft&&authorForm.isDirty()){
    packageReview.open=true;author.open=true;msg("status","احفظ المرجع والاختبارات في نموذج المراجعة أولاً.");return
   }
-  if(fromDraft&&problemUrl.value.trim()){
-   msg("status","استخدم «معاينة اختبارات الرابط» لاختبار الرابط الموجود.");return
-  }
   if(fromDraft&&by("statement").value.trim()&&draft?.manifest?.statement!==by("statement").value){
    draftEntry.hidden=false;prepareDraft.focus();
    msg("status","تغيّر نص المسألة. اضغط «جهّز المسألة» لإنشاء مسودة مطابقة، ثم راجعها.");return
@@ -636,7 +651,7 @@
  function syncStatus(){const raw=status.textContent.trim(),key=raw.split(/[\s·]/)[0],v=readableStatuses[key];friendly.hidden=!v;if(v){friendly.textContent=v[0];friendly.dataset.tone=v[1]}}
  new MutationObserver(syncStatus).observe(status,{childList:true,characterData:true,subtree:true});
  tabs=window.AlgoXRayTabs.mount({
-  main,intro,workspace,toolsPanel,results,fullPanel,fullProgress,cancel,benchPanel,benchDetails,advancedResult,reports,fullExport,footer,sampleDashboard,
+  main,intro,workspace,author:authorWorkspace,toolsPanel,results,fullPanel,fullProgress,cancel,benchPanel,benchDetails,advancedResult,reports,fullExport,footer,sampleDashboard,
   state:()=>({busy,fullActive,fullReport,result,reportHidden:by("run-report-panel").hidden}),
   stopTechnicalPlayback:()=>stopTracePlayback()
  });

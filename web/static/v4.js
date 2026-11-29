@@ -34,7 +34,17 @@ async function prepareCurrent(){
 }
 $("prepare-statement").onclick=async()=>{if(busy)return;setBusy(true);try{await prepareCurrent();msg("approval","Prepared; review statement and examples before drafting.")}catch(e){msg("approval",e.message)}finally{setBusy(false)}};
 $("draft").onclick=async()=>{if(busy)return;setBusy(true);msg("approval","توليد مسودة باستخدام الموديل المختار...");try{const intake=await prepareCurrent();let d=await api("/api/v4/packages/draft",{statement:$("statement").value,schema_version:Number($("draft-schema").value),intake,...aiOptions()});$("package").value=JSON.stringify({manifest:d.manifest,reference:"",controls:[],provenance:d.provenance,...(d.intake?{intake:d.intake}:{})},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(d.constraint_review,null,2));msg("approval",d.warning)}catch(e){if(e.payload?.draft?.manifest){$("package").value=JSON.stringify({manifest:e.payload.draft.manifest,reference:"",controls:[]},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(e.payload,null,2))}msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
-$("import-problem").onclick=async()=>{if(busy)return;setBusy(true);try{const r=await api("/api/v4/packages/intake",{kind:"codeforces",url:$("problem-url").value});$("statement").value=r.statement;$("manual-samples").value=JSON.stringify(r.samples,null,2);displayIntake(r);$("import-samples").hidden=false;msg("import-samples",JSON.stringify({source:r.source_url,samples:r.samples},null,2));$("reviewed").checked=false;msg("approval",r.warning)}catch(e){msg("approval",e.message)}finally{setBusy(false)}};
+async function importProblemStatement(url){
+ if(busy)return;
+ setBusy(true);
+ try{
+  const r=await api("/api/v4/packages/intake",{kind:"codeforces",url});
+  $("statement").value=r.statement;$("manual-samples").value=JSON.stringify(r.samples,null,2);displayIntake(r);
+  $("import-samples").hidden=false;msg("import-samples",JSON.stringify({source:r.source_url,samples:r.samples},null,2));
+  msg("approval",r.warning);return r;
+ }catch(e){msg("approval",e.message)}finally{setBusy(false)}
+}
+$("import-problem").onclick=()=>importProblemStatement($("problem-url").value);
 $("draft-reference").onclick=async()=>{if(busy)return;setBusy(true);try{const p=JSON.parse($("package").value);const r=await api("/api/v4/packages/reference",{manifest:p.manifest,...aiOptions()});p.reference=r.reference;delete p.reference_alt;p.controls=[];$("package").value=JSON.stringify(p,null,2);$("reviewed").checked=false;msg("approval",r.warning+" — "+r.rationale)}catch(e){msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
 $("approve").onclick=async()=>{if(busy)return;setBusy(true);msg("approval","فحص المرجع ضمن Docker...");try{let p=JSON.parse($("package").value);let r=await api("/api/v4/packages/approve",{package:p,owner_reviewed:$("reviewed").checked});msg("approval",JSON.stringify(r.review,null,2));if(r.key)await packages(r.key)}catch(e){msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
 $("run").onclick=async()=>{if(busy)return;let caseValue=null;try{caseValue=$("analysis-case").value.trim()?JSON.parse($("analysis-case").value):null}catch(e){msg("status","Invalid JSON test case");return}setBusy(true);analysisId=crypto.randomUUID().replaceAll("-","");$("cancel").hidden=false;$("results").hidden=true;$("benchmark-results").hidden=true;msg("status","تنفيذ الحالات والبحث وإعادة التحقق...");try{const source=$("source").value;result=await api("/api/v4/analyze",{package_key:$("packages").value,source,trusted_local_source:$("trusted").checked,use_ai:$("ai").checked,...aiOptions(),generator:$("generator").value,guided:$("guided").checked,spectrum:$("spectrum").checked,count:Number($("count").value),reduce_calls:Number($("reduce-count").value),case:caseValue,session_seconds:Number($("session-seconds").value),analysis_id:analysisId});if(result.analysis_id!==analysisId||source!==$("source").value)return;showRunReport(result);msg("status",result.status+" · "+(result.attempts||0)+" attempts");if(result.status==="observed_mismatch"){sources={student:source,reference:result.reference_source||""};side="student";index=0;show() }else msg("status",result.status+" — "+((result.scope||"No supported conclusion")+" | "+JSON.stringify(result.guidance||{})))}catch(e){msg("status",e.message)}finally{analysisId=null;$("cancel").hidden=true;setBusy(false);refreshModels().catch(()=>{})}};
@@ -641,7 +651,8 @@ async function catalogMutation(enabled) {
    p.catalog = {
     version: $("catalog-version").valueAsNumber, reference_language: "python", reference_origin: origin,
     trust_basis: $("catalog-accepted").checked ? "accepted_reported_by_curator" : "curator_supplied_reference",
-    url: $("catalog-url").value || $("problem-url").value || "", ...catalogVisualSettings(p.catalog),
+    url: $("catalog-url").value || (document.body.classList.contains("guided-workspace") ? "" : $("problem-url").value) || "",
+    ...catalogVisualSettings(p.catalog),
     tags
    };
    p.test_plan ??= {version: 1, patterns: {}};
