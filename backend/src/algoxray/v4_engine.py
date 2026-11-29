@@ -16,7 +16,7 @@ from .v4_cfg import output_chain
 from .v4_guidance import hypothesis_cases,suggestions,classify_probe
 from .v4_provider import OllamaProvider,DIAGNOSIS_SCHEMA,check_hypotheses,check_facts,ProviderError,bounded_propose
 
-def oracle(p,stdin,run,trace_limit=0,*,case=None):
+def oracle(p,stdin,run,trace_limit=0,*,case=None,input_domain=None):
     first=run(p["reference"],stdin,trace_limit)
     if first["status"]!="ok":return first
     if "checker" in p or p["manifest"]["output"] == "float_tokens":
@@ -30,7 +30,7 @@ def oracle(p,stdin,run,trace_limit=0,*,case=None):
         if any(x["status"] != "satisfied" for x in checks):
             return {"status": "oracle_disagreement", "detail": "reviewed_property_conflict", "properties": checks}
     for c in p["controls"]:
-        if serialize(p["manifest"],c["case"])==stdin and judge_output(p,c["case"],first.get("stdout"),c["expected"])["status"]!="accepted":
+        if serialize(p["manifest"] if input_domain is None else input_domain,c["case"])==stdin and judge_output(p,c["case"],first.get("stdout"),c["expected"])["status"]!="accepted":
             return {"status":"oracle_disagreement","primary":first,"known_expected":c["expected"]}
     if "reference_alt" not in p:return first
     second=run(p["reference_alt"],stdin,0)
