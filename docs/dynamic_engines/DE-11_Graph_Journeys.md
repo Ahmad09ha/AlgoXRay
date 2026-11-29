@@ -58,3 +58,35 @@ confirmed no mutant.
 - Model notes in `unresolved` that state no constraint still block (601A,
   690C2, 825E); step 3.1 addresses guarantees separately.
 - Importer loss of math (445B, as 381A): step 3.3.
+
+## Update after the capacity decision (owner, 2026-11-29: generate within capacity)
+
+Size fields and repeat counts keep the source bound as `declared_max` and are
+capped proportionally for generation; the citation is checked against the
+declared bound, values above the cap are reported as capacity (not illegal),
+and a manual review item records the cap. Also added: edge counts cited from
+their Input sentence ("m lines"), a maximum quoted as another field (`m ≤ n`)
+taking that field's declared maximum, word choices fixing their own length
+range, and the cap inside structural repair. Run 5 (`graph-run5/`, no code
+changes during the run), with 785A from DE-05 added:
+
+| Problem | Run 5 | Remaining cause |
+|---|---|---|
+| 445B | failed | importer lost bounds; `x < y` not expressible |
+| 601A | needs review | model note only |
+| 580C | needs review | model cited `cats.max` with a sentence lacking 1 (correct block) |
+| 690C2 | needs review | model note; vertex quote not in source |
+| 862B | **journey passed** | — |
+| 825E | needs review | model note |
+| 938D | **wrong_domain** | model omitted `simple` (statement: v ≠ u, no repeated routes); the independent checker caught 11/19 illegal generated inputs |
+| 977E | needs review | model note (capacity no longer blocks) |
+| 785A | needs review | model note; choices citation (capacity no longer blocks) |
+
+Capacity now blocks none of the nine. **Still 1/8 graph journeys.** The
+dominant blocker is the model writing `unresolved` notes that state no
+constraint (5/9), followed by missing or mis-cited graph flags. Both are model
+quality (7B): gates were not relaxed. Run 4's `oracle_unavailable` on 862B did
+not recur in run 5 (load under two parallel journeys).
+
+Process note: one solo rerun was invalidated because code was edited while it
+ran ("Prepared artifact environment changed" — the environment check worked).
