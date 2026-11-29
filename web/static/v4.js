@@ -696,7 +696,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  panel.id = "catalog-preparation";
  panel.className = "panel";
  panel.innerHTML = `<h3>التحضير العميق للمسألة</h3>
- <p>حل مرجعي مراجع، اختبارات موجهة للأخطاء، ونتائج محفوظة للطلاب. افتراضياً 10 دقائق كميزانية، وليست ضماناً للجاهزية.</p>
+ <p>يجهّز النظام اختبارات موجهة ونتائج مرجعية محفوظة لاستخدامها مع حلول الطلاب. ميزانية التحضير الافتراضية 10 دقائق.</p>
  <div class="toolbar">
  <button type="button" id="deep-prepare-start" class="ux-primary">جهّز المسألة الحالية</button>
  <button type="button" id="deep-prepare-existing">جهّز المسألة المنشورة المحددة</button>
@@ -717,7 +717,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
  <label><input type="checkbox" id="deep-prepare-reviewed"> راجعت جودة الحزمة وحدودها؛ النشر التجريبي لا يثبت صحة جميع الحلول.</label>
  <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>
- <details><summary>سجل النشر والرجوع لإصدار سابق</summary>
+ <details id="deep-publication-history"><summary>سجل النشر والرجوع لإصدار سابق</summary>
  <button type="button" id="deep-load-history">تحميل سجل المسألة المحددة</button>
  <label>الإصدار السابق <select id="deep-editions"></select></label>
  <button type="button" id="deep-rollback" disabled>استعادة الإصدار المحدد</button>

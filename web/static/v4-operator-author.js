@@ -90,9 +90,16 @@ window.AlgoXRayAuthorWorkspace = (() => {
     const oldToolbar = publication.querySelector(":scope > .toolbar");
     if (!oldToolbar?.childElementCount) oldToolbar?.remove();
     publication.querySelector(":scope > p").remove();
-    publish.textContent = "راجع وانشر في الكتالوج";
-    publish.classList.add("ux-primary");
-    publication.append(publicationInfo, optional, visuals, publish, publishStatus, versions);
+    publish.textContent = "انشر بالاختبارات المراجعة الحالية";
+    const quickPublication = disclosure("نشر سريع بالاختبارات الحالية", publish);
+    quickPublication.id = "catalog-quick-publication";
+    const preparationPanel = by("catalog-preparation");
+    publication.append(publicationInfo, optional, visuals);
+    if (preparationPanel) {
+      versions.append(by("deep-prepare-existing"), by("deep-publication-history"));
+      publication.append(preparationPanel);
+    }
+    publication.append(versions, quickPublication, publishStatus);
 
     const slots = [
       [draftEntry, setupHost], [preparation, setupHost], [modelControls, setupHost], [setupDetails, setupHost],
