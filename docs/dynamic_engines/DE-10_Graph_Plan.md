@@ -62,3 +62,28 @@ One new field kind, `edges`, general for every graph problem:
 Basic algorithm families to cover after graphs (same method, no per-problem
 code): sorting/greedy on arrays, binary search on answer, prefix sums,
 two pointers, simple DP on arrays/strings.
+
+## Progress (2026-11-29)
+
+- **G1 done** (`887b62a`): `v4_domain_graph.py`, wired into parse/serialize,
+  `DomainRuntime`, V2 admission and the Hypothesis path. 26 tests with an
+  independent legality checker; 3 deliberate bugs detected.
+- **G2 done**: shrinking gained edge removal, vertex removal with relabelling
+  (leaf removal keeps trees) and lighter weights; every candidate revalidated.
+  `tools/probe_graph_journey.py` (hand-written manifest, connected components)
+  passed every downstream engine on the real pinned worker and local Qwen:
+  8 prepared tests, all equal to an independent BFS oracle; wrong student
+  (counts edges instead of merges) detected on the triangle witness with 52
+  trace events; hints returned; correct student not accused; benchmark
+  completed. 0 confirmed mutants under the reduced budget.
+- **G4 partly done**: `input_diagram` draws edge lists from the witness's
+  actual n (24 vertices / 96 edges cap, explicit too-large state), with
+  `directed` and `weights`; the browser renderer draws undirected edges
+  without arrows, separates parallel edges and labels weights. The probe's
+  student result carries the triangle diagram. Not yet checked in a real
+  browser; BFS/DFS/Dijkstra trace overlay for dynamic packages still open
+  (existing role mapping needs variable names).
+- Regression: 598 passed, 3 skipped; 537/537 historical fingerprints unchanged.
+- **Open**: G3 (model understanding of graph statements), browser check, trace
+  overlay, default `graph` visualization for packages with an edges field,
+  G5 held-out graph journeys.

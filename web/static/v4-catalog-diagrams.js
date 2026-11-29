@@ -29,21 +29,35 @@ window.CatalogDiagrams = (() => {
       const angle = 2 * Math.PI * i / count - Math.PI / 2;
       return [id, count === 1 ? [240, 160] : [240 + 179 * Math.cos(angle), 160 + 102 * Math.sin(angle)]];
     }));
+    // Adjacency-matrix graphs are directed; edge-list graphs state it.
+    const directed = structure.directed !== false;
     const reverse = new Set(structure.edges.map(([a, b]) => b + ":" + a));
-    for (const [a, b] of structure.edges) {
+    const repeats = new Map();
+    for (const [index, [a, b]] of structure.edges.entries()) {
       const [x, y] = points.get(a);
       const [tx, ty] = points.get(b);
-      let d;
+      const pair = directed ? a + ":" + b : Math.min(a, b) + ":" + Math.max(a, b);
+      const copy = repeats.get(pair) || 0;
+      repeats.set(pair, copy + 1);
+      let d, mx = (x + tx) / 2, my = (y + ty) / 2;
       if (a === b) {
         d = `M${x - 9} ${y - 9} C${x - 33} ${y - 44} ${x + 34} ${y - 44} ${x + 9} ${y - 9}`;
+        my = y - 38;
       } else {
         const length = Math.hypot(tx - x, ty - y);
         const dx = (tx - x) / length;
         const dy = (ty - y) / length;
-        const offset = reverse.has(a + ":" + b) ? 15 : 0;
+        // Separate opposite directed edges and repeated (parallel) edges.
+        const offset = (directed && reverse.has(a + ":" + b) ? 15 : 0) + 18 * Math.ceil(copy / 2) * (copy % 2 ? 1 : -1);
         d = `M${x + dx * 13} ${y + dy * 13} Q${(x + tx) / 2 - dy * offset} ${(y + ty) / 2 + dx * offset} ${tx - dx * 16} ${ty - dy * 16}`;
+        mx -= dy * offset / 2; my += dx * offset / 2;
       }
-      graph.append(svg("path", {d, class: "graph-edge", "marker-end": "url(#catalog-edge-arrow)"}));
+      const attrs = {d, class: "graph-edge"};
+      if (directed) attrs["marker-end"] = "url(#catalog-edge-arrow)";
+      graph.append(svg("path", attrs));
+      if (Array.isArray(structure.weights) && structure.weights[index] !== undefined) {
+        graph.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(structure.weights[index])));
+      }
     }
     vertices = new Map(structure.vertices.map(id => {
       const [x, y] = points.get(id);

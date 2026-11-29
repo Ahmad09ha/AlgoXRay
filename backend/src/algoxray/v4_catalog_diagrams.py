@@ -77,7 +77,8 @@ def validate_diagram(manifest, kind, config):
     if type(config) is not dict or type(config.get("field")) is not str:
         raise ValueError("Choose the input field to visualize")
     field = next((f for f in manifest["fields"] if f["name"] == config["field"]), {})
-    if field.get("kind") != FIELD_KINDS[kind] or "repeat" in manifest:
+    accepted = (FIELD_KINDS[kind], "edges") if kind == "graph" else (FIELD_KINDS[kind],)
+    if field.get("kind") not in accepted or "repeat" in manifest:
         raise ValueError("This visualization requires a matching field in a single-case input")
     if kind != "graph":
         if set(config) != {"field"}:
@@ -88,9 +89,13 @@ def validate_diagram(manifest, kind, config):
     base = config.get("vertex_base", 0)
     if type(base) is not int or base not in (0, 1):
         raise ValueError("Graph numbering must start at 0 or 1")
-    square = field.get("rows_from") == field.get("cols_from") and field.get("rows") == field.get("cols")
-    if not square or not 0 <= field["min"] <= field["max"] <= 1:
-        raise ValueError("Graph diagrams require a square 0/1 adjacency matrix for a directed graph")
+    if field["kind"] == "edges":
+        if "vertex_base" in config and base != field.get("base", 1):
+            raise ValueError("Edge-list numbering comes from the field's base")
+    else:
+        square = field.get("rows_from") == field.get("cols_from") and field.get("rows") == field.get("cols")
+        if not square or not 0 <= field["min"] <= field["max"] <= 1:
+            raise ValueError("Graph diagrams require a square 0/1 adjacency matrix for a directed graph")
     roles = config.get("trace", {})
     if type(roles) is not dict or not roles.keys() <= GRAPH_ROLES or any(
         type(name) is not str or not name.isidentifier() or len(name) > 60 for name in roles.values()
@@ -112,6 +117,17 @@ def input_diagram(package, witness):
         return {"kind": kind, "values": values[:64], "size": len(values)}
     if kind == "grid":
         return {"kind": kind, "values": values}
+    field = next((f for f in package["manifest"]["fields"] if f["name"] == config["field"]), {})
+    if field.get("kind") == "edges":
+        # Vertices come from the witness's actual n, not the declared maximum.
+        base = field.get("base", 1); n = witness["case"][field["vertices_from"]]
+        if n > 24 or len(values) > 96:
+            return {"kind": kind, "size": n, "edge_count": len(values), "too_large": True}
+        result = {"kind": kind, "vertices": list(range(base, base + n)), "edges": [[u, v] for u, v, *_ in values],
+                  "directed": bool(field.get("directed")), "trace": config.get("trace", {}), "function": config.get("function", "<module>")}
+        if "weights" in field:
+            result["weights"] = [row[2] for row in values]
+        return result
     base = config.get("vertex_base", 0)
     edges = [[i + base, j + base] for i, row in enumerate(values) for j, connected in enumerate(row) if connected]
     vertices = list(range(base, base + len(values)))

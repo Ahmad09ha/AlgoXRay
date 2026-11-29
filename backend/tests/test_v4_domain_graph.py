@@ -159,3 +159,36 @@ def test_impossible_requests_fail_explicitly():
                      [["n", "m"], ["e"]])
     with pytest.raises(ValueError, match="exceed"):
         construct(dense, 1, "varied")
+
+
+@pytest.mark.parametrize("kind,make", [("tree", tree), ("connected", connected_weighted), ("dag", dag), ("multi", multigraph)])
+def test_shrinking_stays_legal_and_strictly_smaller(kind, make):
+    from algoxray.v4_contracts import smaller
+    from algoxray.v4_shrinking import complexity
+    m = make(); checked = 0
+    for seed in range(6):
+        c = construct(m, seed, "maximum" if seed % 2 else "varied")
+        for x in smaller(m, c):
+            checked += 1
+            assert legal(kind, x) and validate_case(m, x) == x
+            assert complexity(m, x) < complexity(m, c)
+    assert checked > 0
+
+
+def test_edge_list_graph_diagram_uses_the_witness_size_and_weights():
+    from algoxray.v4_catalog_diagrams import validate_diagram, input_diagram
+    m = connected_weighted()
+    validate_diagram(m, "graph", {"field": "e"})
+    with pytest.raises(ValueError, match="base"):
+        validate_diagram(m, "graph", {"field": "e", "vertex_base": 0})
+    case = parse_stdin(m, "3 3\n1 2 5\n2 3 7\n1 3 9\n")
+    package = {"manifest": m, "catalog": {"visualization": "graph", "visual_config": {"field": "e"}}}
+    d = input_diagram(package, {"case": case})
+    assert d["vertices"] == [1, 2, 3] and d["edges"] == [[1, 2], [2, 3], [1, 3]] and d["weights"] == [5, 7, 9]
+    assert d["directed"] is False
+    big = construct(manifest([{"name": "n", "kind": "int", "min": 30, "max": 30},
+                              {"name": "e", "kind": "edges", "min": 1, "max": 30, "vertices_from": "n", "tree": True}], [["n"], ["e"]]), 1, "varied")
+    tree_pkg = {"manifest": manifest([{"name": "n", "kind": "int", "min": 30, "max": 30},
+                                      {"name": "e", "kind": "edges", "min": 1, "max": 30, "vertices_from": "n", "tree": True}], [["n"], ["e"]]),
+                "catalog": {"visualization": "graph", "visual_config": {"field": "e"}}}
+    assert input_diagram(tree_pkg, {"case": big}) == {"kind": "graph", "size": 30, "edge_count": 29, "too_large": True}

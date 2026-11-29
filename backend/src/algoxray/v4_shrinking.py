@@ -11,6 +11,9 @@ def complexity(manifest, case):
         value = case[field["name"]]
         if type(value) is int:
             cost += abs(value)
+        elif field["kind"] == "edges":
+            size += len(value)
+            cost += sum(abs(x) for row in value for x in row)
         elif type(value) is str:
             size += len(value)
             cost += int(value) if "decimal_min" in field else field["choices"].index(value) if "choices" in field else sum(field["alphabet"].index(x) for x in value)
@@ -43,6 +46,29 @@ def numeric_values(value, low, high):
         if low <= v <= high and abs(v) < abs(value):
             yield v
 
+def _edge_candidates(manifest, case, field):
+    """Fewer edges, one vertex fewer (relabelled), lighter weights; the validator decides."""
+    name = field["name"]; edges = case[name]; base = field.get("base", 1)
+    vn = field["vertices_from"]; cn = field.get("count_from"); n = case[vn]
+    if cn and edges:
+        low = next(f["min"] for f in manifest["fields"] if f["name"] == cn)
+        for a, b in deletion_windows(len(edges), max(0, low)):
+            yield {**case, cn: case[cn] - (b - a), name: edges[:a] + edges[b:]}
+    degree = {}
+    for u, v, *_ in edges:
+        degree[u] = degree.get(u, 0) + 1; degree[v] = degree.get(v, 0) + 1
+    for k in sorted(range(base, base + n), key=lambda x: (degree.get(x, 0), -x))[:6]:
+        kept = [[u - (u > k), v - (v > k), *w] for u, v, *w in edges if k not in (u, v)]
+        d = {**case, vn: n - 1, name: kept}
+        if cn:
+            d[cn] = len(kept)
+        yield d
+    if "weights" in field and edges:
+        lo = field["weights"]["min"]
+        if any(row[2] != lo for row in edges):
+            yield {**case, name: [[u, v, lo] for u, v, _ in edges]}
+            yield {**case, name: [[u, v, (w + lo) // 2] for u, v, w in edges]}
+
 def candidates(manifest, case):
     from .v4_spec_v2 import bounds, element_bounds, reflow_words
 
@@ -62,6 +88,12 @@ def candidates(manifest, case):
         return None
 
     # Resize a shared dimension in all dependent fields using the same indices.
+    for field in fields:
+        if field["kind"] == "edges":
+            for d in _edge_candidates(manifest, case, field):
+                candidate = valid(d)
+                if candidate is not None:
+                    yield candidate
     for field in fields:
         name = field["name"]
         value = case[name]
@@ -94,6 +126,8 @@ def candidates(manifest, case):
     for field in fields:
         name, kind = field["name"], field["kind"]
         v = case[name]
+        if kind == "edges":
+            continue
         low, high = field["min"], field["max"]
         if kind == "int":
             low, high = bounds(manifest, field, case)
