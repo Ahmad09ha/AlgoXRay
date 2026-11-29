@@ -43,7 +43,7 @@ def development_records(package, artifact, *, image, rights_basis, eligible_deve
                   "case": row["case"], "reference_repetitions": row["reference_repetitions"],
                   "scope": "observed on this reviewed reference and input"}
                  for row in artifact["tests"]]
-    knowledge.extend({**provenance, "record_type": "unreviewed_relation_candidate",
+    knowledge.extend({**provenance, "record_type": "reviewed_relation_observation" if relation["authority"] == "owner_reviewed_logic_contract" else "unreviewed_relation_candidate",
                       "relation": relation, "retrieval_approved": False}
                      for relation in artifact.get("relations", []))
     actions = []

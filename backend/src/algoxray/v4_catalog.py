@@ -177,7 +177,7 @@ def _witness(raw, *, show_trace=False):
         out["trace"] = _fields(student, ("events", "trace_status", "event_count", "profile"))
     judgment = raw.get("judgment")
     if judgment:
-        out["judgment"] = _fields(judgment, ("status", "authority", "policy", "reason", "reference_output_is_example"))
+        out["judgment"] = _fields(judgment, ("status", "authority", "policy", "reason", "reference_output_is_example", "reviewed_properties"))
     return out
 
 

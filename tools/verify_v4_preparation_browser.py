@@ -20,10 +20,12 @@ def main():
     parser.add_argument("--pilot", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--problem", choices=("cf4a", "cf492b"), default="cf4a")
+    parser.add_argument("--knowledge-review-smoke", action="store_true")
     args = parser.parse_args()
     pilot = args.pilot.resolve()
     report = json.loads((pilot / "report.json").read_text(encoding="utf-8"))
-    fixture = report["cf4a"]
+    fixture = report[args.problem]
     assert fixture["job"]["status"] == "completed"
     args.output.mkdir(parents=True, exist_ok=True)
     with socket.socket() as sock:
@@ -67,10 +69,25 @@ def main():
                 expect(page.locator("#deep-prepare-publish")).to_be_disabled()
                 page.locator("#deep-prepare-reviewed").check()
                 expect(page.locator("#deep-prepare-publish")).to_be_enabled()
+                if args.knowledge_review_smoke:
+                    # This is an isolated authored development fixture and a
+                    # simulated operator review, not approval of training data.
+                    details = page.locator("#deep-knowledge-review").locator("xpath=ancestor::details[1]")
+                    details.locator("summary").click()
+                    expect(page.locator("#deep-knowledge-approve")).to_be_disabled()
+                    page.locator("#deep-knowledge-rights").fill("Isolated browser test only; original authored development fixture.")
+                    page.locator("#deep-knowledge-review").check()
+                    expect(page.locator("#deep-knowledge-approve")).to_be_enabled()
+                    page.locator("#deep-knowledge-approve").click()
+                    expect(page.locator("#deep-knowledge-id")).to_have_value(__import__("re").compile(r"^[a-f0-9]{64}$"), timeout=15000)
+                    page.locator("#deep-knowledge-revoke").click()
+                    expect(page.locator("#deep-knowledge-status")).to_contain_text("تم سحب الدليل", timeout=15000)
                 page.screenshot(path=str(args.output / "operator-preparation.png"), full_page=True)
                 page.goto(url + "/v4/catalog")
-                page.locator("#problem").select_option("cf4a")
-                page.locator("#student-source").fill("n=int(input())\nprint('YES' if n>2 and not n%2 else 'NO')\n")
+                page.locator("#problem").select_option(args.problem)
+                source = ("n=int(input())\nprint('YES' if n>2 and not n%2 else 'NO')\n" if args.problem == "cf4a" else
+                          "n,L=map(int,input().split())\na=sorted(map(int,input().split()))\nprint(max(a[0], L-a[-1], max(((y-x)/2 for x,y in zip(a,a[1:])), default=0)))\n")
+                page.locator("#student-source").fill(source)
                 with page.expect_response(lambda response: response.url.endswith("/api/v4/catalog/analyze"), timeout=330000) as response:
                     page.locator("#analyze").click()
                 result = response.value.json()
@@ -84,7 +101,7 @@ def main():
             assert not errors, errors
             print(json.dumps({"status": "passed", "operator_restored_job": True,
                               "student_prepared_tests": result["search"]["unique_executed"],
-                              "browser_errors": errors}, ensure_ascii=True))
+                              "knowledge_review_smoke": args.knowledge_review_smoke, "browser_errors": errors}, ensure_ascii=True))
         finally:
             server.terminate()
             try:

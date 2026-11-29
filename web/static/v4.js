@@ -701,6 +701,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <label>أقصى اختبارات <input type="number" id="deep-cases" value="40" min="1" max="500"></label>
  <label>نسخ معيبة محتملة <input type="number" id="deep-mutants" value="6" min="1" max="32"></label>
  <label>خطوات الموديل <input type="number" id="deep-model-steps" value="8" min="1" max="100"></label>
+ <label>ميزانية توسيع مصفوفة الأخطاء <input type="number" id="deep-matrix-calls" value="64" min="0" max="1000"></label>
  </details>
  <p id="deep-prepare-status" role="status" aria-live="polite">لم يبدأ التحضير.</p>
  <p id="deep-prepare-revision" dir="ltr"></p>
@@ -708,21 +709,32 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
  <div class="toolbar"><button type="button" id="deep-prepare-cancel" disabled>إلغاء</button>
  <button type="button" id="deep-prepare-resume" disabled>استئناف / توسيع الحزمة</button></div>
  <label><input type="checkbox" id="deep-prepare-reviewed"> راجعت جودة الحزمة وحدودها؛ النشر التجريبي لا يثبت صحة جميع الحلول.</label>
- <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>`;
+ <button type="button" id="deep-prepare-publish" disabled>نشر الحزمة المحضرة</button>
+ <details><summary>المعرفة المحلية للموديل (اختياري)</summary>
+ <p>لا تدخل هذه البيانات في الحكم على الطالب أو التدريب. يُسترجع فقط ملخص قرارات الأدوات، دون الكود أو المدخلات والمخرجات.</p>
+ <label><input type="checkbox" id="deep-knowledge-review"> راجعت المصدر والحقوق وأؤكد أن الحزمة بيانات تطوير، وليست بيانات تقييم محجوبة.</label>
+ <label>أساس حق الاستخدام <input id="deep-knowledge-rights" minlength="12" maxlength="1000" placeholder="المرجع من تأليفنا، للاستخدام التطويري الخاص"></label>
+ <button type="button" id="deep-knowledge-approve" disabled>اعتماد للاسترجاع المحلي فقط</button>
+ <label>معرف الدليل للسحب <input id="deep-knowledge-id" dir="ltr" maxlength="64"></label>
+ <button type="button" id="deep-knowledge-revoke">سحب الدليل من الاسترجاع</button>
+ <p id="deep-knowledge-status" role="status"></p></details>`;
  $("catalog-authoring").append(panel);
  const memoryKey = "algoxray-preparation-job";
  let job = null, timer = null, inFlight = false;
  const active = () => job && ["queued", "running", "cancelling"].includes(job.status);
  function options() {
-  for (const id of ["deep-seconds","deep-workers","deep-cases","deep-mutants","deep-model-steps"])
+  for (const id of ["deep-seconds","deep-workers","deep-cases","deep-mutants","deep-model-steps","deep-matrix-calls"])
    if (!$(id).checkValidity()) throw Error("راجع حدود ميزانية التحضير");
   return {wall_seconds: $("deep-seconds").valueAsNumber, worker_calls: $("deep-workers").valueAsNumber,
-   cases: $("deep-cases").valueAsNumber, mutants: $("deep-mutants").valueAsNumber, model_steps: $("deep-model-steps").valueAsNumber};
+   cases: $("deep-cases").valueAsNumber, mutants: $("deep-mutants").valueAsNumber, model_steps: $("deep-model-steps").valueAsNumber, matrix_calls: $("deep-matrix-calls").valueAsNumber};
  }
  function render(data) {
   const changed = !job || job.job_id !== data.job_id || job.status !== data.status;
   job = data;
-  if (changed) $("deep-prepare-reviewed").checked = false;
+  if (changed) {
+   $("deep-prepare-reviewed").checked = false;
+   $("deep-knowledge-review").checked = false;
+  }
   try { sessionStorage.setItem(memoryKey, job.job_id); } catch (_) {}
   const labels = {queued:"بانتظار التنفيذ", running:"عم يتحضر", cancelling:"جاري الإلغاء", partial:"حزمة جزئية", completed:"انتهت خطوات التحضير؛ راجع الجودة", failed:"تعذر التحضير"};
   msg("deep-prepare-status", (labels[job.status] || job.status) + " | اختبارات: " + job.tests +
@@ -735,6 +747,7 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   $("deep-prepare-cancel").disabled = !active() || job.status === "cancelling";
   $("deep-prepare-resume").disabled = !!active() || !job.resumable || inFlight;
   $("deep-prepare-publish").disabled = job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight;
+  $("deep-knowledge-approve").disabled = job.status !== "completed" || !$("deep-knowledge-review").checked || $("deep-knowledge-rights").value.trim().length < 12 || inFlight;
  }
  async function poll(id) {
   clearTimeout(timer);
@@ -779,6 +792,27 @@ $("catalog-disable").addEventListener("click", () => catalogMutation(false));
   catch(error) { msg("deep-prepare-status",error.message); }
  });
  $("deep-prepare-reviewed").addEventListener("change", () => {if(job) render(job);});
+ $("deep-knowledge-review").addEventListener("change", () => {if(job) render(job);});
+ $("deep-knowledge-rights").addEventListener("input", () => {if(job) render(job);});
+ $("deep-knowledge-approve").addEventListener("click", async () => {
+  if (!job || job.status !== "completed" || !$("deep-knowledge-review").checked || inFlight) return;
+  inFlight = true; render(job);
+  try {
+   const data = await api("/api/v4/preparation/knowledge/review", {job_id:job.job_id, owner_reviewed:true, eligible_development:true, rights_basis:$("deep-knowledge-rights").value.trim()});
+   $("deep-knowledge-id").value = data.evidence_id;
+   msg("deep-knowledge-status", "تم اعتماد الدليل للاسترجاع فقط؛ التدريب غير معتمد.");
+  } catch(error) { msg("deep-knowledge-status", error.message); }
+  finally {inFlight=false; $("deep-knowledge-review").checked=false; render(job);}
+ });
+ $("deep-knowledge-revoke").addEventListener("click", async () => {
+  if(inFlight || active()) return;
+  const id=$("deep-knowledge-id").value.trim();
+  if(!/^[a-f0-9]{64}$/.test(id)) {msg("deep-knowledge-status", "أدخل معرف دليل صالح");return;}
+  try {
+   await api("/api/v4/preparation/knowledge/revoke",{evidence_id:id});
+   msg("deep-knowledge-status","تم سحب الدليل من الاسترجاع المستقبلي؛ السجل التاريخي محفوظ.");
+  } catch(error) {msg("deep-knowledge-status",error.message);}
+ });
  $("deep-prepare-publish").addEventListener("click", async () => {
   if (!job || job.status !== "completed" || !$("deep-prepare-reviewed").checked || inFlight) return;
   inFlight = true;

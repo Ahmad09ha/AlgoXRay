@@ -76,3 +76,50 @@ A local experimental publication requires reviewed controls, verified materializ
 Both authored correct solutions passed every saved test; both authored defective solutions were detected on the second student search execution. Both search paths used zero reference executions. Separate diagnostic executions are included in end-to-end student timings. All 11 local-model actions completed without errors. Full backend regression: 355 passed, one existing deprecation warning. Real browser smoke: restored operator job, 34 saved tests executed by student, zero browser errors. Private development export: 3 synthetic defect records, 34 knowledge observations and 5 tool-action records; no training approval. Raw pilot, browser, regression and export evidence stays worktree-local under results/jobs. These are two development fixtures, not a frozen independent benchmark.
 
 The verified worker image is pinned in this worktree's local runtime configuration. Start locally using `tools/start_deep_preparation_local.py --port 8014`; no production service was deployed.
+
+## Phase 2 verified implementation (2026-11-29)
+
+This section supersedes the earlier statements that suite selection, reviewed logic checks, structured retrieval and trace comparison are wholly deferred.
+
+- DP-04: optional owner-reviewed `logic_contract` in a catalog package (single-body inputs). Declarative integer sum, multiset, sorted multiset, count and nonnegative scalar checks; input reversal and positive integer scaling relations. Example fragment for an appropriate sorting problem with an integer-list field named `values`:
+
+```json
+{
+  "logic_contract": {
+    "version": 1,
+    "source_basis": "Owner verified sorting specification and output multiplicity",
+    "properties": [{"id":"sorted_values","kind":"sorted_integer_multiset","field":"values"}],
+    "relations": [{"id":"reverse_input","kind":"reverse_list_same_output","field":"values"}]
+  }
+}
+```
+
+  Do not add these rules to unrelated problem types. Validate and review the package through the existing operator approval workflow. Reference disagreement blocks preparation; generated relations alone are not student verdict authorities.
+- DP-06: bounded optional expansion of the observed test/mutant matrix, controlled by `matrix_calls` (API/CLI default 64; Python direct default 0). Unresolved pairs remain unknown. Weighted greedy selection preserves mandatory tests and all observed confirmed mutant coverage, with input bytes as a cost proxy, not a measured execution-time estimate. Student search prioritizes core tests and then remaining extended tests. No tests are discarded from the saved extended suite.
+- DP-10: conservative trace alignment of complete compatible AST/line/frame traces; common scalar observations only. Incompatible structure or incomplete traces abstain; differences are not causal proof. Displayed in student/operator evidence.
+- DP-11: explicitly reviewed, local, content-addressed tool-strategy observations are available for bounded structural retrieval across problem groups. Operator review requires development eligibility and a rights basis; revocation prevents future retrieval. No raw reference code, inputs, outputs or unreviewed model text enter the retrieved context. Retrieved observations are advisory, not an oracle or training authorization. This is structured retrieval, not a vector embedding service.
+- DP-12: `benchmarks/mvp_research/run_prepared_evaluation.py` provides a frozen B5 core-versus-extended runner for reviewed prepared artifacts. Use its `--help` for invocation. It validates input/artifact fingerprints and separates declared held-out evaluations from development pilots. An actual independent reviewed corpus and B0-B4 comparisons are still required.
+
+### Verification
+
+Full regression: 360 passed, no failures, one existing deprecation warning. Browser smoke passed (job restoration, 23 student tests, knowledge review/revocation; zero browser errors).
+
+| Development fixture | Saved | Core | Resolved mutation pairs | Confirmed mutants | Valid model actions | Preparation seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| Watermelon | 15 | 8 | 24/30 | 2 | 3 | 49.02 |
+| Lanterns | 23 | 10 | 37/46 | 2 | 6 | 94.80 |
+
+Watermelon initially stopped at a Docker worker infrastructure error; no verdict or publication was produced. A subsequent healthy worker run completed with one reviewed, isolated development knowledge observation from Lanterns in the model context. Withdrawal prevented subsequent retrieval. Lanterns' correct student passed all 23 tests; the defective student was detected on the second search test. No reference execution during either student search.
+
+Paired full replay on four previously disclosed authored programs (two correct, two defective):
+
+| Suite | Defective detected | False alarms | Inconclusive | Worker calls | Seconds |
+|---|---:|---:|---:|---:|---:|
+| Core | 2/2 | 0 | 0 | 39 | 22.93 |
+| Extended | 2/2 | 0 | 0 | 80 | 50.92 |
+
+These are local development observations, not independent accuracy or generalization estimates. The live pilot used isolated stores and did not approve any production knowledge or training dataset. Logs and artifacts remain in the local results directory.
+
+### Compatibility and outstanding work
+
+Prepared artifacts fingerprint the engine revision: artifacts from older revisions must be prepared again; do not bypass staleness validation. Remaining work includes qualification of CrossHair/Pynguin adapters, broader semantic properties and multi-input symbolic execution, richer adaptive graph/DP visualizations, broader fault-localization validation, scalable rights-reviewed human bug corpus, full independent frozen B0-B5 experiments, and eventual model training. No deployment, research certification, or full-plan completion is claimed.

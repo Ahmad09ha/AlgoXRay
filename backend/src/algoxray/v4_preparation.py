@@ -24,6 +24,9 @@ from .v4_provider import OllamaProvider, ProviderError, bounded_propose, validat
 from .v4_run_report import sha
 from .v4_test_plan import LEVELS, construct, plan
 from . import v4_preparation_symbolic as symbolic
+from .v4_preparation_suite import select_suite
+from .v4_preparation_properties import property_observations, relation_observation, transform
+from .v4_preparation_knowledge import context as knowledge_context_for
 
 VERSION = 1
 TOOLS = ("targeted_case", "boundary", "hypothesis", "pattern", "literal_boundaries", "semantic_mutation", "hypothesis_target", "symbolic_predicate", "metamorphic_probe")
@@ -39,10 +42,11 @@ class PreparationLimits:
     mutants: int = 6
     model_steps: int = 8
     worker_seconds: float = 1.0
+    matrix_calls: int = 0
 
     def validate(self):
         for name, lo, hi in (("wall_seconds", 1, 3600), ("worker_calls", 1, 2000),
-                             ("cases", 1, 500), ("mutants", 1, 32), ("model_steps", 1, 100)):
+                             ("cases", 1, 500), ("mutants", 1, 32), ("model_steps", 1, 100), ("matrix_calls", 0, 1000)):
             value = getattr(self, name)
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError("Invalid preparation limit: " + name)
@@ -298,7 +302,7 @@ def _semantic_mutant(provider, data, decision, source, candidates, session):
 
 
 def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
-            run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None):
+            run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None, knowledge_context=None):
     """Build a private archive. Model actions are proposals with observed outcomes."""
     validate_package(package)
     if "catalog" not in package or "test_plan" not in package:
@@ -321,9 +325,12 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
     model_errors = 0
     model_successes = 0
     prior_workers = []
+    knowledge = copy.deepcopy(knowledge_context if knowledge_context is not None else knowledge_context_for(package))
+    matrix_stop = "not_requested"
+    matrix_extra_calls = 0
     if resume is not None:
         validate_artifact(package, resume, session.image, allow_partial=True)
-        if resume["stop_reason"] in ("oracle_unavailable", "reference_not_stable", "environment_changed"):
+        if resume["stop_reason"] in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"):
             raise ValueError("Resolve the oracle or environment conflict before restarting")
         if len(resume["tests"]) > limits.cases or len(resume["mutants"]) > limits.mutants:
             raise ValueError("New limits are smaller than the checkpoint")
@@ -340,15 +347,11 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         model_successes = resume["quality"]["model_successes"]
         model_errors = resume["quality"]["model_errors"]
         rng = random.Random(seed ^ len(decisions) ^ len(prior_workers))
+        # Historical decisions retain the old evidence IDs; new actions use
+        # a fresh retrieval snapshot so withdrawn evidence is not reintroduced.
 
     def snapshot(reason, finished=False):
-        core = {r["id"] for r in rows if r["mandatory"]}
-        for level in LEVELS:
-            first = next((r for r in rows if r["level"] == level), None)
-            if first:
-                core.add(first["id"])
-        core.update(m["witness"] for m in candidates if m["witness"] is not None)
-        core.update(test for rel in relations for test in (rel["source_test"], rel["followup_test"]))
+        selection = select_suite(rows, candidates, matrix, relations, LEVELS)
         return {
             "version": VERSION, "package_sha256": digest(package), "problem_id": manifest["id"],
             "engine_revision": session.revision, "image_id": session.image, "seed": seed,
@@ -357,7 +360,8 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                               "z3": __import__("z3").get_version_string() if symbolic.available() else None},
             "status": "completed" if finished and reason == "planned_steps_finished" and model_successes and mandatory <= seen else "partial",
             "stop_reason": reason, "scope": SCOPE, "tests": rows,
-            "core": [r["id"] for r in rows if r["id"] in core], "extended": [r["id"] for r in rows],
+            "core": selection["core"], "extended": selection["extended"],
+            "suite_selection": selection, "knowledge_context": knowledge,
             "mutants": candidates, "observations": matrix, "decisions": decisions,
             "relations": relations,
             "workers": prior_workers + session.calls,
@@ -366,8 +370,14 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                         "model_successes": model_successes, "model_errors": model_errors,
                         "confirmed_wrong_answer_mutants": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
                         "unresolved_mutants": sum(m["status"] == "UNRESOLVED" for m in candidates),
-                        "relation_candidates": len(relations),
-                        "matrix_scope": "sparse; unobserved pairs are unknown",
+                        "relation_candidates": sum(rel["authority"] == "unreviewed_candidate" for rel in relations),
+                        "reviewed_relation_observations": sum(rel["authority"] == "owner_reviewed_logic_contract" for rel in relations),
+                        "reviewed_property_observations": sum(len(r["reviewed_properties"]) for r in rows),
+                        "matrix_scope": "complete resolved matrix" if selection["unknown_pairs"] == 0 else "sparse; unobserved or inconclusive pairs are unknown",
+                        "matrix_extra_calls": matrix_extra_calls, "matrix_stop": matrix_stop,
+                        "resolved_pairs": selection["resolved_pairs"], "possible_pairs": selection["possible_pairs"],
+                        "known_mutants_preserved": selection["covered_confirmed_mutants"],
+                        "knowledge_records": len(knowledge["reviewed_observations"]),
                         "publication": "not_evaluated"},
         }
 
@@ -375,11 +385,12 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         if checkpoint is not None:
             checkpoint(snapshot("running_checkpoint"))
 
-    def probe(row, mutant):
+    def probe(row, mutant, *, expand=False):
         session.check()
-        if mutant["status"] != "UNRESOLVED":
+        if mutant["status"] != "UNRESOLVED" and not expand:
             return
-        if any(o["test_id"] == row["id"] and o["mutant_id"] == mutant["id"] and o["outcome"] == "match" for o in matrix):
+        if any(o["test_id"] == row["id"] and o["mutant_id"] == mutant["id"] and
+               (o["outcome"] == "match" or (o["outcome"] == "wrong_answer" and o.get("reproduced") is True)) for o in matrix):
             return
         actual = session.execute(mutant["source"], row["stdin"])
         status = actual.get("status")
@@ -393,7 +404,8 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             confirmed = confirmation.get("status") == "ok" and confirmation.get("stdout") == actual.get("stdout")
             obs["reproduced"] = confirmed
             if confirmed:
-                mutant.update(status="KILLED_WRONG_ANSWER", witness=row["id"])
+                if mutant["status"] == "UNRESOLVED":
+                    mutant.update(status="KILLED_WRONG_ANSWER", witness=row["id"])
                 obs["actual"] = actual["stdout"]
 
     def add(case, origin, level, strategy, seed=None, preferred_target=None):
@@ -423,7 +435,8 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
             raise StopPreparation("oracle_unavailable")
         row = {"id": key, "case": case, "stdin": stdin, "expected": expected,
                "origin": origin, "level": level, "strategy": strategy, "seed": seed,
-               "mandatory": key in mandatory, "reference_repetitions": 2}
+               "mandatory": key in mandatory, "reference_repetitions": 2,
+               "reviewed_properties": property_observations(package, case, expected)}
         rows.append(row)
         seen.add(key)
         save_checkpoint()
@@ -447,6 +460,28 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
         # Mandatory controls and fixed tests, then one round of each boundary level.
         for proposal in plan(package, seed, len(GENERATED_LEVELS), "catalog"):
             add(proposal["case"], proposal["origin"], proposal["level"], proposal["strategy"], proposal.get("seed"))
+        # Reviewed relations seed additional legal, independently executed pairs.
+        # Do not allow a reviewed relation to conflict with the reference.
+        for rule in package.get("logic_contract", {}).get("relations", []):
+            count = 0
+            for row in list(rows):
+                try:
+                    transformed = transform(rule, row["case"])
+                    follow = sha(_canonical(manifest, transformed))
+                except (ValueError, TypeError, KeyError, OverflowError):
+                    continue
+                if follow == row["id"] or any(rel.get("rule_id") == rule["id"] and rel["source_test"] == row["id"] and rel["followup_test"] == follow for rel in relations):
+                    continue
+                add(transformed, "reviewed_contract", "varied", "reviewed_relation", seed)
+                target_row = next(r for r in rows if r["id"] == follow)
+                observed = relation_observation(package, rule, row, target_row)
+                if observed["reference_observation"] != "accepted":
+                    raise StopPreparation("reviewed_relation_conflict")
+                relations.append(observed)
+                save_checkpoint()
+                count += 1
+                if count >= 2:
+                    break
         # Real tool selection is driven by the local model, not a fixed sequence
         # of all tools. The deterministic warm-up protects known controls.
         if provider is None:
@@ -479,13 +514,15 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
                 schema = _decision_schema(targets, available)
                 record = {"step": len(decisions) + 1, "before_tests": len(rows),
                           "before_killed": sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates),
-                          "available_targets": targets, "available_tools": available}
+                          "available_targets": targets, "available_tools": available,
+                          "knowledge_ids": [x["evidence_id"] for x in knowledge["reviewed_observations"]]}
                 decisions.append(record)
                 data = {"manifest": manifest, "reference": reference,
                         "survivors": [{k: m[k] for k in ("id", "line", "change")} for m in alive],
                         "observed_cases": [_case_summary(r) for r in rows[-8:]],
                         "patterns_available": bool(package["test_plan"]["patterns"]),
                         "mutant_slots": limits.mutants - len(candidates), "allowed_tools": available,
+                        "retrieved_knowledge": knowledge,
                         "recent_feedback": [{k: r[k] for k in ("decision", "status", "detail", "outcomes", "new_tests", "new_kills") if k in r} for r in decisions[-4:-1]],
                         "instruction": "Choose one tool to discover a distinct legal input or a plausible new logical mutant. Target a surviving edit if useful. Use semantic_mutation only if mutant_slots > 0. literal_boundaries is only for a single integer field. For targeted_case propose only a small fully specified legal input; list/matrix lengths must exactly match dependent fields. For large arrays or matrices choose boundary, pattern, or hypothesis instead of writing the full list. If case is omitted a separate argument request follows. boundary needs level. hypothesis/pattern need no extra argument. hypothesis_target searches for a surviving mutant using a concrete differential predicate (select its ID). symbolic_predicate solves supported scalar branch predicates. metamorphic_probe explores list reorderings; equality is a candidate, not assumed. No expected outputs. Avoid duplicates and use recent_feedback."}
                 started = time.monotonic()
@@ -587,6 +624,31 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
     except StopPreparation as exc:
         stop = str(exc)
 
+    # Optional bounded expansion never displaces the mandatory preparation.
+    # Reserve two worker calls for each pair (a mismatch requires confirmation).
+    if stop == "planned_steps_finished" and model_successes and limits.matrix_calls:
+        matrix_start = len(session.calls)
+        matrix_stop = "complete_scan"
+        try:
+            ordered = sorted(rows, key=lambda row: (not row["mandatory"], len(row["stdin"].encode("utf-8")), row["id"]))
+            resolved = {(o["test_id"], o["mutant_id"]) for o in matrix if o["outcome"] == "match" or
+                        (o["outcome"] == "wrong_answer" and o.get("reproduced") is True)}
+            for row in ordered:
+                for mutant in candidates:
+                    if (row["id"], mutant["id"]) in resolved:
+                        continue
+                    session.check()
+                    if len(session.calls) - matrix_start + 2 > limits.matrix_calls or len(session.calls) + 2 > limits.worker_calls:
+                        raise StopPreparation("matrix_worker_budget")
+                    probe(row, mutant, expand=True)
+                    matrix_extra_calls = len(session.calls) - matrix_start
+                    save_checkpoint()
+        except StopPreparation as exc:
+            matrix_stop = str(exc)
+            if matrix_stop not in ("matrix_worker_budget", "wall_budget"):
+                stop = matrix_stop
+        finally:
+            matrix_extra_calls = len(session.calls) - matrix_start
     if stop == "planned_steps_finished" and not model_successes:
         stop = "model_no_valid_actions"
     if engine_revision() != session.revision:
@@ -612,6 +674,9 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
             raise ValueError("Invalid saved test identity")
         if row.get("reference_repetitions") != 2 or judge_output(package, row["case"], row["expected"], row["expected"])["status"] != "accepted":
             raise ValueError("Invalid saved oracle observation")
+        expected_properties = property_observations(package, row["case"], row["expected"])
+        if row.get("reviewed_properties") != expected_properties or any(x["status"] != "satisfied" for x in expected_properties):
+            raise ValueError("Saved reviewed property conflict")
         seen.add(row["id"])
     mandatory = {sha(_canonical(package["manifest"], c["case"])) for c in [*package["controls"], *package["test_plan"].get("fixed", [])]}
     for c in package["controls"]:
@@ -626,13 +691,36 @@ def validate_artifact(package, artifact, image, *, allow_partial=False):
         raise ValueError("Invalid saved suite membership")
     for relation in artifact.get("relations", []):
         if (relation["source_test"] not in seen or relation["followup_test"] not in seen
-                or relation.get("authority") != "unreviewed_candidate" or relation.get("student_verdict_allowed") is not False):
+                or relation.get("student_verdict_allowed") is not False):
             raise ValueError("Invalid relation observation")
+        if relation.get("authority") == "owner_reviewed_logic_contract":
+            rule = next((rule for rule in package.get("logic_contract", {}).get("relations", [])
+                         if rule["id"] == relation.get("rule_id")), None)
+            base_row = next(r for r in rows if r["id"] == relation["source_test"])
+            follow_row = next(r for r in rows if r["id"] == relation["followup_test"])
+            if rule is None or transform(rule, base_row["case"]) != follow_row["case"] or relation_observation(package, rule, base_row, follow_row) != relation or relation["reference_observation"] != "accepted":
+                raise ValueError("Invalid reviewed relation evidence")
+        elif relation.get("authority") != "unreviewed_candidate":
+            raise ValueError("Unknown relation authority")
+    by_test = {row["id"]: row for row in rows}
+    mutant_ids = {m["id"] for m in artifact["mutants"]}
+    if len(mutant_ids) != len(artifact["mutants"]):
+        raise ValueError("Duplicate mutant identity")
+    for obs in artifact["observations"]:
+        if obs["test_id"] not in by_test or obs["mutant_id"] not in mutant_ids:
+            raise ValueError("Invalid matrix observation identity")
+        if obs["outcome"] == "wrong_answer" and obs.get("reproduced") is True:
+            row = by_test[obs["test_id"]]
+            if judge_output(package, row["case"], obs.get("actual"), row["expected"])["status"] != "rejected":
+                raise ValueError("Confirmed mutation output does not disagree")
+    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS)
+    if artifact.get("suite_selection") != selection or artifact["core"] != selection["core"] or artifact["extended"] != selection["extended"]:
+        raise ValueError("Saved suite selection differs from verified observations")
     for mutant in artifact["mutants"]:
         if mutant["id"] != sha(mutant["source"]):
             raise ValueError("Mutation identity mismatch")
         if mutant["status"] == "KILLED_WRONG_ANSWER":
-            if mutant["witness"] not in artifact["core"] or not any(
+            if mutant["witness"] not in artifact["extended"] or not any(
                 o["test_id"] == mutant["witness"] and o["mutant_id"] == mutant["id"]
                 and o["outcome"] == "wrong_answer" and o.get("reproduced") is True
                 for o in artifact["observations"]):
@@ -689,6 +777,8 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
             if status == "ok":
                 status = {"accepted": "match", "rejected": "wrong_answer",
                           "unavailable": "inconclusive"}[judge_output(package, row["case"], actual.get("stdout"), row["expected"])["status"]]
+            if status == "match" and any(x["status"] == "violated" for x in property_observations(package, row["case"], actual.get("stdout"))):
+                status = "inconclusive"
             if status == "wrong_answer":
                 repeated = session.execute(source, row["stdin"])
                 if repeated.get("status") != "ok" or repeated.get("stdout") != actual.get("stdout"):

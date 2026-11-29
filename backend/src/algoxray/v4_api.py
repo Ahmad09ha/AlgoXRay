@@ -137,6 +137,7 @@ class PreparationStart(BaseModel):
     cases: int = Field(default=40, ge=1, le=500)
     mutants: int = Field(default=6, ge=1, le=32)
     model_steps: int = Field(default=8, ge=1, le=100)
+    matrix_calls: int = Field(default=64, ge=0, le=1000)
     resume_job: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
@@ -147,6 +148,17 @@ class PreparationJobRef(BaseModel):
 
 class PreparationPublish(PreparationJobRef):
     owner_reviewed: bool = False
+
+
+class PreparationKnowledgeReview(PreparationJobRef):
+    owner_reviewed: bool = False
+    eligible_development: bool = False
+    rights_basis: str = Field(min_length=12, max_length=1000)
+
+
+class PreparationKnowledgeRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    evidence_id: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class Observation(BaseModel):
@@ -229,7 +241,7 @@ def router_for(require_loopback,token):
             if "catalog" not in package:
                 raise ValueError("Approve a catalog package before preparation")
             limits = PreparationLimits(wall_seconds=body.wall_seconds, worker_calls=body.worker_calls,
-                                       cases=body.cases, mutants=body.mutants, model_steps=body.model_steps)
+                                       cases=body.cases, mutants=body.mutants, model_steps=body.model_steps, matrix_calls=body.matrix_calls)
             return preparation.start(package, limits, body.seed, resume_job=body.resume_job)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)[:180]) from None
@@ -249,6 +261,36 @@ def router_for(require_loopback,token):
             return preparation.cancel(body.job_id)
         except (ValueError, OSError):
             raise HTTPException(404, "Unknown preparation job") from None
+
+    @router.post("/preparation/knowledge/review")
+    def review_preparation_knowledge(body: PreparationKnowledgeReview, request: Request):
+        guard(request)
+        if not body.owner_reviewed or not body.eligible_development:
+            raise HTTPException(403, "Explicit private development retrieval review required")
+        try:
+            job = preparation.status(body.job_id)
+            if job["status"] != "completed":
+                raise ValueError("Only completed preparation can be reviewed for retrieval")
+            package = catalog.package_for_key(job["package_key"])
+            artifact = preparation.artifact_for(package, job["artifact_key"])
+            key = preparation.knowledge.approve(package, artifact, image=artifact["image_id"],
+                        rights_basis=body.rights_basis, eligible_development=body.eligible_development,
+                        owner_reviewed=body.owner_reviewed)
+            return {"status": "retrieval_approved", "evidence_id": key, "training_approved": False}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)[:180]) from None
+
+    @router.post("/preparation/knowledge/revoke")
+    def revoke_preparation_knowledge(body: PreparationKnowledgeRevoke, request: Request):
+        guard(request)
+        try:
+            with preparation.lock:
+                if preparation.active:
+                    raise ValueError("Cancel or finish the active preparation before withdrawing evidence")
+                identity = preparation.knowledge.revoke(body.evidence_id)
+            return {"status": "retrieval_revoked", "evidence_id": identity}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)[:180]) from None
 
     @router.post("/preparation/publish")
     def prepare_publish(body: PreparationPublish, request: Request):

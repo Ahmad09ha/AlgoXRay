@@ -318,8 +318,24 @@ function showEvidenceLinks(data) {
     "السطر " + lines.get(edge.from) + " ثم " + lines.get(edge.to) + " · " + edge.count + " مرات",
     edge.event_pairs[0]?.[1]
   )));
+  const traceComparison = data.localization?.trace_comparison;
+  const comparisonHost = by("localization-list").parentElement;
+  let comparison = by("trace-comparison-note");
+  if (!comparison) {
+    comparison = document.createElement("p");
+    comparison.id = "trace-comparison-note";
+    comparisonHost.append(comparison);
+  }
+  comparison.hidden = !traceComparison || !["observed_scalar_divergence","observed_path_divergence"].includes(traceComparison.status);
+  comparison.replaceChildren();
+  if (!comparison.hidden) {
+    comparison.textContent = traceComparison.status === "observed_scalar_divergence"
+      ? "اختلاف مرصود في الحالة عند السطر " + traceComparison.student_line + "؛ ليس إثباتاً لموضع السبب. "
+      : "اختلاف مرصود في مسار التنفيذ؛ ليس إثباتاً لموضع السبب. ";
+    if (traceComparison.student_event_id) comparison.append(link("عرض الحدث", traceComparison.student_event_id));
+  }
   const ranking = (data.localization?.ranked ?? []).slice(0, 8);
-  by("suspected-lines").hidden = ranking.length === 0;
+  by("suspected-lines").hidden = ranking.length === 0 && comparison.hidden;
   by("localization-list").replaceChildren(...ranking.map(row => link("السطر " + row.line, row.event_ids[0])));
 }
 

@@ -215,3 +215,158 @@ def test_metamorphic_candidate_uses_independent_reference_outputs():
     assert relation["reference_observation"] == "accepted"
     assert relation["student_verdict_allowed"] is False
     assert relation["source_test"] in result["core"] and relation["followup_test"] in result["core"]
+
+def test_weighted_suite_covers_confirmed_mutants_and_preserves_controls():
+    from algoxray.v4_preparation_suite import select_suite
+    rows = [
+        {"id": "control", "level": "published", "mandatory": True, "stdin": "0\n"},
+        {"id": "early", "level": "varied", "mandatory": False, "stdin": "1\n"},
+        {"id": "old_a", "level": "varied", "mandatory": False, "stdin": "2\n" * 500},
+        {"id": "old_b", "level": "varied", "mandatory": False, "stdin": "3\n" * 500},
+        {"id": "both", "level": "varied", "mandatory": False, "stdin": "4\n"},
+    ]
+    mutants = [{"id": mid, "status": "KILLED_WRONG_ANSWER"} for mid in ("a", "b")]
+    matrix = [{"test_id": t, "mutant_id": m, "outcome": "wrong_answer", "reproduced": True}
+              for t, m in [("old_a", "a"), ("old_b", "b"), ("both", "a"), ("both", "b")]]
+    matrix.append({"test_id": "control", "mutant_id": "a", "outcome": "wrong_answer", "reproduced": False})
+    result = select_suite(rows, mutants, matrix, [], ("published", "varied"))
+    assert result["core"] == ["control", "early", "both"]
+    assert result["extended"] == [row["id"] for row in rows]
+    assert result["confirmed_mutants"] == result["covered_confirmed_mutants"] == 2
+    assert result["unknown_pairs"] == 6
+    assert result["core_input_bytes"] < result["extended_input_bytes"]
+
+
+def test_matrix_expansion_budget_and_tampering(package):
+    from algoxray.v4_preparation import validate_artifact
+    worker, _ = worker_for(package)
+    artifact = prepare(package, limits=limits(matrix_calls=60), run=worker, image=IMAGE, provider=Planner())
+    q = artifact["quality"]
+    assert artifact["status"] == "completed"
+    assert 0 < q["matrix_extra_calls"] <= 60
+    assert q["resolved_pairs"] > q["confirmed_wrong_answer_mutants"]
+    assert q["resolved_pairs"] <= q["possible_pairs"]
+    assert q["known_mutants_preserved"] == q["confirmed_wrong_answer_mutants"]
+    validate_artifact(package, artifact, IMAGE)
+    edited = copy.deepcopy(artifact)
+    edited["suite_selection"]["unknown_pairs"] += 1
+    with pytest.raises(ValueError, match="selection"):
+        validate_artifact(package, edited, IMAGE)
+    edited = copy.deepcopy(artifact)
+    observation = next(o for o in edited["observations"] if o.get("reproduced"))
+    observation["actual"] = next(r["expected"] for r in edited["tests"] if r["id"] == observation["test_id"])
+    with pytest.raises(ValueError, match="does not disagree"):
+        validate_artifact(package, edited, IMAGE)
+    small = prepare(package, limits=limits(matrix_calls=1), run=worker, image=IMAGE, provider=Planner())
+    assert small["status"] == "completed"
+    assert small["quality"]["matrix_extra_calls"] == 0
+    assert small["quality"]["matrix_stop"] == "matrix_worker_budget"
+
+
+def test_reviewed_knowledge_retrieves_only_other_group_and_withdraws(package, tmp_path):
+    from algoxray.v4_preparation_knowledge import KnowledgeStore
+    worker, _ = worker_for(package)
+    artifact = prepare(package, limits=limits(), run=worker, image=IMAGE, provider=Planner())
+    store = KnowledgeStore(tmp_path / "knowledge")
+    other = copy.deepcopy(package)
+    other["manifest"]["id"] = "different_dev_group"
+    other["catalog"]["url"] = ""
+    assert store.retrieve(other)["reviewed_observations"] == []
+    with pytest.raises(ValueError, match="Explicit"):
+        store.approve(package, artifact, image=IMAGE, owner_reviewed=False, eligible_development=True,
+                      rights_basis="Private original authored fixture; development only")
+    reason = "Original authored fixture; private development use only"
+    evidence_id = store.approve(package, artifact, image=IMAGE, owner_reviewed=True, eligible_development=True, rights_basis=reason)
+    assert store.approve(package, artifact, image=IMAGE, owner_reviewed=True, eligible_development=True, rights_basis=reason) == evidence_id
+    assert store.retrieve(package)["reviewed_observations"] == []
+    retrieved = store.retrieve(other)["reviewed_observations"]
+    assert [row["evidence_id"] for row in retrieved] == [evidence_id]
+    assert reason not in json.dumps(retrieved) and package["reference"] not in json.dumps(retrieved)
+    class Recording(Planner):
+        def __init__(self):
+            self.context = None
+        def propose(self, task, data, schema):
+            if task == "preparation_plan":
+                self.context = data["retrieved_knowledge"]
+            return super().propose(task, data, schema)
+    other_worker, _ = worker_for(other)
+    model = Recording()
+    result = prepare(other, limits=limits(), run=other_worker, image=IMAGE, provider=model, knowledge_context=store.retrieve(other))
+    assert result["quality"]["knowledge_records"] == 1
+    assert model.context["reviewed_observations"][0]["evidence_id"] == evidence_id
+    assert result["decisions"][0]["knowledge_ids"] == [evidence_id]
+    store.revoke(evidence_id)
+    assert store.retrieve(other)["reviewed_observations"] == []
+    with pytest.raises(ValueError, match="revoked"):
+        store.approve(package, artifact, image=IMAGE, owner_reviewed=True, eligible_development=True, rights_basis=reason)
+
+
+def sort_contract_package():
+    return {
+        "manifest": {"id": "dev_sort_contract", "title": "Development sorting contract",
+                     "statement": "Sort n integers in ascending order, preserving multiplicities.",
+                     "fields": [{"name": "n", "kind": "int", "min": 1, "max": 8},
+                                {"name": "a", "kind": "ints", "min": -10, "max": 10, "length_from": "n"}],
+                     "lines": [["n"], ["a"]], "output": "tokens"},
+        "reference": "n=int(input())\na=list(map(int,input().split()))\nprint(*sorted(a))\n",
+        "controls": [{"case": {"n": 3, "a": [3, -2, 1]}, "expected": "-2 1 3", "origin": "independent_calculation"},
+                     {"case": {"n": 2, "a": [1, 1]}, "expected": "1 1", "origin": "independent_calculation"}],
+        "catalog": {"version": 1, "url": "", "reference_language": "python", "reference_origin": "Original development test fixture",
+                    "trust_basis": "development_reference", "visualization": "execution"},
+        "test_plan": {"version": 1, "patterns": {"a": ["duplicate", "ascending", "descending"]}},
+        "logic_contract": {"version": 1, "source_basis": "Original task definition reviewed for development.",
+                           "properties": [{"id": "sort", "kind": "sorted_integer_multiset", "field": "a"}],
+                           "relations": [{"id": "reverse", "kind": "reverse_list_same_output", "field": "a"},
+                                         {"id": "scale", "kind": "scale_list_integer_output", "field": "a", "factor": 2}]}
+    }
+
+
+def test_reviewed_logic_properties_and_relations_are_verified():
+    from algoxray.v4_preparation import validate_artifact
+    from algoxray.v4_contracts import validate_package
+    from algoxray.v4_preparation_properties import property_observations
+    package = sort_contract_package()
+    validate_package(package)
+    class Model:
+        model = "test-double"
+        def propose(self, task, data, schema):
+            return {"tool": "targeted_case", "target": "general", "reason": "Duplicates", "case": {"n": 3, "a": [2, 2, -1]}}
+    def worker(source, stdin, **kwargs):
+        values = list(map(int, stdin.split()))[1:]
+        actual = sorted(values) if source == package["reference"] else values
+        return {"status": "ok", "stdout": " ".join(map(str, actual)), "events": [],
+                "image_id": kwargs.get("image", IMAGE), "cleanup_confirmed": True,
+                "source_sha256": sha(source), "input_sha256": sha(stdin)}
+    result = prepare(package, provider=Model(), limits=limits(worker_calls=180), run=worker, image=IMAGE)
+    assert result["status"] == "completed", result["stop_reason"]
+    assert result["quality"]["reviewed_property_observations"] == len(result["tests"])
+    assert result["quality"]["reviewed_relation_observations"] >= 2
+    assert all(r["authority"] == "owner_reviewed_logic_contract" for r in result["relations"])
+    assert all(r["reference_observation"] == "accepted" for r in result["relations"])
+    assert all(not r["student_verdict_allowed"] for r in result["relations"])
+    validate_artifact(package, result, IMAGE)
+    assert property_observations(package, {"n": 3, "a": [2,2,-1]}, "-1 2")[0]["status"] == "violated"
+    bad = copy.deepcopy(package)
+    bad["controls"][0]["expected"] = "3 -2 1"
+    with pytest.raises(ValueError, match="Control violates"):
+        validate_package(bad)
+    def broken_reference(source, stdin, **kwargs):
+        result = worker(source, stdin, **kwargs)
+        if stdin.split()[0] == "1":
+            result["stdout"] = "999"
+        return result
+    partial = prepare(package, provider=Model(), limits=limits(), run=broken_reference, image=IMAGE)
+    assert partial["status"] == "partial" and partial["stop_reason"] == "oracle_unavailable"
+
+def test_trace_alignment_observes_only_compatible_complete_traces():
+    from algoxray.v4_trace_comparison import compare_traces
+    def event(event_id, line, x):
+        return {"kind": "line", "line": line, "event_id": event_id, "frame_id": "frame", "function": "<module>", "locals": x}
+    student = {"trace_status": "complete", "events": [event("s1", 1, {}), event("s2", 2, {"x": 2})]}
+    reference = {"trace_status": "complete", "events": [event("r1", 1, {}), event("r2", 2, {"x": 1})]}
+    result = compare_traces("x=2\nprint(x)\n", "x=1\nprint(x)\n", student, reference)
+    assert result["status"] == "observed_scalar_divergence"
+    assert result["student_event_id"] == "s2" and result["shared_variables"] == ["x"]
+    assert result["causal_verified"] is False and "r2" not in json.dumps(result)
+    assert compare_traces("x=2\nprint(x)\n", "print(1)\n", student, reference)["status"] == "incomparable"
+    assert compare_traces("x=2\nprint(x)\n", "x=1\nprint(x)\n", student, {**reference, "trace_status": "truncated"})["status"] == "incomparable"

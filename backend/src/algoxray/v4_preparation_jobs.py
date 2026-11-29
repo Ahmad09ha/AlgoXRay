@@ -11,6 +11,7 @@ from .v4_contracts import digest
 from .v4_preparation import PreparationStore, prepare, validate_artifact
 from .v4_provider import OllamaProvider
 from .v4_isolation import configured_image
+from .v4_preparation_knowledge import KnowledgeStore
 
 
 def atomic_json(path, value):
@@ -29,6 +30,7 @@ class PreparationJobs:
     def __init__(self, root, *, runner=prepare, provider_factory=OllamaProvider, image_factory=configured_image):
         self.root = Path(root)
         self.store = PreparationStore(self.root / "artifacts")
+        self.knowledge = KnowledgeStore(self.root / "knowledge")
         self.runner = runner
         self.provider_factory = provider_factory
         self.image_factory = image_factory
@@ -95,13 +97,13 @@ class PreparationJobs:
                     atomic_json(self._path(job_id), row)
                 artifact = self.runner(copy.deepcopy(package), limits=limits, seed=seed, image=image,
                                        provider=self.provider_factory(), cancel=cancel, resume=prior,
-                                       checkpoint=progress)
+                                       checkpoint=progress, knowledge_context=self.knowledge.retrieve(package))
                 artifact_key = self.store.save(artifact)
                 progress(artifact)
                 with self.lock:
                     row.update(status=artifact["status"], stop_reason=artifact["stop_reason"],
                                artifact_key=artifact_key,
-                               resumable=artifact["stop_reason"] not in ("oracle_unavailable", "reference_not_stable", "environment_changed"))
+                               resumable=artifact["stop_reason"] not in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"))
                     atomic_json(self._path(job_id), row)
             except Exception as exc:
                 with self.lock:

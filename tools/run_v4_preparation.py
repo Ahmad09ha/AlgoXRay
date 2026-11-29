@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--cases", type=int, default=40)
     parser.add_argument("--mutants", type=int, default=6)
     parser.add_argument("--model-steps", type=int, default=8)
+    parser.add_argument("--matrix-calls", type=int, default=64)
     commands = parser.add_subparsers(dest="operation", required=True)
     start = commands.add_parser("prepare")
     start.add_argument("--seed", type=int, default=2026)
@@ -32,7 +33,7 @@ def main():
     package = json.loads(args.package.read_text(encoding="utf-8"))
     store = PreparationStore(args.store)
     limits = PreparationLimits(wall_seconds=args.seconds, worker_calls=args.worker_calls,
-                               cases=args.cases, mutants=args.mutants, model_steps=args.model_steps)
+                               cases=args.cases, mutants=args.mutants, model_steps=args.model_steps, matrix_calls=args.matrix_calls)
     if args.operation == "prepare":
         result = prepare(package, provider=OllamaProvider(), seed=args.seed, limits=limits, image=args.image)
         key = store.save(result)

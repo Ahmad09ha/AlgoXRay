@@ -244,7 +244,7 @@ def parse_stdin(manifest, stdin):
     return validate_case(manifest, case)
 
 def validate_package(p):
-    if type(p) is not dict or not {"manifest","reference","controls"}<=set(p)<={"manifest","reference","controls","reference_alt","provenance","intake","checker","catalog","test_plan"}: raise ValueError("Expected manifest,reference,controls")
+    if type(p) is not dict or not {"manifest","reference","controls"}<=set(p)<={"manifest","reference","controls","reference_alt","provenance","intake","checker","catalog","test_plan","logic_contract"}: raise ValueError("Expected manifest,reference,controls")
     m=validate_manifest(p["manifest"])
     if "checker" in p:
         from .v4_checker import validate_checker,semantic_answer
@@ -258,6 +258,9 @@ def validate_package(p):
     if "test_plan" in p:
         from .v4_test_plan import validate_test_plan
         validate_test_plan(p)
+    if "logic_contract" in p:
+        from .v4_preparation_properties import validate_contract, property_observations
+        validate_contract(p)
     min_controls = 1 if catalog else 2
     if type(p["controls"]) is not list or not min_controls <= len(p["controls"]) <= 8:
         raise ValueError(f"Supply {min_controls}–8 independently known controls")
@@ -272,6 +275,8 @@ def validate_package(p):
             numeric_output(m, c["expected"])
         if "checker" in p and semantic_answer(m,p["checker"],c["case"],c["expected"])["status"]!="accepted":
             raise ValueError("Control violates semantic checker")
+        if "logic_contract" in p and any(x["status"] != "satisfied" for x in property_observations(p,c["case"],c["expected"])):
+            raise ValueError("Control violates reviewed logic property")
     if len({digest(c["case"]) for c in p["controls"]})!=len(p["controls"]): raise ValueError("Duplicate controls")
     if "intake" in p:
         from .v4_intake import validate_intake

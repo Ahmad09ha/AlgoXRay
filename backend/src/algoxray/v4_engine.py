@@ -24,6 +24,11 @@ def oracle(p,stdin,run,trace_limit=0,*,case=None):
         if judgment["status"]!="accepted":
             return {"status":"oracle_disagreement","primary":first,"judgment":judgment}
         first={**first,"judgment":judgment}
+    if "logic_contract" in p:
+        from .v4_preparation_properties import property_observations
+        checks = property_observations(p, case, first.get("stdout"))
+        if any(x["status"] != "satisfied" for x in checks):
+            return {"status": "oracle_disagreement", "detail": "reviewed_property_conflict", "properties": checks}
     for c in p["controls"]:
         if serialize(p["manifest"],c["case"])==stdin and judge_output(p,c["case"],first.get("stdout"),c["expected"])["status"]!="accepted":
             return {"status":"oracle_disagreement","primary":first,"known_expected":c["expected"]}
@@ -32,6 +37,8 @@ def oracle(p,stdin,run,trace_limit=0,*,case=None):
     if second["status"]=="cancelled":return second
     if second["status"]!="ok" or judge_output(p,case,second.get("stdout"),first.get("stdout"))["status"]!="accepted":
         return {"status":"oracle_disagreement","primary":first,"alternative":second}
+    if "logic_contract" in p and any(x["status"] != "satisfied" for x in property_observations(p, case, second.get("stdout"))):
+        return {"status": "oracle_disagreement", "detail": "alternative_reviewed_property_conflict"}
     return {**first,"alternative_agreed":True}
 
 def review(p,run=execute_stdio):
@@ -141,6 +148,13 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         elif status=="ok":
             judgment=judge_output(p,c,actual.get("stdout"),ref.get("stdout"))
             kind={"accepted":"match","rejected":"wrong_answer","unavailable":"oracle_unavailable"}[judgment["status"]]
+            if "logic_contract" in p:
+                from .v4_preparation_properties import property_observations
+                checks = property_observations(p, c, actual.get("stdout"))
+                judgment = {**judgment, "reviewed_properties": checks}
+                if kind == "match" and any(x["status"] == "violated" for x in checks):
+                    judgment.update(status="unavailable", reason="reviewed_property_conflict")
+                    kind = "oracle_unavailable"
         elif status=="exception": kind="exception"
         else: kind="inconclusive"
         return {"kind":kind,"case":c,"stdin":stdin,"student":actual,"reference":ref,"judgment":judgment}
@@ -159,8 +173,11 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             search.update(prepared_artifact_sha256=digest(prepared), prepared_suite="extended",
                           prepared_planned=len(prepared["extended"]), generated_budget=0,
                           saved_generated=len(prepared["tests"]) - len(p["controls"]))
+            prepared_rows = {r["id"]: r for r in prepared["tests"]}
+            core_ids = set(prepared["core"])
+            ordered_ids = prepared["core"] + [key for key in prepared["extended"] if key not in core_ids]
             proposals = ({"case": r["case"], "level": r["level"], "origin": "reference_derived",
-                          "strategy": "prepared_saved", "prepared_test_id": r["id"]} for r in prepared["tests"])
+                          "strategy": "prepared_saved", "prepared_test_id": r["id"]} for r in (prepared_rows[key] for key in ordered_ids))
         else:
             proposals = plan(p, seed, count, generator)
         cases = ((row["case"], row) for row, _ in unique_proposals(m, proposals, search))
@@ -358,6 +375,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     reference_graph["branches"]=observed_branches(p["reference"],witness["reference"],cfg=reference_graph["static_cfg"])
     from .v4_localization import localize
     localization=localize(source,witness,student_graph,ranking)
+    from .v4_trace_comparison import compare_traces
+    localization["trace_comparison"] = compare_traces(source, p["reference"], witness["student"], witness["reference"])
 
     ledger.partial.update(student_graph=student_graph,reference_graph=reference_graph,evidence_localization=localization)
     if provider is not None:
