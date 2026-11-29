@@ -384,3 +384,53 @@ def test_correlated_unique_lengths_not_independent_worst_case():
     permutation=copy.deepcopy(m);permutation["fields"].pop(1);permutation["fields"][1]["length_from"]="n";permutation["lines"]=[["n"],["a"]];permutation.pop("relations")
     validate_manifest(permutation)
     for x in generate(permutation,2026,20):assert sorted(x["a"])==list(range(1,x["n"]+1))
+
+
+def test_scaled_list_and_excluded_repeated_token_domains():
+    from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
+    from algoxray.v4_guidance import hypothesis_cases
+    from algoxray.v4_test_plan import construct
+    from algoxray.v4_preparation_quality import extent_matches
+    from algoxray.v4_preparation_structured import word_boundary_cases
+    from algoxray.v4_contracts import word_value
+    import random
+    m={"id":"scaled","title":"Scaled list","statement":"Scaled bound","schema_version":2,"output":"tokens",
+       "fields":[{"name":"n","kind":"int","min":1,"max":1000},{"name":"h","kind":"int","min":1,"max":1000},
+                 {"name":"a","kind":"ints","min":1,"max":2000,"length_from":"n","max_from":"h","max_from_factor":2}],
+       "lines":[["n","h"],["a"]]}
+    validate_manifest(m)
+    c=parse_stdin(m,"3 5\n5 6 10")
+    for x in [*generate(m,7,20),*hypothesis_cases(m,4,8),*smaller(m,c),
+              *[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")]]:
+        assert len(x["a"])==x["n"] and all(1<=v<=2*x["h"] for v in x["a"])
+        assert parse_stdin(m,serialize(m,x))==x
+    assert construct(m,4,"maximum")["a"]==[2000]*1000
+    for bad in ("2 3\n1 7","1 1\n3","0 5"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for factor in (0,-1,1.5,True,17):
+        invalid=copy.deepcopy(m);invalid["fields"][2]["max_from_factor"]=factor
+        with pytest.raises(ValueError):validate_manifest(invalid)
+    invalid=copy.deepcopy(m);invalid["fields"][2].pop("max_from")
+    with pytest.raises(ValueError):validate_manifest(invalid)
+    text='Input\nThe input consists of a single non-empty string, consisting only of uppercase English letters, the string\'s length doesn\'t exceed 200 characters. It is guaranteed that before Vasya remixed the song, no word contained substring "WUB" in it; Vasya didn\'t change the word order. It is also guaranteed that initially the song had at least one word.\nOutput\nPrint original words.\nExamples\nInput\nAWUBB\nOutput\nA B'
+    ir=source_candidate(text);assert ir
+    d=compile_ir(text,ir);assert d["compiler"]["status"]=="draft_validated"
+    m=d["manifest"];f=m["fields"][0]
+    assert f["exclude_repeated_token"]=="WUB"
+    c=parse_stdin(m,"AWUBWUBB")
+    cases=[*generate(m,7,30),*hypothesis_cases(m,4,8),*smaller(m,c),
+        *[construct(m,4,l) for l in ("minimum","maximum","near_limits","middle","varied")]]
+    cases.extend(x["case"] for x in word_boundary_cases({"manifest":m,"reference":"s=input()\nprint(s.replace('WUB',' '))\n"},2026))
+    for x in cases:
+        assert 1<=len(x["s"])<=200 and x["s"].replace("WUB","")
+        assert parse_stdin(m,serialize(m,x))==x
+    for bad in ("WUB","WUBWUB","WUB"*66,"abc"):
+        with pytest.raises(ValueError):parse_stdin(m,bad)
+    for side in ("minimum","maximum"):assert extent_matches(m,construct(m,5,side),side)
+    # Repair the exact excluded pattern, not arbitrary model input.
+    from algoxray.v4_domain_shapes import repair_word
+    assert repair_word(f,"WUBWUB").replace("WUB","")
+    assert repair_word(f,"WUBWA")=="WUBWA"
+    for token in ("","wub",1,"W"*17):
+        bad=copy.deepcopy(m);bad["fields"][0]["exclude_repeated_token"]=token
+        with pytest.raises(ValueError):validate_manifest(bad)

@@ -196,7 +196,10 @@ def run_case(path,out,image):
             "test_plan":{"version":1,"patterns":{}}})
         validate_package(pkg)
         step("grammar_validated",grammar={"generated":17,"negative":len(INVALID[id]),"controls":len(controls),"independent_source_checks":True})
-        limits=PreparationLimits(wall_seconds=160,worker_calls=36,cases=8,mutants=2,model_steps=1,matrix_calls=28)
+        limits=(PreparationLimits(wall_seconds=240,worker_calls=80,cases=12,mutants=3,model_steps=3,matrix_calls=56)
+                if os.environ.get("ALGOXRAY_CORPUS_RETRY_BUDGET")=="1" else
+                PreparationLimits(wall_seconds=160,worker_calls=36,cases=8,mutants=2,model_steps=1,matrix_calls=28))
+        r["preparation_budget"]={"wall_seconds":limits.wall_seconds,"worker_calls":limits.worker_calls,"cases":limits.cases,"mutants":limits.mutants,"model_steps":limits.model_steps,"matrix_calls":limits.matrix_calls}
         step("preparing")
         a=prepare(pkg,limits=limits,image=image,provider=SerialModel())
         validate_artifact(pkg,a,image,allow_partial=True)
@@ -259,7 +262,9 @@ def main():
     p.add_argument("--image",required=True)
     p.add_argument("--parallel",type=int,default=2)
     p.add_argument("--only",nargs="*")
+    p.add_argument("--retry-budget",action="store_true",help="Use a larger bounded preparation budget; report separately from the default smoke.")
     args=p.parse_args();os.environ["ALGOXRAY_V4_IMAGE"]=args.image
+    os.environ["ALGOXRAY_CORPUS_RETRY_BUDGET"]="1" if args.retry_budget else "0"
     args.output.mkdir(parents=True,exist_ok=True)
     paths=[x for x in args.sources.glob("*.json") if x.stem in set(DATA)|UNSUPPORTED and (not args.only or x.stem in args.only)]
     paths.sort(key=lambda p:(p.stem!="158A",p.stem not in UNSUPPORTED,p.stem))

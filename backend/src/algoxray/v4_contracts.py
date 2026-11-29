@@ -25,7 +25,8 @@ def word_value(field,rng,size=None,index=None):
         chars=[rng.choice(field["alphabet"]) for _ in range(size)]
         for pos,group in zip(rng.sample(range(size),len(groups)),groups):chars[pos]=rng.choice(group)
         return "".join(chars)
-    return "".join(rng.choice(field["alphabet"]) for _ in range(size))
+    from .v4_domain_shapes import repair_word
+    return repair_word(field,"".join(rng.choice(field["alphabet"]) for _ in range(size)))
 
 def validate_word(f,base,word_limit=100):
     if type(f.get("min")) is not int or type(f.get("max")) is not int or not 0<=f["min"]<=f["max"]<=word_limit:

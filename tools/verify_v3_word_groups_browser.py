@@ -18,6 +18,8 @@ from verify_browser import available_browser
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCES={
+    "208A":"s=input()\nprint(' '.join(w for w in s.split('WUB') if w))\n",
+    "677A":"n,h=map(int,input().split())\na=list(map(int,input().split()))\nprint(n+sum(x>h for x in a))\n",
     "96A":"s=input().strip()\nprint('YES' if '0'*7 in s or '1'*7 in s else 'NO')\n",
     "281A":"s=input()\nprint(s[0].upper()+s[1:])\n"
 }
@@ -32,6 +34,12 @@ def main():
     if problem=="96A":
         field,key,value="s","required_groups",["0","1"]
         stdin="0"*99+"1";expected="YES";bad="0000000"
+    elif problem=="208A":
+        field,key,value="s","exclude_repeated_token","WUB"
+        stdin="WUB"*66+"AB";expected="AB";bad="WUBWUB"
+    elif problem=="677A":
+        field,key,value="a","max_from_factor",2
+        stdin="1000 1000\n"+" ".join(["2000"]*1000);expected="2000";bad="2 3\n1 7"
     else:
         field,key,value="s","max",1000
         stdin="a"+"B"*999;expected="A"+"B"*999;bad="a"*1001
@@ -75,9 +83,9 @@ def main():
                 (out/"draft.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
                 assert response.status==200,data
                 assert data["compiler"]["status"]=="draft_validated",data
-                assert data["manifest"]["fields"][0][key]==value
+                assert next(f for f in data["manifest"]["fields"] if f["name"]==field)[key]==value
                 assert data["constraint_review"]["uncited_attributes"]==[]
-                page.wait_for_function("()=>!busy && JSON.parse(document.getElementById('package').value).manifest.fields.length===1",timeout=15000)
+                page.wait_for_function("()=>!busy && JSON.parse(document.getElementById('package').value).manifest.fields.length==="+str(3 if problem=="677A" else 1),timeout=15000)
                 page.locator("#ux-author-step-1").click()
                 ref=page.locator("#ux-reference-source")
                 expect(ref).to_be_visible()

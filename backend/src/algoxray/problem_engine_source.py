@@ -330,3 +330,27 @@ def correlated_lists_candidate(statement,base):
             *[{"field":a.lower(),"attribute":x,"quote":quote} for x in ("min","max")],
             {"field":a.lower(),"attribute":"length_from","quote":nquote}]
     return None
+
+
+def scaled_and_token_candidate(statement,base):
+    section=input_section(statement)
+    dub=re.fullmatch(r'The input consists of a single (non-empty string), consisting only of (uppercase English letters), the string\'s length doesn\'t exceed (\d+) characters\. It is guaranteed that before Vasya remixed the song, no word contained substring "WUB" in it; Vasya didn\'t change the word order\. (It is also guaranteed that initially the song had at least one word\.)',section)
+    if dub:
+        lo,abc,hi,guard=dub.groups()
+        f={"name":"s","kind":"word","min":1,"max":int(hi),"alphabet":string.ascii_uppercase,"exclude_repeated_token":"WUB"}
+        return {**base,"fields":[f],"lines":[["s"]]},[{"field":"s","attribute":k,"quote":v} for k,v in (("min",lo),("max",hi),("alphabet",abc),("exclude_repeated_token",guard))]
+    fence=re.fullmatch(r"The first line of the input contains two integers ("+_ID+r") and ("+_ID+r") \(([^()]+),\s*([^()]+)\)\s*[\u2014\u2013-]\s*the number of friends and the height of the fence, respectively\.\s+The second line contains \1 integers ([A-Za-z])i \(([^()]+)\), the i-th of them is equal to the height of the i-th person\.",section)
+    if fence:
+        n,h,nq,hq,a,aq=fence.groups()
+        one=chain_fields(nq,[n]);two=chain_fields(hq,[h])
+        scaled=re.fullmatch(r"1\s*(?:<=|\u2264)\s*"+re.escape(a)+r"i\s*(?:<=|\u2264)\s*(\d+)\s*"+re.escape(h),aq)
+        if not one or not two or not scaled:return None
+        factor=int(scaled[1])
+        if not 1<=factor<=16:return None
+        nf,hf=one[0][0],two[0][0]
+        f={"name":a.lower(),"kind":"ints","min":1,"max":factor*hf["max"],"length_from":nf["name"],"max_from":hf["name"],"max_from_factor":factor}
+        return {**base,"fields":[nf,hf,f],"lines":[[nf["name"],hf["name"]],[f["name"]]]},[
+            *[{"field":x["name"],"attribute":k,"quote":q} for x,q in ((nf,nq),(hf,hq)) for k in ("min","max")],
+            *[{"field":f["name"],"attribute":k,"quote":aq} for k in ("min","max","max_from_factor")],
+            {"field":f["name"],"attribute":"length_from","quote":n+" integers"}]
+    return None
