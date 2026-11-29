@@ -1,6 +1,7 @@
 ﻿import pytest
 
-from algoxray.problem_engine_v3 import CompileError, INSTRUCTIONS, canonical_ir, compile_ir, infer_layout, layout_hints
+from algoxray.problem_engine_v3 import (CompileError, INSTRUCTIONS, canonical_ir, compile_ir, infer_layout, layout_hints,
+                                        quoted_field_bounds, structural_repair)
 from algoxray.v4_contracts import validate_manifest
 from algoxray.v4_draft_review import element_bound_hints, quote_in_source
 
@@ -33,6 +34,9 @@ def test_only_verbatim_instruction_echoes_are_removed():
     genuine = "The statement guarantees a connected graph, which is not expressible."
     fixed, notes = canonical_ir(ir(unresolved=[echo, genuine, "tokens"]))
     assert fixed["unresolved"] == [genuine, "tokens"] and len(notes) == 1
+    parrot = "The problem statement does not provide any constraints or guarantees between fields of one input body."
+    fixed, _ = canonical_ir(ir(unresolved=[parrot, "The maximum length of the string is not stated."]))
+    assert fixed["unresolved"] == ["The maximum length of the string is not stated."]
 
 
 def test_declared_guarantee_reaches_the_manifest_and_requires_review():
@@ -101,3 +105,49 @@ def test_quotations_of_undeclared_attributes_are_removed_and_recorded():
     fixed, notes = canonical_ir(ir(evidence=EVIDENCE + [{"field": "a", "attribute": "unique", "quote": "n integers"},
                                                         {"field": "zz", "attribute": "min", "quote": "3"}]))
     assert fixed["evidence"] == EVIDENCE and any("2 quotation" in x for x in notes)
+
+
+def test_cited_inequalities_naming_an_earlier_field_become_exact_bounds():
+    m = {"fields": [{"name": "n", "kind": "int", "min": 1, "max": 1000}, {"name": "l", "kind": "int", "min": 1, "max": 10**9},
+                    {"name": "k", "kind": "int", "min": 1, "max": 10**9},
+                    {"name": "a", "kind": "ints", "min": 0, "max": 10**9, "length_from": "n"}]}
+    evidence = [{"field": "a", "attribute": "max", "quote": "0 ≤ ai ≤ l"},
+                {"field": "a", "attribute": "min", "quote": "0 ≤ ai ≤ l"},
+                {"field": "k", "attribute": "max", "quote": "1 <= k <= n"},
+                {"field": "n", "attribute": "max", "quote": "0 < n < l"}]
+    notes = quoted_field_bounds(m, evidence)
+    a = m["fields"][3]; k = m["fields"][2]
+    assert a["max_from"] == "l" and a["max"] == 10**9 and "min_from" not in a
+    assert m["relations"] == [{"left": "n", "right": "k", "op": "ge"}] and k["max"] == 1000
+    assert len(notes) == 2
+
+
+BASE = {"schema_version": 2, "id": "t", "title": "t", "statement": "s", "output": "tokens"}
+
+
+def test_samples_decide_repeat_structure():
+    m = validate_manifest({**BASE, "fields": [{"name": "n", "kind": "int", "min": 1, "max": 100},
+        {"name": "x", "kind": "int", "min": -100, "max": 100}, {"name": "y", "kind": "int", "min": -100, "max": 100}],
+        "lines": [["n"], ["x", "y"]]})
+    intake = {"samples": [{"stdin": "3\n1 2\n3 4\n-5 6", "stdout": "NO"}, {"stdin": "1\n0 0", "stdout": "YES"}]}
+    fixed, evidence, note = structural_repair(m, intake, [{"field": "n", "attribute": "min", "quote": "1 ≤ n ≤ 100"}])
+    assert fixed["repeat"] == {"min": 1, "max": 100} and [f["name"] for f in fixed["fields"]] == ["x", "y"]
+    assert evidence == [] and "repeat" in note
+
+
+def test_samples_falsify_a_wrong_element_reference_and_fix_a_cited_length():
+    m = validate_manifest({**BASE, "fields": [{"name": "n", "kind": "int", "min": 3, "max": 100},
+        {"name": "a", "kind": "ints", "min": 1, "max": 100, "length": 1, "min_from": "n"}], "lines": [["n"], ["a"]]})
+    intake = {"samples": [{"stdin": "5\n2 4 7 8 10", "stdout": "3"}, {"stdin": "4\n1 2 1 1", "stdout": "2"}]}
+    evidence = [{"field": "a", "attribute": "length", "quote": "n space-separated natural numbers"}]
+    fixed, _, note = structural_repair(m, intake, evidence)
+    a = fixed["fields"][1]
+    assert a["length_from"] == "n" and "length" not in a and "min_from" not in a and a["min"] == 1 and a["max"] == 100
+    assert "length_from n" in note and "min_from n removed" in note
+
+
+def test_structural_repair_refuses_uncited_or_ambiguous_changes():
+    m = validate_manifest({**BASE, "fields": [{"name": "n", "kind": "int", "min": 3, "max": 100},
+        {"name": "a", "kind": "ints", "min": 1, "max": 100, "length": 1}], "lines": [["n"], ["a"]]})
+    intake = {"samples": [{"stdin": "5\n2 4 7 8 10", "stdout": "3"}]}
+    assert structural_repair(m, intake, [{"field": "a", "attribute": "length", "quote": "some numbers"}]) is None

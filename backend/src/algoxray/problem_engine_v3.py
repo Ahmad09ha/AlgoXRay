@@ -156,6 +156,12 @@ def compile_ir(statement,ir,intake=None):
         exact=r["quote"] in statement and repeat_evidence(r["quote"],r)
         if not exact:pending.append("Unverified repeat count bounds: cite the exact source inequality.")
     if "relations" in ir:manifest["relations"]=deepcopy(ir["relations"])
+    for note in quoted_field_bounds(manifest,ir.get("evidence",[])):
+        canonical_notes.append(note)
+        pending.append("Manual semantic review: "+note)
+    for note in unsupported_element_refs(manifest,ir.get("evidence",[])):
+        canonical_notes.append(note)
+        pending.append("Manual semantic review: "+note)
     if ir.get("constraints"):
         items=ir["constraints"]
         if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
@@ -175,8 +181,14 @@ def compile_ir(statement,ir,intake=None):
         capacity=("unique list length exceeds available values" not in error.lower()
                   and any(x in error.lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length","invalid matrix dimension","invalid dependent dimension","invalid word length bounds","invalid integer bounds")))
         raise CompileError("execution_capacity_or_domain" if capacity else "invalid_contract",error) from None
+    evidence=ir["evidence"]
+    if intake and sample_issues(manifest,intake):
+        repaired=structural_repair(manifest,intake,evidence)
+        if repaired is not None:
+            manifest,evidence,note=repaired
+            canonical_notes.append(note);pending.append("Manual semantic review: "+note)
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
-    try:review=review_draft(statement,manifest,ir["evidence"],pending)
+    try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
     issues=sample_issues(manifest,intake)
     if issues:
@@ -209,6 +221,119 @@ def compile_ir(statement,ir,intake=None):
                         "canonicalization":canonical_notes}}
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
+
+def _names(quote,name):
+    from .v4_draft_review import notation
+    return re.search(r"(?<![A-Za-z0-9_])"+re.escape(name)+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
+
+def unsupported_element_refs(manifest,evidence):
+    """Drop min_from/max_from when the cited bound is a literal that never names the field."""
+    from .v4_draft_review import literal_numbers
+    notes=[]
+    for f in manifest["fields"]:
+        for attr in ("min","max"):
+            parent=f.get(attr+"_from")
+            if f["kind"]!="ints" or type(parent) is not str or "max_from_factor" in f:continue
+            quotes=[e["quote"] for e in evidence if type(e) is dict and e.get("field")==f["name"] and e.get("attribute")==attr and type(e.get("quote")) is str]
+            if quotes and all(str(f[attr]) in literal_numbers(q) and not _names(q,parent) for q in quotes):
+                f.pop(attr+"_from")
+                notes.append("%s.%s_from %s removed: the cited bound is the literal %s"%(f["name"],attr,parent,f[attr]))
+    return notes
+
+def _structural_edits(manifest,intake,evidence):
+    """Candidate structural edits; each returns (manifest, evidence) or None."""
+    samples=intake.get("samples") or [];fields=manifest["fields"];first=fields[0];order=[f["name"] for f in fields];edits=[]
+    if "repeat" not in manifest and first["kind"]=="int" and manifest["lines"][0]==[first["name"]] and first["min"]>=1 and len(fields)>1:
+        shapes=set()
+        for s in samples:
+            rows=_sample_lines(s["stdin"]);head=rows[0].split()
+            if len(head)!=1 or not re.fullmatch(r"\d+",head[0]) or int(head[0])<1 or (len(rows)-1)%int(head[0]):shapes=None;break
+            shapes.add((len(rows)-1)//int(head[0]))
+        used=any(first["name"] in (f.get("length_from"),f.get("min_from"),f.get("max_from"),f.get("rows_from"),f.get("cols_from")) for f in fields[1:])
+        if shapes and len(shapes)==1 and not used:
+            def to_repeat(m,ev,c=first):
+                rest=[f for f in m["fields"] if f["name"]!=c["name"]]
+                out={**m,"fields":rest,"lines":[r for r in m["lines"] if r!=[c["name"]]],"repeat":{"min":c["min"],"max":c["max"]}}
+                out["relations"]=[r for r in m.get("relations",[]) if c["name"] not in (r["left"],r["right"])]
+                if not out["relations"]:out.pop("relations")
+                return out,[e for e in ev if e.get("field")!=c["name"]]
+            edits.append((to_repeat,"count %s moved to repeat {min:%d,max:%d}: every published sample has that many bodies"%(first["name"],first["min"],first["max"])))
+    for f in fields:
+        cited=[e["quote"] for e in evidence if type(e) is dict and e.get("field")==f["name"] and type(e.get("quote")) is str]
+        if f["kind"]=="ints" and "length" in f:
+            for g in fields[:order.index(f["name"])]:
+                if g["kind"]=="int" and g["min"]>=0 and any(_names(q,g["name"]) for q in cited):
+                    def to_dependent(m,ev,f=f,g=g):
+                        changed=[{**{k:v for k,v in x.items() if k!="length"},"length_from":g["name"]} if x["name"]==f["name"] else x for x in m["fields"]]
+                        return {**m,"fields":changed},[e for e in ev if not (e.get("field")==f["name"] and e.get("attribute")=="length")]
+                    edits.append((to_dependent,"list %s length taken as length_from %s: the cited text names it and every published sample agrees"%(f["name"],g["name"])))
+        for attr in ("min_from","max_from"):
+            if f["kind"]=="ints" and attr in f and "max_from_factor" not in f:
+                def drop(m,ev,f=f,attr=attr):
+                    return {**m,"fields":[{k:v for k,v in x.items() if k!=attr} if x["name"]==f["name"] else x for x in m["fields"]]},ev
+                edits.append((drop,"%s.%s %s removed: a published sample, which is a legal input, violates it"%(f["name"],attr,f[attr])))
+    return edits
+
+def structural_repair(manifest,intake,evidence):
+    """The unique smallest set of structural edits under which every sample parses.
+
+    Published samples are legal inputs, so they may falsify a declared repeat,
+    length or element reference. Field bounds are never changed; ties fail.
+    Returns (manifest, evidence, note) or None.
+    """
+    edits=_structural_edits(manifest,intake,evidence)[:8]
+    from itertools import combinations
+    for size in (1,2):
+        accepted=[]
+        for combo in combinations(edits,size):
+            m,ev=deepcopy(manifest),list(evidence)
+            try:
+                for apply,_ in combo:m,ev=apply(m,ev)
+            except (ValueError,TypeError,KeyError):continue
+            for lines in [m["lines"]]+([infer_layout(m,intake)] if len(m["fields"])>1 else []):
+                if lines is None:continue
+                trial={**m,"lines":lines}
+                try:validate_manifest(trial)
+                except (ValueError,TypeError,KeyError,OverflowError):continue
+                if not sample_issues(trial,intake):
+                    accepted.append((trial,ev,"; ".join(note for _,note in combo)));break
+        if len(accepted)==1:return accepted[0]
+        if accepted:return None
+    return None
+
+def quoted_field_bounds(manifest,evidence):
+    """Bounds that the cited source inequality states as an earlier field.
+
+    "0 <= a_i <= l" bounds each element of a by l; "1 <= k <= n" relates two
+    scalars. Only non-strict chains whose middle term names this field are
+    read; the manifest is changed exactly as the quotation says and noted.
+    """
+    from .v4_draft_review import notation
+    fields={f["name"]:f for f in manifest["fields"]};order=[f["name"] for f in manifest["fields"]];notes=[]
+    for item in evidence if type(evidence) is list else ():
+        if type(item) is not dict or type(item.get("quote")) is not str:continue
+        f=fields.get(item.get("field"));attr=item.get("attribute")
+        if not f or attr not in ("min","max") or f["kind"] not in ("int","ints"):continue
+        text=notation(item["quote"])
+        if "<" in text:continue
+        parts=[x.strip() for x in text.split("≤")]
+        if len(parts)!=3:continue
+        middle=re.sub(r"[\s_{}]","",parts[1].lower())
+        if not (middle==f["name"] or middle==f["name"]+"i" or (len(f["name"])==1 and middle.startswith(f["name"]))):continue
+        side=(parts[0] if attr=="min" else parts[2]).lower()
+        parent=fields.get(side)
+        if not parent or parent is f or parent["kind"]!="int" or order.index(side)>=order.index(f["name"]):continue
+        if f["kind"]=="ints":
+            if attr+"_from" in f:continue
+            f[attr+"_from"]=side;f[attr]=parent[attr]
+            notes.append("element bound %s.%s taken from the cited inequality as %s_from %s"%(f["name"],attr,attr,side))
+        else:
+            rels=manifest.setdefault("relations",[])
+            if any({r["left"],r["right"]}=={side,f["name"]} for r in rels):continue
+            rels.append({"left":side,"right":f["name"],"op":"ge" if attr=="max" else "le"})
+            f[attr]=parent[attr]
+            notes.append("scalar relation %s %s %s taken from the cited inequality"%(side,">=" if attr=="max" else "<=",f["name"]))
+    return notes
 
 def _groupings(names,kinds):
     """Every split of the ordered fields into consecutive lines (matrices alone)."""
@@ -273,6 +398,10 @@ def layout_hints(manifest,intake,issues):
 def _normal(value):
     return " ".join(str(value).lower().split())
 
+def _grams(value,n=6):
+    words=re.findall(r"[a-z0-9_]+",str(value).lower())
+    return {tuple(words[i:i+n]) for i in range(len(words)-n+1)}
+
 def canonical_ir(ir):
     """Remove model output that carries no source meaning; record every removal.
 
@@ -287,8 +416,10 @@ def canonical_ir(ir):
         for k in dropped:out.pop(k)
         if dropped:notes.append("Ignored float-only output options for policy %s: %s"%(out.get("policy"),", ".join(dropped)))
     if type(ir.get("unresolved")) is list:
-        guide=_normal(INSTRUCTIONS)
-        kept=[x for x in ir["unresolved"] if not (type(x) is str and len(_normal(x))>=12 and _normal(x) in guide)]
+        guide=_normal(INSTRUCTIONS);guide_grams=_grams(INSTRUCTIONS)
+        # An item that repeats a six-word run of these instructions parrots the
+        # authoring vocabulary instead of describing the statement.
+        kept=[x for x in ir["unresolved"] if not (type(x) is str and ((len(_normal(x))>=12 and _normal(x) in guide) or _grams(x)&guide_grams))]
         if len(kept)!=len(ir["unresolved"]):
             notes.append("Removed %d unresolved item(s) that only repeat the authoring instructions"%(len(ir["unresolved"])-len(kept)))
         ir["unresolved"]=kept
@@ -378,6 +509,7 @@ Scalar inequalities between two input integers use relations with the earlier fi
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.
 constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
 as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
+When the statement has no such guarantee, omit constraints and do not mention their absence anywhere.
 predicate grammar (JSON, nothing else is accepted):
   expression: integer literal | {"ref":"n"} | {"len":"a"} (list or word) | {"sum"|"min_of"|"max_of"|"distinct":"a"} (integer list)
     | {"count":{"of":"a","equals":K}} | {"count":{"of":"a","mod":[K,R]}} (items x with x%K==R)
