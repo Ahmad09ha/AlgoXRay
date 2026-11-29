@@ -179,3 +179,24 @@ corpus IDs. All 117 prepared tests across seven published packages were
 replayed against the updated pinned engine, 61 backup originals verified.
 The original operator and student routes returned 200 on port 8014 with
 compiler preview-6. No regeneration or deletion of existing published tests.
+
+## Stateful and exact-decimal checkpoint (2026-11-29)
+
+See [40-problem regression report](AlgoXRay_40_Problem_Regression_Report.md).
+The full backend suite passed 454 tests, the exact-decimal browser journey
+and stateful JavaScript parser checks passed, and the wheel built. All 165
+archived tests from ten previously prepared published packages were replayed
+with the candidate engine; backup originals (84 files) verified unchanged.
+Merged the release on port 8014 (operator/student HTTP 200, preview-8).
+
+Three additional local catalog entries were published using the existing
+delegated review and prepared-suite gates: 112A, 266A, 271A. Catalog now
+has 13 entries, 11 from the 40-problem corpus. 110A passed automatic Qwen
+authoring and execution; 116A and 977A passed separate exact-source smoke
+tests with Qwen preparation but automatic review still needs improvement.
+All three are staged, not published. Cumulative execution evidence 32/40
+(30 automatic, 2 explicit source-reviewed). Twenty-one passing domains
+await publication; 118A, 158A and 791A have incomplete mutation matrices.
+Eight domains remain unsupported end-to-end: 230A,344A,363B,427A,455A,
+474B,580A,706B. No source bounds clamped, no sandbox caps widened, no
+automatic review blocker hidden. Full 40-problem publication is open.
