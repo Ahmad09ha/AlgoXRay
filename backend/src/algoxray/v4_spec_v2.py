@@ -4,7 +4,7 @@ Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
 import random
-from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid, repair_word
+from .v4_domain_shapes import word_extents, word_valid, matrix_binary, matrix_valid, repair_word, positive_decimal_steps, flow_fields, flow_peak, flow_rows, flow_reductions, decimal_bounds, decimal_token
 
 VERSION=2
 MAX_CASES=1000
@@ -14,10 +14,11 @@ OPS={"le","lt","ge","gt","eq"}
 
 def legacy_body(m):
     return {**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token")) and not (f["kind"]=="matrix" and k=="ones")} for f in m["fields"]]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role"))} for f in m["fields"]]}
 
 def bounds(m,f,values):
     low,high=f["min"],f["max"]
+    if "positive_steps_from" in f:high=min(high,positive_decimal_steps(values[f["positive_steps_from"]]))
     for r in m.get("relations",[]):
         if r["right"]!=f["name"]:continue
         x=values[r["left"]];op=r["op"]
@@ -66,6 +67,21 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
+        if f["kind"]=="int" and "positive_steps_from" in f:
+            key=f["positive_steps_from"]
+            source=prior.get(key) if type(key) is str else None
+            # For all n>=2 at least one positive step exists. Do not combine
+            # with arbitrary incoming inequalities or permit an empty interval.
+            if (not source or source["kind"]!="int" or source["min"]<2 or low!=1
+                or not 1<=high<=150 or (type(m.get("relations",[])) is not list or any(type(r) is dict and r.get("right")==f["name"] for r in m.get("relations",[])))):
+                raise ValueError("Positive-step bound requires an earlier positive integer and a constructible iteration domain")
+        if f["kind"]=="word" and ("decimal_min" in f or "decimal_max" in f):
+            if ("decimal_min" not in f or "decimal_max" not in f or
+                not decimal_token(f["decimal_min"]) or not decimal_token(f["decimal_max"]) or
+                int(f["decimal_min"])>int(f["decimal_max"]) or
+                (low,high)!=(len(f["decimal_min"]),len(f["decimal_max"])) or
+                f.get("alphabet")!="0123456789" or any(k in f for k in ("choices","length_from","separator","required_groups","exclude_repeated_token"))):
+                raise ValueError("Exact positive decimal range requires canonical string bounds, matching lengths and decimal alphabet")
         if f["kind"]=="word" and "required_groups" in f:
             groups=f["required_groups"]
             if ("alphabet" not in f or "separator" in f or "length_from" in f or type(groups) is not list or not 1<=len(groups)<=8
@@ -134,6 +150,14 @@ def validate_manifest(m):
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":
             raise ValueError("Repeated cases require order-preserving output policy")
+    if any("flow_role" in f for f in m["fields"]):
+        fields=m["fields"]
+        if ("repeat" not in m or repeat["min"]<2 or len(fields)!=2 or
+            [f.get("flow_role") for f in fields]!=["out","in"] or
+            any(f["kind"]!="int" or f["min"]!=0 or "positive_steps_from" in f for f in fields)
+            or fields[0]["max"]!=fields[1]["max"] or not 1<=fields[0]["max"]<=1000
+            or m["lines"]!=[[f["name"] for f in fields]] or m.get("relations")):
+            raise ValueError("Balanced flow requires two repeated bounded integer columns (out, in), zero lower bounds and equal caps")
     relations=m.get("relations",[])
     if type(relations) is not list or len(relations)>16:
         raise ValueError("Invalid scalar relations")
@@ -191,7 +215,7 @@ def validate_body(m,c):
         if f["kind"]=="matrix" and not matrix_valid(f,v):
             raise ValueError("Matrix ones count violated: "+f["name"])
         if f["kind"]=="word" and not word_valid(f,v):
-            raise ValueError(("Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+f["name"])
+            raise ValueError(("Exact decimal range violated: " if "decimal_min" in f else "Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+f["name"])
         if f["kind"]=="word" and "length_from" in f:
             lo,hi=word_bounds(f,c)
             if not lo<=len(v)<=hi:raise ValueError("Dependent word length violated: "+f["name"])
@@ -207,6 +231,7 @@ def validate_case(m,c):
     if c["t"]!=len(c["cases"]) or not m["repeat"]["min"]<=c["t"]<=m["repeat"]["max"]:
         raise ValueError("Invalid repeated case count")
     for item in c["cases"]:validate_body(m,item)
+    if flow_fields(m):flow_peak(m,c["cases"])
     return c
 
 def serialize(m,c):
@@ -230,7 +255,7 @@ def generate(m,seed,count):
             if kind=="int":v=number(*bounds(m,f,c),i)
             elif kind=="word":
                 from .v4_contracts import word_value
-                v=word_value(f,rng,number(*word_bounds(f,c),i))
+                v=str(number(*decimal_bounds(f),i)) if "decimal_min" in f else word_value(f,rng,number(*word_bounds(f,c),i))
             elif kind=="matrix":
                 v=matrix_binary(f,rng,"minimum" if i==0 else "maximum" if i==1 else None) if "ones" in f else [[number(lo,hi,i) for _ in range(dimension(f,"cols",c))] for _ in range(dimension(f,"rows",c))]
             else:
@@ -246,7 +271,7 @@ def generate(m,seed,count):
     for i in range(count):
         if "repeat" in m:
             t=number(m["repeat"]["min"],m["repeat"]["max"],i)
-            c={"t":t,"cases":[one(i) for _ in range(t)]}
+            c={"t":t,"cases":flow_rows(m,t,rng.randint,"minimum" if i==0 else "maximum" if i==1 else None) if flow_fields(m) else [one(i) for _ in range(t)]}
         else:c=one(i)
         yield validate_case(m,c)
 
@@ -261,7 +286,8 @@ def strategy(m):
             if kind=="int":v=draw(st.integers(*bounds(m,f,c)))
             elif kind=="word":
                 lo,hi=word_bounds(f,c)
-                if "separator" in f:
+                if "decimal_min" in f:v=str(draw(st.integers(*decimal_bounds(f))))
+                elif "separator" in f:
                     v=f["separator"].join(draw(st.lists(st.sampled_from(list(f["alphabet"].replace(f["separator"],""))),min_size=(lo+1)//2,max_size=(hi+1)//2)))
                 elif "required_groups" in f:
                     size=draw(st.integers(lo,hi));groups=f["required_groups"]
@@ -287,7 +313,8 @@ def strategy(m):
     @st.composite
     def repeated(draw):
         t=draw(st.integers(m["repeat"]["min"],m["repeat"]["max"]))
-        return {"t":t,"cases":draw(st.lists(one(),min_size=t,max_size=t))}
+        rows=flow_rows(m,t,lambda lo,hi:draw(st.integers(lo,hi))) if flow_fields(m) else draw(st.lists(one(),min_size=t,max_size=t))
+        return {"t":t,"cases":rows}
     return repeated()
 
 def complexity(m,c):
@@ -306,6 +333,9 @@ def smaller(m,c):
         for a,b in deletion_windows(c["t"],m["repeat"]["min"]):
             cases=c["cases"][:a]+c["cases"][b:]
             yield {"t":len(cases),"cases":cases}
+        if flow_fields(m):
+            for rows in flow_reductions(m,c["cases"]):yield {"t":c["t"],"cases":rows}
+            return
         for i,item in enumerate(c["cases"]):
             for x in candidates({k: v for k, v in m.items() if k != "repeat"},item):
                 yield {"t":c["t"],"cases":c["cases"][:i]+[x]+c["cases"][i+1:]}

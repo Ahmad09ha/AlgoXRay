@@ -4,7 +4,7 @@ import random
 from .v4_contracts import dimension, parse_stdin, serialize
 from .v4_run_report import sha
 from .v4_spec_v2 import bounds, element_bounds, word_bounds
-from .v4_domain_shapes import matrix_binary
+from .v4_domain_shapes import matrix_binary,flow_fields,flow_rows,decimal_bounds
 
 
 VERSION = 1
@@ -106,7 +106,8 @@ def construct(manifest, seed, level, patterns=None):
             elif kind == "word":
                 size = _position(*word_bounds(field,case), level, rng)
                 from .v4_contracts import word_value
-                if "choices" in field:
+                if "decimal_min" in field:value=str(_position(*decimal_bounds(field),level,rng))
+                elif "choices" in field:
                     choices=sorted(field["choices"],key=lambda v:(len(v),v))
                     value=choices[0] if level=="minimum" else choices[-1] if level=="maximum" else rng.choice(choices)
                 else:value=word_value(field,rng,size)
@@ -125,7 +126,7 @@ def construct(manifest, seed, level, patterns=None):
     if "repeat" in manifest:
         repeat = manifest["repeat"]
         t = _position(repeat["min"], repeat["max"], level, rng)
-        return {"t": t, "cases": [body() for _ in range(t)]}
+        return {"t": t, "cases":flow_rows(manifest,t,rng.randint,level) if flow_fields(manifest) else [body() for _ in range(t)]}
     return body()
 
 

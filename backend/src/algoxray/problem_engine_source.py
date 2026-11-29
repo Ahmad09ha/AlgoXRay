@@ -200,13 +200,13 @@ def explicit_unsupported(statement):
     # Some problem statements place domain restrictions outside Input.
     # A guaranteed positive result after repeated conditional subtraction
     # constrains the legal (number, iteration-count) pairs.
-    if re.search(r"guaranteed that the result will be (?:a )?positive integer",statement,re.I) and re.search(r"\bsubtract\w*[^.\n]{0,120}\btimes\b",statement,re.I):
+    if re.search(r"guaranteed that the result will be (?:a )?positive integer",statement,re.I) and re.search(r"\bsubtract\w*[^.\n]{0,120}\btimes\b",statement,re.I) and not positive_steps_candidate(statement,{}):
         return "Positive-result guarantee after repeated operations requires a cross-field state-dependent predicate"
-    if re.search(r"10\s*\^\s*\(?18\)?",s) and re.search(r"\binteger\b",s,re.I):
+    if re.search(r"10\s*\^\s*\(?18\)?",s) and re.search(r"\binteger\b",s,re.I) and not exact_decimal_candidate(statement,{}):
         return "Integer domain exceeds the exact numeric capacity of the current parser and UI"
     if re.search(r"\bThe next line contains string\b",s,re.I) and re.search(r"\bi-th character\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "String length depends on a preceding scalar; dependent word length is not supported"
-    if re.search(r"\bnumber of people who exit at a given stop\b",s,re.I):
+    if re.search(r"\bnumber of people who exit at a given stop\b",s,re.I) and not balanced_flow_candidate(statement,{}):
         return "Cumulative state and final-state constraints require a cross-row grammar"
     if re.search(r"\bstrings are of the same length\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "Equal length of separate string fields requires a dependent word-length grammar"
@@ -354,3 +354,59 @@ def scaled_and_token_candidate(statement,base):
             *[{"field":f["name"],"attribute":k,"quote":aq} for k in ("min","max","max_from_factor")],
             {"field":f["name"],"attribute":"length_from","quote":n+" integers"}]
     return None
+
+
+def positive_steps_candidate(statement,base):
+    section=input_section(statement)
+    # Math markup is removed only for the numeric grammar; provenance remains
+    # literal original text. Do not use this shortcut for other transitions.
+    if ("if the last digit of the number is non-zero, she decreases the number by one;" not in statement
+        or "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit)." not in statement
+        or "It is guaranteed that the result will be positive integer number." not in statement):return None
+    match=re.fullmatch(r"The first line of the input contains two integer numbers \$\$\$("+_ID+r")\$\$\$ and \$\$\$("+_ID+r")\$\$\$ \(\$\$\$([^$]+)\$\$\$, \$\$\$([^$]+)\$\$\$\)\s*[\u2014\u2013-]\s*the number from which Tanya will subtract and the number of subtractions correspondingly\.",section)
+    if not match:return None
+    n,k,nquote,kquote=match.groups()
+    if n==k or "You are given an integer number $$$"+n+"$$$." not in statement or "Tanya will subtract one from it $$$"+k+"$$$ times." not in statement:return None
+    left=chain_fields(nquote,[n]);right=chain_fields(kquote,[k])
+    if not left or not right:return None
+    a,b=left[0][0],right[0][0]
+    b["positive_steps_from"]=a["name"]
+    return {**base,"fields":[a,b],"lines":[[a["name"],b["name"]]]},[
+        *[{"field":a["name"],"attribute":x,"quote":nquote} for x in ("min","max")],
+        *[{"field":b["name"],"attribute":x,"quote":kquote} for x in ("min","max")],
+        {"field":b["name"],"attribute":"positive_steps_from","quote":"It is guaranteed that the result will be positive integer number."}]
+
+
+def balanced_flow_candidate(statement,base):
+    section=input_section(statement)
+    depart="The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop."
+    arrive="No passenger will enter the train at the last stop."
+    if "The tram is empty before it arrives at the first stop." not in statement or "all exiting passengers exit before any entering passenger enters the tram." not in statement:return None
+    match=re.fullmatch(r"The first line contains a single number ("+_ID+r") \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of the tram's stops\.\nThen \1 lines follow, each contains two integers ([A-Za-z])i and ([A-Za-z])i \(([^()]+)\)\s*[\u2014\u2013-]\s*the number of passengers that exits the tram at the i-th stop, and the number of passengers that enter the tram at the i-th stop\. The stops are given from the first to the last stop in the order of tram's movement\.\n"+re.escape(depart)+r" More formally, \. This particularly means that (?:\3)1\s*=\s*0\.\nAt the last stop, all the passengers exit the tram and it becomes empty\. More formally, \.\n"+re.escape(arrive)+r" That is, \4"+r"\1\s*=\s*0\.",section)
+    if not match:return None
+    n,nquote,a,b,quote=match.groups()
+    parsed=chain_fields(nquote,[n])
+    parts=[x.strip() for x in re.split(_LE,quote)]
+    if not parsed or len(parts)!=3 or [x.strip() for x in parts[1].split(",")]!=[a+"i",b+"i"]:return None
+    lo,hi=numeric(parts[0]),numeric(parts[2]);count=parsed[0][0]
+    if a==b or lo!=0 or count["min"]<2:return None
+    fields=[{"name":name.lower(),"kind":"int","min":lo,"max":hi,"flow_role":role} for name,role in ((a,"out"),(b,"in"))]
+    return {**base,"fields":fields,"lines":[[a.lower(),b.lower()]],"repeat":{"min":count["min"],"max":count["max"]}},[
+        *[{"field":f["name"],"attribute":attr,"quote":quote} for f in fields for attr in ("min","max")],
+        {"field":a.lower(),"attribute":"flow_role","quote":depart},{"field":b.lower(),"attribute":"flow_role","quote":arrive}]
+
+
+def exact_decimal_candidate(statement,base):
+    section=input_section(statement)
+    pattern=r"(The only line contains an integer ("+_ID+r") \(([^()]+(?:\(\d+\)[^()]*)?)\)\.)(?:\nPlease do not use the %lld specificator to read or write 64-bit numbers in [C\u0421]\+\+\. It is preferred to use the cin, cout streams or the %I64d specificator\.)?"
+    match=re.fullmatch(pattern,section)
+    if not match:return None
+    whole,name,quote=match.groups();parsed=chain_fields(quote,[name])
+    if not parsed:return None
+    scalar=parsed[0][0];lo,hi=scalar["min"],scalar["max"]
+    if not 1<=lo<=hi or hi<=10**15 or hi>10**40-1:return None
+    f={"name":name.lower(),"kind":"word","alphabet":"0123456789","min":len(str(lo)),"max":len(str(hi)),
+       "decimal_min":str(lo),"decimal_max":str(hi)}
+    return {**base,"fields":[f],"lines":[[f["name"]]]},[
+        {"field":f["name"],"attribute":attr,"quote":whole if attr=="alphabet" else quote}
+        for attr in ("min","max","alphabet","decimal_min","decimal_max")]

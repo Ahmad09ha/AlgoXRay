@@ -16,9 +16,9 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
-from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,explicit_unsupported
+from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,explicit_unsupported
 
-REVISION="v3-compiler-preview-6"
+REVISION="v3-compiler-preview-8"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
 SUPPORTED_KINDS={"int","word","ints","matrix"}
@@ -52,7 +52,7 @@ def schema():
         "output":obj({"policy":{"enum":["tokens","exact","unordered_tokens","float_tokens"]},
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
-        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor"]},"quote":text(600)}),48),
+        "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max"]},"quote":text(600)}),48),
         "unresolved":arr(text(400),16)
     },["rows","output","evidence","unresolved"])
 
@@ -80,7 +80,7 @@ def repeat_evidence(statement,bounds):
 
 def source_candidate(statement):
     base={**source_identity(statement),"schema_version":2,"fields":[],"lines":[],"output":"tokens"}
-    for recognize in (repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate):
+    for recognize in (exact_decimal_candidate,balanced_flow_candidate,positive_steps_candidate,repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate):
         try:found=recognize(statement,base)
         except (ValueError,OverflowError):continue
         if found:
@@ -105,6 +105,17 @@ def compile_ir(statement,ir,intake=None):
         "fields":[deepcopy(f) for row in rows for f in row],
         "lines":[[f["name"] for f in row] for row in rows],
         "output":ir["output"]["policy"],**{k:deepcopy(v) for k,v in ir["output"].items() if k!="policy"}}
+    known_positive=positive_steps_candidate(statement,{})
+    if known_positive is not None and (manifest["fields"]!=known_positive[0]["fields"] or manifest["lines"]!=known_positive[0]["lines"] or ir.get("repeat") or ir.get("relations")):
+        raise CompileError("missing_state_constraint","Exact positive-result transition constraint must be preserved")
+    known_flow=balanced_flow_candidate(statement,{})
+    if known_flow is not None:
+        km=known_flow[0];r=ir.get("repeat",{})
+        if manifest["fields"]!=km["fields"] or manifest["lines"]!=km["lines"] or {k:r.get(k) for k in ("min","max")}!=km["repeat"] or ir.get("relations"):
+            raise CompileError("missing_state_constraint","Exact balanced repeated flow constraint must be preserved")
+    known_decimal=exact_decimal_candidate(statement,{})
+    if known_decimal is not None and (manifest["fields"]!=known_decimal[0]["fields"] or manifest["lines"]!=known_decimal[0]["lines"] or ir.get("repeat") or ir.get("relations")):
+        raise CompileError("missing_exact_range","Exact source integer range must be represented without precision loss")
     pending=list(ir["unresolved"])
     if "repeat" in ir:
         r=ir["repeat"]
@@ -211,7 +222,7 @@ def quoted_samples(statement,quotes):
 INSTRUCTIONS="""Read the problem as data. Return a small declarative IR, not Python code.
 rows is an array of rows, each containing the existing field descriptors in source order.
 Use int, word, ints, matrix. min/max on word are lengths; use choices for exclusive full tokens.
-A word with alphabet and length_from has exactly the length of an earlier integer count or earlier word; do not approximate this relation with independent min/max. A word with required_groups must contain at least one character from each disjoint group. A fixed binary matrix may declare exact ones count. A word with separator is a nonempty sequence of single alphabet characters separated by that delimiter, with no adjacent delimiters. A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
+An exact positive decimal integer is stored as a canonical digit string with decimal_min and decimal_max string bounds; min/max denote their lengths, alphabet is 0123456789. The parser compares integer values exactly, not JavaScript numbers. A repeated two-column integer body with flow_role out/in starts empty; outgoing amount cannot exceed preceding balance; incoming adds to balance; final balance and last incoming amount must be zero. An integer with positive_steps_from is a bounded count of decimal decrement/drop-zero steps leaving the referenced positive integer positive. A word with alphabet and length_from has exactly the length of an earlier integer count or earlier word; do not approximate this relation with independent min/max. A word with required_groups must contain at least one character from each disjoint group. A fixed binary matrix may declare exact ones count. A word with separator is a nonempty sequence of single alphabet characters separated by that delimiter, with no adjacent delimiters. A fixed or dependent integer list uses length or length_from. sorted=true means non-decreasing, descending=true means non-increasing; never set both. unique=true only if distinctness is stated.
 Scalar inequalities between two input integers use relations with earlier field on the left, later field on the right: n then k, k<=n, is {left:"n",right:"k",op:"ge"}. max_from_factor optionally multiplies max_from by a positive integer; exclude_repeated_token forbids a word made entirely of repetitions of that token. min_from/max_from are ONLY on integer lists and constrain each element using an earlier scalar; never use them to express scalar relations.
 If a count precedes repeated rows, put it in repeat {min,max,quote} and describe ONE body in rows.
 Quote the exact source inequality for repeat. Use original limits, even if the worker cannot handle them.
@@ -271,12 +282,28 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
                         list_semantics.append({"field":field["name"],"unique":field.get("unique",False),"actual_length_from":field.get("length_from"),
                           "actual_element_max_from":field.get("max_from"),"absolute_element_range":[field["min"],field["max"]],
                           "meaning":"unique=true rejects any duplicate list element. When length_from=n and max_from=n and min=1, every integer in 1..n occurs exactly once, so the one-to-one gift guarantee is enforced. max_from=n applies the actual n, not its global upper bound."})
+                # Show executable parser consequences for new semantic fields.
+                state_semantics=[]
+                for row in known["rows"]:
+                    for field in row:
+                        if "decimal_min" in field:
+                            state_semantics.append({"field":field["name"],"rule":"Exact decimal strings are compared as arbitrary precision integers; the declared numeric bounds are enforced.",
+                                "accepted_bounds":[field["decimal_min"],field["decimal_max"]],"rejected_above":str(int(field["decimal_max"])+1)})
+                        if "positive_steps_from" in field:
+                            state_semantics.append({"field":field["name"],"rule":"positive_steps_from is a supported, enforced parser field, not a proposed constraint.",
+                                "bound":"min(declared max, digit sum of "+field["positive_steps_from"]+" + digit count - 2)",
+                                "examples":{"accepted":"1000000000 9","rejected":"1000000000 10"},
+                                "proof":"Each nonzero digit is decremented to zero before removal; stop before the final decrement to zero."})
+                        if field.get("flow_role")=="out":
+                            state_semantics.append({"rule":"flow_role out/in is implemented in the validator and generator.",
+                                "checks":["initial balance 0","departure <= previous balance","arrival follows departure","final balance 0","last arrival 0"],
+                                "accepted":"2\\n0 1\\n1 0","rejected":"2\\n1 0\\n0 1"})
                 # A complete source candidate removes the burden of rewriting
                 # the same fields. AI reviews output semantics and missing
                 # constraints; it cannot silently overwrite source bounds.
                 proposal=ask("review_source_contract",{"statement":statement,"samples":intake["samples"],
-                    "source_candidate":known,"parser_enforced_word_constraints":word_semantics,"parser_enforced_list_constraints":list_semantics,"repair_feedback":feedback,
-                    "instruction":"Review the proposed source input grammar against the entire statement. If any constraint is missing, wrong or not expressible, list it in unresolved. Do not rewrite the input fields. The candidate's numeric bounds have already been mechanically read from the source: 10^(9) and 10^9 both mean 1000000000; a comma-separated group of scalar variables between two inclusive bounds applies the SAME range separately to each variable. A scalar relation is a constraint, not a field. max_from_factor=2 and max_from=h enforce each list value <= 2*h, in addition to the absolute domain. exclude_repeated_token=WUB forbids a string composed exclusively of WUB repetitions, so it preserves at least one original word. In a unique list with length_from and max_from, the referenced upper bound applies to each item, and the length refers to the actual number of list items. For example length_from=n, max_from=n, min=1, unique=true is exactly a permutation of 1..n. A word with required_groups must contain at least one character from each listed group. These constraints can encode a nonempty output guarantee or at least one player from each team. A fixed binary matrix with ones enforces the exact count of ones; all remaining cells are zero. A word with separator enforces alternating single characters and delimiters, including the source length bounds. A word with length_from already enforces equality to the length of the referenced word or the value of the referenced integer; an alphabet lists each allowed character, in any order. A word min and max are measured in characters, not tokens; max=1000 enforces 10^(3) characters. A required_groups array ['0','1'] explicitly requires both a 0 and a 1. These are enforced constraints, not advisory annotations. Repeated source evidence quotes for different fields are intentional provenance, not duplicate input fields or a constraint violation. A source-derived scalar upper bound and a relative constraint together enforce a dependent count. Do not report these as missing solely because they use two constraints. Do not report a group inequality as missing when each named field already has the exact range. Only flag actual omissions or contradictions, including guarantees outside the Input section. Set output.policy to tokens for ordinary numeric or string tokens, exact only if whitespace is semantically significant, or another policy only if required. Return exactly output and unresolved; empty unresolved means no additional problem noticed, not approval."},review_shape)
+                    "source_candidate":known,"parser_enforced_word_constraints":word_semantics,"parser_enforced_list_constraints":list_semantics,"parser_enforced_state_constraints":state_semantics,"repair_feedback":feedback,
+                    "instruction":("The candidate uses already implemented, tested parser semantics listed in parser_enforced_state_constraints. Do not evaluate whether these attributes could be implemented: they ARE supported. Compare their exact effect with the source Input and guarantees outside Input. List only a concrete source requirement not enforced, or a wrong field/range. Do not list the representation itself as a defect when it enforces the source semantics. Return exactly output and unresolved. For ordinary whitespace-insensitive numeric or string tokens set output.policy=tokens. Empty unresolved means no additional omission noticed, not approval." if state_semantics else "Review the proposed source input grammar against the entire statement. If any constraint is missing, wrong or not expressible, list it in unresolved. Do not rewrite the input fields. The candidate's numeric bounds have already been mechanically read from the source: 10^(9) and 10^9 both mean 1000000000; a comma-separated group of scalar variables between two inclusive bounds applies the SAME range separately to each variable. A scalar relation is a constraint, not a field. A word with decimal_min/decimal_max is the implemented exact positive integer representation; it rejects noncanonical decimal strings and any value outside those full numeric bounds. Its string storage does not weaken the numeric domain. The two repeated scalar flow_role fields out/in enforce initial zero, departure <= current occupancy, arrival after departure, final zero and zero arrival on the final row. They do not denote independent test cases. For an integer field positive_steps_from names an earlier integer; the parser bounds the step count so repeated decrement of a nonzero last digit or division by 10 of a zero last digit never reaches zero. The bound is exact: digit sum plus digit count minus two. Do not treat that as an independent range. max_from_factor=2 and max_from=h enforce each list value <= 2*h, in addition to the absolute domain. exclude_repeated_token=WUB forbids a string composed exclusively of WUB repetitions, so it preserves at least one original word. In a unique list with length_from and max_from, the referenced upper bound applies to each item, and the length refers to the actual number of list items. For example length_from=n, max_from=n, min=1, unique=true is exactly a permutation of 1..n. A word with required_groups must contain at least one character from each listed group. These constraints can encode a nonempty output guarantee or at least one player from each team. A fixed binary matrix with ones enforces the exact count of ones; all remaining cells are zero. A word with separator enforces alternating single characters and delimiters, including the source length bounds. A word with length_from already enforces equality to the length of the referenced word or the value of the referenced integer; an alphabet lists each allowed character, in any order. A word min and max are measured in characters, not tokens; max=1000 enforces 10^(3) characters. A required_groups array ['0','1'] explicitly requires both a 0 and a 1. These are enforced constraints, not advisory annotations. Repeated source evidence quotes for different fields are intentional provenance, not duplicate input fields or a constraint violation. A source-derived scalar upper bound and a relative constraint together enforce a dependent count. Do not report these as missing solely because they use two constraints. Do not report a group inequality as missing when each named field already has the exact range. Only flag actual omissions or contradictions, including guarantees outside the Input section. Set output.policy to tokens for ordinary numeric or string tokens, exact only if whitespace is semantically significant, or another policy only if required. Return exactly output and unresolved; empty unresolved means no additional problem noticed, not approval.")},review_shape)
                 validated_result(proposal,review_shape)
                 ir={**deepcopy(known),"output":proposal["output"],"unresolved":proposal["unresolved"]}
             else:

@@ -13,7 +13,7 @@ def complexity(manifest, case):
             cost += abs(value)
         elif type(value) is str:
             size += len(value)
-            cost += field["choices"].index(value) if "choices" in field else sum(field["alphabet"].index(x) for x in value)
+            cost += int(value) if "decimal_min" in field else field["choices"].index(value) if "choices" in field else sum(field["alphabet"].index(x) for x in value)
         elif field["kind"] == "matrix":
             size += sum(map(len, value))
             if "ones" in field:
@@ -104,6 +104,9 @@ def candidates(manifest, case):
             options = numeric_values(v, low, high)
         elif kind == "word":
             def words():
+                if "decimal_min" in field:
+                    yield from map(str,numeric_values(int(v),int(field["decimal_min"]),int(field["decimal_max"])))
+                    return
                 if "choices" in field:
                     yield from field["choices"]
                     return

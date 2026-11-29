@@ -9,7 +9,10 @@ from algoxray.v4_contracts import parse_stdin,serialize,generate,smaller,validat
 from algoxray.v4_test_plan import construct
 
 def main():
- p=argparse.ArgumentParser();p.add_argument("--sources",type=Path,required=True);p.add_argument("--destination",type=Path,required=True);p.add_argument("--reports",type=Path,nargs="+",required=True);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument("--sources",type=Path,required=True);p.add_argument("--destination",type=Path,required=True);p.add_argument("--reports",type=Path,nargs="+",required=True);p.add_argument("--corpus",choices=("first","second"),default="second");a=p.parse_args()
+ global ADDED,INVALID,domain,oracle
+ if a.corpus=="first":
+  from verify_v3_corpus20 import DATA as ADDED, INVALID, domain, oracle
  a.destination.mkdir(parents=True,exist_ok=True)
  rows={}
  for report in a.reports:
@@ -51,6 +54,6 @@ def main():
    path.write_text(json.dumps(pkg,ensure_ascii=False,indent=2),encoding="utf-8")
    results.append({"id":id,"status":"draft_staged_not_published","controls":len(controls),"smoke_tests":info["preparation"]["tests"]})
   except Exception as e:results.append({"id":id,"status":"blocked","reason":str(e)[:250]})
- (a.destination/"corpus40-stage-report.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
+ (a.destination/("first-corpus-stage-report.json" if a.corpus=="first" else "corpus40-stage-report.json")).write_text(json.dumps(results,indent=2),encoding="utf-8")
  print(json.dumps(results),flush=True)
 if __name__=="__main__":main()
