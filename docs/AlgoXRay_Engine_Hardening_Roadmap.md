@@ -250,3 +250,54 @@ composed-consumers-full.log, composed-consumers-differential.json.
 CE-02 is still partially delivered. Do not treat the four internal source
 benchmarks as catalog-ready packages or change the cumulative full
 preparation corpus count merely because the shared helpers work.
+
+
+## CE-02c.1  private composed package and full preparation lifecycle
+
+Implementation is an explicitly private, versioned development envelope
+(scope private_composed_development_v1, schema_version 3). It is NOT an
+admitted public manifest. The user's existing reviewed V1/V2 package format,
+catalog, approval gates and published package identities remain unchanged.
+A separate ComposedPackageStore persists validated data-only packages by
+content hash; artifact persistence reuses PreparationStore. Native admission
+requires a bounded compiled grammar, bounded reference(s), two to eight
+distinct independently known controls, exact captured-source sample coverage
+if intake is supplied, and validated fixed cases. A published-origin control
+must match a captured sample. Only tokens/exact output policies are
+supported in this private slice. Catalog/checker/logic-contract/provenance
+claims are rejected rather than accepted without a native review projection.
+
+The existing prepare/replay cores now distinguish the persisted package
+metadata/output policy from the compiled input domain. prepare_composed,
+validate_composed_artifact and replay_composed are explicit internal entry
+points. Public prepare, PackageStore, validate_package and replay do not
+admit the native envelope or development-only artifact. The native archive
+and replay are explicitly marked development_only. The common oracle,
+worker limits, repeated reference and alternative-reference controls,
+candidate mutation evidence, canonical identities, suite selection,
+checkpoints, resumption and artifact verification are reused; no separate
+untrusted executor or silent admission bypass. A native repeat does not
+imply independent test-case semantics. Unsupported symbolic, literal
+source-boundary, flat list-pattern, target-specific Hypothesis, reviewed
+relation and retrieved-knowledge operations are not advertised to the
+model. Native development receives general advisory guidance only.
+
+Verification design:
+- test_v4_composed_lifecycle.py: private package/store roundtrip; shared
+  preparation with a deterministic test-double provider and worker;
+  repeated primary/alternative oracle; persisted artifact verification;
+  full correct/wrong replay without re-running the reference; interruption
+  and resume; mismatched reference rejection; malformed grammar/control,
+  unsupported authority and public admission rejection. Tampered case,
+  environment and identity are rejected. Eleven new test cases.
+- tools/verify_v4_composed_lifecycle_live.py uses the four existing
+  source-reviewed internal grammar fixtures, original captured samples
+  plus independent controls when necessary, real local Qwen and pinned
+  Docker, saved checkpoints, the full prepare/replay core, independent
+  calculation of every materialized output and saved artifact validation.
+  Development references remain authored fixtures, not independently
+  authenticated Codeforces Accepted submissions.
+- No public UI/API schema switch yet. Native source-evidence review,
+  browser projection, full feature migration, publication authority and
+  semantic checker work remain open. A private completed artifact is not
+  a catalog-ready problem.

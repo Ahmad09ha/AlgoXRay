@@ -31,6 +31,9 @@ def validate_test_plan(package):
         if parse_stdin(manifest, stdin) != row["case"] or stdin in identities:
             raise ValueError("Invalid or duplicate saved generated input")
         identities.add(stdin)
+    if type(manifest) is GrammarPlan:
+        if patterns:raise ValueError("Flat list patterns require an explicit native projection")
+        return
     fields = {f["name"]: f for f in manifest["fields"]}
     for field, strategies in patterns.items():
         spec = fields.get(field, {})
