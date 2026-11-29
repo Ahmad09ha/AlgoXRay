@@ -427,6 +427,10 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
     rows, decisions, matrix, relations = [], [], [], []
     seen = set()
     stats = {"invalid": 0, "duplicate": 0}
+    # Generated cases the trusted reference cannot finish within the worker
+    # time limit: outside execution capacity (owner capacity policy,
+    # 2026-11-29, applied to time), recorded, never a student verdict.
+    time_capacity = []
     candidates = mutation_candidates(reference, max(1, limits.mutants - 2))
     mandatory = {sha(_canonical(manifest, row["case"]))
                  for row in [*package["controls"], *package["test_plan"].get("fixed", [])]}
@@ -468,6 +472,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         prior_workers = copy.deepcopy(resume["workers"])
         seen = {r["id"] for r in rows}
         stats = {k: resume["quality"][k] for k in stats}
+        time_capacity = list(resume["quality"].get("reference_time_capacity_cases", []))
         model_successes = resume["quality"]["model_successes"]
         model_errors = resume["quality"]["model_errors"]
         rng = random.Random(seed ^ len(decisions) ^ len(prior_workers))
@@ -493,6 +498,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
             "relations": relations,
             "workers": prior_workers + session.calls,
             "quality": {**stats, "mandatory_complete": mandatory <= seen,
+                        "reference_time_capacity_cases": list(time_capacity),
                         "levels": {level: sum(r["level"] == level for r in rows) for level in LEVELS},
                         "coverage_levels":covered,
                         "coverage_scope":"minimum/maximum from actual input extents; other levels from generation strategy; overlapping coverage, not test count",
@@ -576,9 +582,16 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
             origin,level="published","published"
         # Repeat complete oracle (including known controls and alternative reference).
         first = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
+        optional = key not in published and key not in mandatory
+        if first.get("status") == "timeout" and optional:
+            time_capacity.append(key)
+            return "reference_time_capacity"
         if first.get("status") != "ok":
             raise StopPreparation("oracle_unavailable")
         second = oracle(package, stdin, session.execute, case=case, **oracle_kwargs)
+        if second.get("status") == "timeout" and optional:
+            time_capacity.append(key)
+            return "reference_time_capacity"
         if second.get("status") != "ok":
             raise StopPreparation("oracle_unavailable")
         expected = first.get("stdout")

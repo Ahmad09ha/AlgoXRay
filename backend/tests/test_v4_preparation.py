@@ -107,6 +107,32 @@ def test_reference_failures_never_publish(package, mode, reason):
         replay(package, artifact, "student", run=worker, image=IMAGE)
 
 
+def timing_out(package, above):
+    base, calls = worker_for(package)
+    # The trusted reference exceeds the worker time limit on large inputs only.
+    def run(source, stdin, **kwargs):
+        result = base(source, stdin, **kwargs)
+        if source == package["reference"] and int(stdin) > above:
+            result = {**result, "status": "timeout", "stdout": ""}
+        return result
+    return run
+
+
+def test_reference_timeout_on_a_generated_case_is_capacity_not_a_broken_oracle(package):
+    artifact = prepare(package, provider=Planner(), limits=limits(), run=timing_out(package, 99), image=IMAGE)
+    assert artifact["stop_reason"] != "oracle_unavailable"
+    skipped = artifact["quality"]["reference_time_capacity_cases"]
+    assert skipped and artifact["tests"]
+    assert all(int(t["stdin"]) <= 99 for t in artifact["tests"])  # w=99 is a fixed (mandatory) test
+    assert not set(skipped) & {t["id"] for t in artifact["tests"]}
+
+
+def test_reference_timeout_on_a_published_example_still_stops(package):
+    artifact = prepare(package, provider=Planner(), limits=limits(), run=timing_out(package, -1), image=IMAGE)
+    assert artifact["status"] == "partial" and artifact["stop_reason"] == "oracle_unavailable"
+    assert not artifact["tests"]
+
+
 def test_budget_and_cancellation(package):
     worker, calls = worker_for(package)
     artifact = prepare(package, provider=Planner(), limits=limits(worker_calls=1), run=worker, image=IMAGE)
