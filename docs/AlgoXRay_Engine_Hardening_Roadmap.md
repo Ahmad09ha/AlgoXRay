@@ -378,3 +378,65 @@ grammar to remaining shape/constraint families. Private preparation
 and replay now work, but Constraint Engine and the overall ordered
 hardening roadmap remain partially delivered. No public catalog count
 increase or revised full public corpus count claimed.
+
+
+## CE-02c.2a — source-evidence review for composed drafts (private)
+
+A separate review projection binds the canonical composed grammar, output
+policy, exact statement hash and, when a private package is supplied,
+its content hash. Every line layout, repeat/list count, interval endpoint,
+union membership, dependent upper bound, aggregate ceiling and output policy
+has a stable path. Evidence is checked against the actual Input or Output
+section (never examples), with exact character spans and explicit missing,
+ambiguous or nonliteral evidence. A stored projection is recomputed on
+reload, including sample-input roundtrips and package identity. Tampering or
+stale reports are rejected. It is a consistency check, not authentication.
+
+Qwen chooses IDs of bounded exact source excerpts; it cannot manufacture
+a source quotation through that path. Strict schema validation and the
+same server-side checks reject unknown IDs, wrong sections, and missing
+numeric literals. A matched number or quotation NEVER proves mathematical
+direction, lexical scope, completeness, a derived bound, or reference
+provenance. Every report retains requires_semantic_review=true and
+public_admission=false. No owner approval, public schema admission,
+catalog publication, or automatic grammar extraction has been introduced.
+
+Real captured-source fixture evidence:
+| Source | Claims | Exact fixture quotations | Source sample inputs roundtripped | Qwen literal/quote matches |
+|---|---:|---:|---:|---:|
+| 230A | 12 | 12 | 2 | 12 |
+| 427A | 11 | 11 | 3 | 9 |
+| 474B | 17 | 18 | 1 | 16 |
+| 706B | 15 | 15 | 1 | 14 |
+
+All 56 fixture quotations were exact. One numeric lower bound (427A's
+positive event values begin at 1) has no literal 1 in that clause and
+remains unmatched, rather than being fabricated. The 474B query maximum
+is derived from the earlier sum ceiling; both clauses are cited and
+semantic review stays mandatory. The real model returned mappings in all
+four calls, with 51/55 claims having literal/quotation matches, four
+missing/unmatched. These counts are NOT semantic correctness scores.
+Seven published sample inputs roundtripped; output correctness is not
+inferred from this operation. The earlier private preparation experiment
+provides separate output/replay evidence.
+
+Implementation: backend/src/algoxray/v4_composed_review.py;
+backend/tests/test_v4_composed_review.py; tools/verify_v4_composed_review_live.py.
+13 new tests, combined focused review/lifecycle checks 24 passed. Final
+fixture verification rerun after tightening section checks and report
+revalidation. Initial concurrent full run had 502 passed and the
+previously observed timing assertion failure in
+test_benchmark_host_deadline_starts_after_guest_ready (startup_ms and
+elapsed_ms both 328.0). This is a recurring measurement issue to address in
+Execution/Tracing; no assertion or timeout was weakened. Do not classify
+this as a failure of the source-review module or ignore it in release
+readiness.
+
+Private evidence under results/composed-review-live and
+results/composed-review-fixtures-final on the development worktree.
+No public application route or data format has changed. Next: integrate
+source-to-grammar candidates with this evidence model, provide an actual
+browser review journey, preserve explicit owner authority, then extend
+remaining typed shapes. No increase to the published problem count.
+
+Final isolated full suite: 508 passed (one existing Starlette deprecation warning); wheel built successfully. The earlier timing failure did not recur in the full rerun. CE-02c.2a remains a private development slice, pending browser integration and release compatibility revalidation. No restart or modification of the running 8014 deployment.
