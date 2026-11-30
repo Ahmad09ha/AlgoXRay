@@ -230,8 +230,12 @@ def test_permission_for_duplicate_values_is_not_a_uniqueness_guarantee():
                  "Output\nPrint one integer.\n")
     result = compile_ir(statement, ir())
     assert result["compiler"]["blockers"] == []
+    assert not any("unique" in note for note in result["compiler"]["canonicalization"])
+    # DE-15: a stated uniqueness on the list's own line is set by the compiler, with a note.
     required = compile_ir(statement.replace("may not be distinct", "must be distinct"), ir())
-    assert any("must be distinct" in blocker for blocker in required["compiler"]["blockers"])
+    assert required["manifest"]["fields"][1].get("unique") is True
+    assert any("unique set" in note for note in required["compiler"]["canonicalization"])
+    assert required["compiler"]["blockers"] == []
 
 
 def test_scalar_oddness_requires_the_matching_cited_predicate():

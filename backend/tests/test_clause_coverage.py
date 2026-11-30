@@ -105,8 +105,18 @@ def list_ir(relation=True, descending=True):
 def test_relations_and_order_flags_map_their_clauses():
     c = compile_ir(LIST, list_ir())["compiler"]
     assert c["clause_coverage"]["unmapped"] == []
+    # DE-15: the explicit chain itself states the relation; the compiler adds it and says so.
     k = compile_ir(LIST, list_ir(relation=False))["compiler"]
-    assert "Not represented: «1 ≤ k ≤ n ≤ 50» (a relations entry for two integer fields, min_from/max_from on a list, or a constraint quoting this sentence)" in k["blockers"]
+    assert "relation n ge k added: the source chain compares them" in k["canonicalization"]
+    assert k["clause_coverage"]["unmapped"] == []
+    # A relation stated only in words is not derived; the clause still blocks.
+    worded = LIST.replace("(1 ≤ k ≤ n ≤ 50)", "(1 ≤ n ≤ 50, 1 ≤ k ≤ 50); k is not greater than n")
+    no_rel = list_ir(relation=False)
+    no_rel["evidence"] = [e for e in no_rel["evidence"] if e["field"] == "a"] + [
+        {"field": f, "attribute": x, "quote": "1 ≤ %s ≤ 50" % f} for f in ("n", "k") for x in ("min", "max")]
+    w = compile_ir(worded, no_rel)["compiler"]
+    assert w["status"] == "needs_review" and not any("added" in x for x in w["canonicalization"])
+    assert any("k is not greater than n" in b for b in w["blockers"])
     d = compile_ir(LIST, list_ir(descending=False))["compiler"]
     # The restatement in parentheses is reported once, through the sentence it restates.
     assert d["clause_coverage"]["unmapped"] == ["The given sequence is non-increasing"]

@@ -103,7 +103,8 @@ def test_retry_uses_sample_feedback_and_no_fabricated_values():
     s="Input\nAn integer n (1 <= n <= 9).\nOutput\nPrint n.\nExamples\nInput\n3\nOutput\n3"
     good=make_ir([[integer()]])
     good["evidence"]=[{"field":"n","attribute":a,"quote":"1 <= n <= 9"} for a in ("min","max")]
-    bad=make_ir([[integer(hi=2)]])
+    # A wrong structure cannot be corrected from the source: the retry needs the samples.
+    bad=make_ir([[integer(),integer("k")]])
     provider=Sequence([bad,good])
     out=understand(s,None,provider,attempts=2)
     assert out["compiler"]["sample_origin"]=="source_labels"
@@ -111,6 +112,13 @@ def test_retry_uses_sample_feedback_and_no_fabricated_values():
     assert len(out["compiler"]["history"])==2
     assert "sample_mismatch" in provider.calls[-1][1]["repair_feedback"][0]
     assert out["intake"]["samples"]==[{"stdin":"3","stdout":"3"}]
+
+def test_a_value_contradicted_by_the_source_chain_is_corrected_without_a_retry():
+    s="Input\nAn integer n (1 <= n <= 9).\nOutput\nPrint n.\nExamples\nInput\n3\nOutput\n3"
+    provider=Sequence([make_ir([[integer(hi=2)]])])
+    out=understand(s,None,provider,attempts=1)
+    assert out["compiler"]["status"]=="draft_validated" and out["manifest"]["fields"][0]["max"]==9
+    assert any("n.max 2 replaced by 9" in x for x in out["compiler"]["canonicalization"])
 
 def test_recognized_grammar_is_not_auto_approved_without_model():
     s=("Input\nThe first line contains an integer n (1 <= n <= 100). "

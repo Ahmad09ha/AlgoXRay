@@ -251,7 +251,7 @@ def _chain(text):
 
 
 class _Manifest:
-    def __init__(self, s, manifest, evidence, checks, constraints, repeat_quote):
+    def __init__(self, s, manifest, evidence, checks, constraints, repeat_quote, statement=""):
         self.flat = s.replace("\n", " ")
         self.fields = {f["name"]: f for f in manifest["fields"]}
         self.manifest = manifest
@@ -266,6 +266,9 @@ class _Manifest:
         self.repeat_spans = self.spans(repeat_quote) if repeat_quote else []
         self.edges = [f for f in manifest["fields"] if f.get("kind") == "edges"]
         self.edge_names = {e["name"] for e in self.edges}
+        # DE-15: w_i names the list "weights" when the sentence is about its line.
+        from .v4_auto_cite import symbol_aliases
+        self.aliases = symbol_aliases(statement, manifest) if statement else {}
 
     def spans(self, quote):
         q = norm(quote)
@@ -284,6 +287,8 @@ class _Manifest:
             for f in self.fields:
                 if x.lower() == f.lower() or _base(x) == f.lower():
                     out.add(f)
+            if not out and x.lower() != _base(x) and _base(x) in self.aliases:
+                out.add(self.aliases[_base(x)])
         return out
 
     def values(self, field, attr):
@@ -540,7 +545,7 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
     s, found = source_clauses(statement)
     if found is None:
         return {"complete": False, "reason": "no Input section", "clauses": [], "unmapped": []}
-    mf = _Manifest(s, manifest, evidence, checks, list(constraints), repeat_quote)
+    mf = _Manifest(s, manifest, evidence, checks, list(constraints), repeat_quote, statement)
     graph = _GRAPH_CONTEXT.search(statement) is not None
     result, oracle = [], []
     primary = previous = None  # last bearing clause / last clause of any kind
@@ -600,7 +605,7 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
     for c in result:
         if c["status"] == "unmapped" and c["text"] not in hints:
             atom = next((a for a in c["atoms"] if not a["mapped_by"]), c["atoms"][0])
-            hints[c["text"]] = repair_hint(atom, bool(mf.edges))
+            hints[c["text"]] = repair_hint(atom, bool(mf.edges), c["text"])
     return {"complete": True, "clauses": result, "unmapped": unmapped, "hints": hints, "oracle_guarantees": oracle,
             "_spans": [(c["start"], c["end"]) for c in result if c["status"] != "unmapped"], "_source": mf.flat}
 
@@ -613,7 +618,7 @@ def formula_gap(statement):
     return next((show(text) for _, text, _, _ in found or () if FORMULA_MARK in text), "")
 
 
-def repair_hint(atom, has_edges):
+def repair_hint(atom, has_edges, clause=""):
     """What in the manifest could state an unmapped atom (repair feedback only)."""
     kind, text = atom["kind"], atom["text"]
     if kind == "formula_image":
@@ -634,6 +639,11 @@ def repair_hint(atom, has_edges):
         return "set unique: true on the list (a permutation also needs min 1 and max_from n)"
     if kind in ("sorted", "descending"):
         return "set %s: true on the list" % kind
+    if kind not in ("bound", "aggregate", "relation") and re.search(r"\b(?:evenness|parity|odd|even)\b", text + " " + clause, re.I):
+        # The expression language counts list items by remainder.
+        return ('declare a constraint whose quote is this sentence; a parity count uses {"count": {"of": "<list>", "mod": [2, 0]}} '
+                '(even items) or [2, 1] (odd items), e.g. exactly one item differs in parity: '
+                '{"any": [{"eq": [{"count": {"of": "<list>", "mod": [2, 0]}}, 1]}, {"eq": [{"count": {"of": "<list>", "mod": [2, 1]}}, 1]}]}')
     return "declare a constraint whose quote is this sentence"
 
 

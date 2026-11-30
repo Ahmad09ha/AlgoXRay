@@ -1,0 +1,432 @@
+﻿"""Deterministic source citation and grounded correction of model drafts (DE-15).
+
+The local model often states a correct value with a missing or wrong
+quotation, or a value that the source contradicts. Before a draft is sent
+back for repair, the compiler looks for the Input sentence about the same
+field that states it:
+
+* citation: an uncited attribute is cited by a source sentence about that
+  field that passes the ordinary literal check of `review_draft`;
+* correction: an unsupported value is replaced only by the value of an
+  explicit source statement about that field: a numeric chain naming the
+  field ("1 <= n <= 2*10^9", "1 <= a_i <= 100"), a word length bound
+  ("the length of each line does not exceed 100") or "distinct" on the
+  list's own line.
+
+A sentence is about a field when it names it (n, a_i, ai, a1), names its
+input line by ordinal ("the second line", "the only line"), speaks of every
+line or string, or continues a sentence of the same paragraph that is about
+it. Clause coverage still decides afterwards; nothing here can admit a value
+that the source does not state. No problem ID, title or algorithm name is used.
+"""
+import re
+
+from .v4_draft_review import notation, quote_in_source, review_draft
+from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP,
+                                 WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm)
+
+_ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
+_ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
+_CASE = re.compile(r"\b(?:of (?:each|a|every|the) (?:test ?case|case|test|query)|in (?:each|a|the) (?:test ?case|case))\b", re.I)
+_EVERY = re.compile(r"\b(?:each|every|all|both)\s+(?:of\s+(?:the|these)\s+)?(?:input\s+)?(?:lines?|strings?|words?|names?)\b", re.I)
+_LENGTH = re.compile(r"\blength\b|\bcharacters?\b|\bletters? long\b", re.I)
+_UNIQUE = dict(WORDS)["unique"]
+_AT_LEAST = re.compile(r"\bat least\b|\bno (?:less|fewer|smaller) than\b|\bnot (?:less|fewer|smaller) than\b", re.I)
+CITABLE = ("min", "max", "alphabet", "choices")
+
+
+def source_sentences(statement):
+    """Input-section sentences (and guarantee sentences elsewhere), in the
+    typographic normal form used by quotation matching."""
+    lines = [x.strip() for x in statement.split("\n")]
+    try:
+        a = lines.index("Input")
+        b = a + 1 + lines[a + 1:].index("Output")
+    except ValueError:
+        return []
+    out = []
+    for i, line in enumerate(lines):
+        if not line or i in (a, b):
+            continue
+        inside = a < i < b
+        flat = notation(line)
+        cuts = [0] + [m.end() for m in _SENTENCE.finditer(flat)] + [len(flat)]
+        for x, y in zip(cuts, cuts[1:]):
+            s = flat[x:y].strip()
+            if s and (inside or _MARKER.search(s)):
+                out.append({"text": s, "para": i, "inside": inside})
+    return out
+
+
+def _names(token, fields):
+    """Fields a source token names: the exact name, or its indexed form (a_i, ai, a1)."""
+    if token in ("a", "A", "I"):  # articles and the pronoun are not variables
+        return set()
+    out = set()
+    for f in fields:
+        low = f.lower()
+        if token.lower() == low or (_base(token) == low and token.lower() != low):
+            out.add(f)
+    return out
+
+
+def named_fields(text, fields):
+    out = set()
+    for token in _idents(text):
+        out |= _names(token, fields)
+    return out
+
+
+def subjects(sentences, manifest):
+    """For each sentence, the fields it is about (see module docstring)."""
+    fields = [f["name"] for f in manifest["fields"]]
+    lines = manifest["lines"]
+    repeated = "repeat" in manifest
+    result, last = [], {}
+    for s in sentences:
+        t = s["text"]
+        subj = named_fields(t, fields)
+        m = _ORD.search(t) if s["inside"] else None
+        # With repeated cases the statement's line count includes the count
+        # line; only an ordinal "of each test case" counts body lines.
+        if m and (not repeated or _CASE.search(t)):
+            w = m.group(1).lower()
+            k = (len(lines) - 1 if w == "last" else 0 if w in ("only", "single") and len(lines) == 1
+                 else _ORDINALS.get(w))
+            if k is not None and k < len(lines):
+                subj |= set(lines[k])
+        if s["inside"] and _EVERY.search(t) and not repeated:
+            subj |= set(fields)
+        if not subj and s["inside"]:
+            subj = set(last.get(s["para"], ()))
+        if subj:
+            last[s["para"]] = subj
+        result.append(subj)
+    return result
+
+
+def _supports(statement, manifest, field, attr, quote):
+    try:
+        r = review_draft(statement, manifest, [{"field": field, "attribute": attr, "quote": quote}], [])
+    except (ValueError, TypeError, KeyError):
+        return False
+    return r["checks"][0]["status"] == "literal_present_requires_semantic_review"
+
+
+def _choice_blocks(statement):
+    """Runs of consecutive Input lines that each start with one quoted token."""
+    raw = statement.split("\n")
+    lines = [x.strip() for x in raw]
+    try:
+        a = lines.index("Input")
+        b = a + 1 + lines[a + 1:].index("Output")
+    except ValueError:
+        return []
+    blocks, run = [], []
+    for i in range(a + 1, b + 1):
+        if i < b and re.match(r'"[!-~]+?"\s*\(without quotes\)', lines[i]):
+            run.append(raw[i])
+            continue
+        if len(run) >= 2:
+            blocks.append("\n".join(run))
+        run = []
+    return blocks
+
+
+def _chains(text):
+    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), norm(text))
+    return _chain(masked)
+
+
+def _closed_chains(text, fields, lists=()):
+    """[(field, low, high)] for closed numeric chains whose middle names the field."""
+    out = []
+    for terms, ops in _chains(text):
+        if len(terms) != 3 or any(op not in ("≤", "<") for op in ops):
+            continue
+        (_, lo), (_, mid), (_, hi) = terms
+        if not (_NUM_FULL.match(lo) and _NUM_FULL.match(hi)):
+            continue
+        low, high = _value(lo), _value(hi)
+        if low is None or high is None:
+            continue
+        low += ops[0] == "<"
+        high -= ops[1] == "<"
+        for member in mid.split(GROUP_SEP):
+            f = _single_field(member, fields, lists)
+            if f:
+                out.append((f, low, high))
+    return out
+
+
+def _counted_noun(sentence, name):
+    """The noun that `name` counts in its defining sentence ("n ... the number of cards")."""
+    m = re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])[^.;]*?\bthe (?:number|count|amount|quantity) of (?:the )?([A-Za-z]{3,})", sentence, re.I)
+    return m.group(1).lower() if m else None
+
+
+def _mentions(text, noun):
+    stem = noun[:-1] if noun.endswith("s") else noun
+    return re.search(r"\b" + re.escape(stem) + r"s?\b", text, re.I) is not None
+
+
+def cite_counted_length(statement, manifest, sentences, subj):
+    """A list whose line describes the things an earlier integer counts has that length.
+
+    "n (1 <= n <= 1000) - the number of cards" + "the second line contains the
+    numbers on the cards": the length of the list is n, cited by n's sentence.
+    """
+    added = []
+    for f in manifest["fields"]:
+        g = f.get("length_from")
+        if f.get("kind") != "ints" or type(g) is not str:
+            continue
+        defining = [s["text"] for s in sentences if s["inside"] and _counted_noun(s["text"], g)]
+        if len(defining) != 1:
+            continue
+        noun = _counted_noun(defining[0], g)
+        own = [s["text"] for s, about in zip(sentences, subj) if s["inside"] and f["name"] in about and s["text"] != defining[0]]
+        if own and any(_mentions(t, noun) for t in own) and quote_in_source(defining[0], statement):
+            added.append({"field": f["name"], "attribute": "length_from", "quote": defining[0]})
+    return added
+
+
+_OP_NAME = {"\u2264": "le", "<": "lt", "\u2265": "ge", ">": "gt"}
+_OP_FLIP = {"le": "ge", "lt": "gt", "ge": "le", "gt": "lt"}
+
+
+_INDEXED = re.compile(r"[A-Za-z]+(?:_\{?[A-Za-z0-9]{1,3}\}?|[ij]|\d{1,2})'*")
+
+
+def _single_field(term, fields, lists=()):
+    """The one field a whole chain term names (n, a_i, |s|), else None.
+
+    An indexed element (w_i) that names no field is the only list of the
+    sentence's line when there is exactly one (`lists`): models name lists
+    descriptively ("weights") while the source writes w_i.
+    """
+    idents = _idents(term.strip("|() "))
+    if len(idents) != 1 or _NUM_FULL.match(term):
+        return None
+    found = _names(idents[0], fields)
+    if not found and len(lists) == 1 and _INDEXED.fullmatch(idents[0]) and not _names(_base(idents[0]), fields):
+        return next(iter(lists))
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _line_lists(manifest, about):
+    return {n for n in about for f in manifest["fields"] if f["name"] == n and f.get("kind") == "ints"}
+
+
+def symbol_aliases(statement, manifest):
+    """{source symbol: list field} for indexed elements (w_i, w1) that name no
+    field and appear in a sentence about exactly one list's line."""
+    sentences = source_sentences(statement)
+    if not sentences:
+        return {}
+    fields = [f["name"] for f in manifest["fields"]]
+    found = {}
+    for s, about in zip(sentences, subjects(sentences, manifest)):
+        lists = _line_lists(manifest, about)
+        if not s["inside"] or len(lists) != 1:
+            continue
+        for token in _idents(s["text"]):
+            if _INDEXED.fullmatch(token) and not _names(token, fields) and not _names(_base(token), fields):
+                found.setdefault(_base(token), set()).update(lists)
+    return {k: next(iter(v)) for k, v in found.items() if len(v) == 1}
+
+
+def chain_links(text, fields):
+    """[(left term, op, right term)] of every adjacent pair in the source chains."""
+    out = []
+    for terms, ops in _chains(text):
+        for (_, a), op, (_, b) in zip(terms, ops, terms[1:]):
+            out.append((a, op, b))
+    return out
+
+
+def chain_fields(text, fields, lists=()):
+    """Fields named by a chain term next to a number ("2 <= n <= m <= 50": n and m)."""
+    out = set()
+    for a, op, b in chain_links(text, fields):
+        for x, y in ((a, b), (b, a)):
+            if _NUM_FULL.match(y):
+                for member in x.split(GROUP_SEP):
+                    f = _single_field(member, fields, lists)
+                    if f:
+                        out.add(f)
+    return out
+
+
+def chain_bounds(sentences, fields, lists_of=None):
+    """{(field, min|max): {value}} from closed numeric chains naming the field."""
+    found = {}
+    for i, s in enumerate(sentences):
+        if not s["inside"]:
+            continue
+        for f, low, high in _closed_chains(s["text"], fields, lists_of[i] if lists_of else ()):
+            found.setdefault((f, "min"), set()).add(low)
+            found.setdefault((f, "max"), set()).add(high)
+    return found
+
+
+def _word_length_bounds(sentences, subj, field):
+    found = {}
+    for s, about in zip(sentences, subj):
+        t = s["text"]
+        if field not in about or not s["inside"] or not _LENGTH.search(t) or _AGGREGATE.search(t):
+            continue
+        for m in _RANGE_NUM.finditer(t):
+            found.setdefault("min", set()).add(_value(m.group(1)))
+            found.setdefault("max", set()).add(_value(m.group(2)))
+        for m in _CMP_NUM.finditer(t):
+            found.setdefault("min" if _AT_LEAST.match(m.group(0)) else "max", set()).add(_value(m.group(1)))
+    return {k: v for k, v in found.items() if None not in v}
+
+
+def _list_size(field, fields):
+    if type(field.get("length")) is int:
+        return field["length"]
+    parent = fields.get(field.get("length_from"), {})
+    return parent.get("declared_max", parent.get("max")) if type(parent.get("max")) is int else None
+
+
+def correct(statement, manifest):
+    """Replace unsupported values by explicit source values. Returns notes."""
+    sentences = source_sentences(statement)
+    if not sentences:
+        return []
+    fields = {f["name"]: f for f in manifest["fields"]}
+    subj = subjects(sentences, manifest)
+    notes = []
+    lists_of = [_line_lists(manifest, about) for about in subj]
+    chains = chain_bounds(sentences, list(fields), lists_of)
+    for (name, attr), values in sorted(chains.items()):
+        f = fields[name]
+        if (len(values) != 1 or f.get("kind") not in ("int", "ints", "word") or "decimal_min" in f
+                or "choices" in f or (attr + "_from") in f or "max_from_factor" in f):
+            continue
+        value = next(iter(values))
+        if f.get(attr) != value and type(f.get(attr)) is int:
+            notes.append("%s.%s %s replaced by %s: the source inequality naming %s" % (name, attr, f[attr], value, name))
+            f[attr] = value
+    for name, f in fields.items():
+        if f.get("kind") != "word" or "choices" in f or "decimal_min" in f:
+            continue
+        for attr, values in _word_length_bounds(sentences, subj, name).items():
+            if (name, attr) in chains or len(values) != 1 or type(f.get(attr)) is not int:
+                continue
+            value = next(iter(values))
+            if f[attr] != value:
+                notes.append("%s.%s %s replaced by %s: the source length bound of this line" % (name, attr, f[attr], value))
+                f[attr] = value
+    order = [f["name"] for f in manifest["fields"]]
+    for s, lists in zip(sentences, lists_of):
+        if not s["inside"]:
+            continue
+        for terms, ops in _chains(s["text"]):
+            # "1 <= w_i <= n": every element is bounded by an earlier integer.
+            if len(terms) == 3 and all(op == "\u2264" for op in ops) and _NUM_FULL.match(terms[0][1]):
+                lst = _single_field(terms[1][1], order, lists)
+                par = _single_field(terms[2][1], order)
+                if (lst and par and fields[lst].get("kind") == "ints" and fields[par].get("kind") == "int"
+                        and order.index(par) < order.index(lst) and "max_from" not in fields[lst]
+                        and "max_from_factor" not in fields[lst] and _value(terms[0][1]) is not None):
+                    f, p = fields[lst], fields[par]
+                    f["max_from"], f["min"], f["max"] = par, _value(terms[0][1]), p.get("declared_max", p["max"])
+                    notes.append("%s.max_from set to %s: the source bounds every element by %s" % (lst, par, par))
+            # "2 <= n <= m <= 50": a relation between two integer fields.
+            for (_, a), op, (_, b) in zip(terms, ops, terms[1:]):
+                left, right = _single_field(a, order), _single_field(b, order)
+                if (not left or not right or left == right or op not in _OP_NAME
+                        or fields[left].get("kind") != "int" or fields[right].get("kind") != "int"):
+                    continue
+                name = _OP_NAME[op]
+                if order.index(left) > order.index(right):
+                    left, right, name = right, left, _OP_FLIP[name]
+                rel = manifest.get("relations") or []
+                if any((r.get("left"), r.get("right")) == (left, right) for r in rel if type(r) is dict):
+                    continue
+                candidate = rel + [{"left": left, "op": name, "right": right}]
+                # Only a relation the draft can still satisfy is added; otherwise
+                # the clause stays unmapped and is fed back as before.
+                try:
+                    from .v4_domain_proof import prove_constructible
+                    prove_constructible([f for f in manifest["fields"] if f.get("kind") != "edges"], candidate)
+                except (ValueError, TypeError, KeyError):
+                    continue
+                manifest["relations"] = candidate
+                notes.append("relation %s %s %s added: the source chain compares them" % (left, name, right))
+    for (s, about) in zip(sentences, subj):
+        if not s["inside"] or not _UNIQUE.search(s["text"]):
+            continue
+        lists = [n for n in about if fields[n].get("kind") == "ints" and not fields[n].get("unique")]
+        if len(lists) != 1:
+            continue
+        f = fields[lists[0]]
+        size = _list_size(f, fields)
+        if type(f.get("min")) is int and type(f.get("max")) is int and type(size) is int and f["max"] - f["min"] + 1 >= size:
+            f["unique"] = True
+            notes.append("%s.unique set: the source says its values are distinct" % f["name"])
+    return notes
+
+
+def cite(statement, manifest, evidence):
+    """Evidence entries for uncited attributes, from sentences about the field."""
+    sentences = source_sentences(statement)
+    if not sentences:
+        return [], []
+    try:
+        missing = review_draft(statement, manifest, list(evidence), [])["uncited_attributes"]
+    except (ValueError, TypeError, KeyError):
+        return [], []
+    fields = [f["name"] for f in manifest["fields"]]
+    subj = subjects(sentences, manifest)
+    added = []
+    for item in missing:
+        field, attr = item.split(".", 1)
+        if attr == "length_from":
+            added += [e for e in cite_counted_length(statement, manifest, sentences, subj) if e["field"] == field]
+            continue
+        if attr not in CITABLE:
+            continue
+        candidates = [s["text"] for s, about in zip(sentences, subj) if field in about]
+        if attr == "choices":
+            candidates = _choice_blocks(statement) + candidates
+        order = sorted(range(len(candidates)), key=lambda i: (field not in named_fields(candidates[i], fields), i))
+        for i in order:
+            if quote_in_source(candidates[i], statement) and _supports(statement, manifest, field, attr, candidates[i]):
+                added.append({"field": field, "attribute": attr, "quote": candidates[i]})
+                break
+    # A field named in a source inequality is cited by that inequality's sentence,
+    # so the clause maps even when the model quoted only a bare number.
+    have = {(e.get("field"), e.get("attribute"), e.get("quote")) for e in list(evidence) + added if type(e) is dict}
+    by_name = {f["name"]: f for f in manifest["fields"]}
+    for s, about in zip(sentences, subj):
+        if not s["inside"]:
+            continue
+        lists = _line_lists(manifest, about)
+        for field in sorted({f for f, _, _ in _closed_chains(s["text"], fields, lists)} | chain_fields(s["text"], fields, lists)):
+            for attr in ("min", "max"):
+                if (field, attr, s["text"]) in have or attr not in by_name[field]:
+                    continue
+                if _supports(statement, manifest, field, attr, s["text"]):
+                    added.append({"field": field, "attribute": attr, "quote": s["text"]})
+                    have.add((field, attr, s["text"]))
+    notes = ["source citation %s.%s «%s»" % (e["field"], e["attribute"], e["quote"][:100]) for e in added]
+    return added, notes
+
+
+def prune(statement, manifest, evidence, limit=48):
+    """Drop quotations that verify nothing when the list would exceed the limit."""
+    if len(evidence) <= limit:
+        return evidence
+    kept = []
+    for e in evidence:
+        try:
+            ok = _supports(statement, manifest, e["field"], e["attribute"], e["quote"])
+        except (KeyError, TypeError):
+            ok = False
+        if ok:
+            kept.append(e)
+    return kept[:limit]

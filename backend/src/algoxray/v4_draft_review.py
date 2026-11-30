@@ -108,8 +108,14 @@ def literal_numbers(quote):
     return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
 
 def alphabet_supported(value, quote):
-    return ((value == string.ascii_lowercase and re.search(r"\blowercase (?:Latin|English) letters\b",quote,re.I) is not None and not re.search(r"uppercase",quote,re.I)) or
-            (value == string.ascii_letters and re.fullmatch(r"(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters",quote,re.I) is not None))
+    lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters\b",quote,re.I) is not None
+    upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters\b",quote,re.I) is not None
+    mixed=re.search(r"\b(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters\b",quote,re.I) is not None
+    return ((value == string.ascii_lowercase and lower and not re.search(r"uppercase|capital",quote,re.I)) or
+            (value == string.ascii_uppercase and upper and not re.search(r"lowercase|small",quote,re.I)) or
+            (value == string.ascii_letters and mixed) or
+            (value == string.digits and re.search(r"\b(?:only (?:of )?digits|consists? (?:only )?of digits|digits only)\b",quote,re.I) is not None
+             and not re.search(r"letters?",quote,re.I)))
 
 def explicit_token_choices(quote):
     """Recognize exhaustive, explicit token lists or two-component permutations.
@@ -118,6 +124,10 @@ def explicit_token_choices(quote):
     ASCII token, and keep the exact source quotation for semantic review.
     """
     clause=" ".join(quote.split())
+    # Consecutive source lines, each one quoted alternative: '"Cube" (without quotes), if ...'.
+    listed=re.findall(r'"([!-~]+?)"\s*\(without quotes\)',clause)
+    if len(listed)>=2 and re.fullmatch(r'(?:"[!-~]+?"\s*\(without quotes\)[^"]*)+',clause):
+        return sorted(set(listed))
     short=re.fullmatch(r'contains either characters "([01]{2})", if [A-Za-z]+ put the i-th magnet in the "plus-minus" position, or characters "([01]{2})", if [A-Za-z]+ put the magnet in the "minus-plus" position\.',clause)
     if short and set(short.groups())=={"01","10"}:return sorted(short.groups())
     composition=re.fullmatch(
@@ -335,6 +345,10 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         elif attr=="choices":
             parsed=explicit_token_choices(quote)
             literal=found and parsed is not None and sorted(value)==parsed
+        elif (attr=="min" and fields[field]["kind"] in ("int","ints") and found and "min_from" not in fields[field] and
+              ((value==1 and re.search(r"(?<!non-)\b(?:natural|positive)\b",quote,re.I)) or (value==0 and re.search(r"\bnon-?negative\b",quote,re.I)))):
+            # "n natural numbers", "a positive integer n": the word is the lower bound.
+            literal=True
         else:
             literal=found and (str(value) in literal_numbers(quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"

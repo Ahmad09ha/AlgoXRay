@@ -125,6 +125,10 @@ def source_candidate(statement):
             return to_ir(m,evidence,repeat_quote=repeat_evidence(statement,m["repeat"]) if "repeat" in m else "")
     return None
 
+NOTE_GUIDANCE=("unresolved is only for an input guarantee of the source that the draft does not represent, quoted exactly. "
+    "Remove remarks about integer overflow, data types, languages, algorithms, complexity or the output. "
+    "If every input guarantee is represented, write exactly: The statement does not provide any further input constraints.")
+
 def compile_ir(statement,ir,intake=None):
     """Compile a declarative IR; return draft + falsification checks, not approval."""
     if type(ir) is not dict:
@@ -195,6 +199,10 @@ def compile_ir(statement,ir,intake=None):
     graph_notes,graph_evidence=canonical_graph_counts(statement,manifest,ir.get("evidence",[]))
     if graph_notes:
         canonical_notes.extend(graph_notes);ir={**ir,"evidence":graph_evidence}
+    # DE-15: an unsupported value is replaced only by an explicit source value
+    # about the same field (numeric chain, word length bound, "distinct").
+    from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
+    canonical_notes.extend(correct_from_source(statement,manifest))
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -221,6 +229,9 @@ def compile_ir(statement,ir,intake=None):
     if flagged:
         evidence=evidence+flagged
         canonical_notes.append("graph flag cited from the sentence that states it: "+"; ".join("%s.%s \u00ab%s\u00bb"%(e["field"],e["attribute"],e["quote"][:100]) for e in flagged))
+    cited,cite_notes=cite_from_source(statement,manifest,evidence)
+    if cited:
+        evidence=prune_evidence(statement,manifest,evidence+cited);canonical_notes.extend(cite_notes)
     if intake and sample_issues(manifest,intake):
         repaired=structural_repair(manifest,intake,evidence,statement)
         if repaired is not None:
@@ -229,6 +240,9 @@ def compile_ir(statement,ir,intake=None):
             added,note=cite_dependent_lengths(statement,manifest,evidence)
             if added:
                 evidence=evidence+added;canonical_notes.append(note)
+            cited,cite_notes=cite_from_source(statement,manifest,evidence)
+            if cited:
+                evidence=prune_evidence(statement,manifest,evidence+cited);canonical_notes.extend(cite_notes)
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
@@ -920,6 +934,10 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             if best is None or len(compiled["compiler"]["blockers"])<len(best["compiler"]["blockers"]):best=compiled
             if not compiled["compiler"]["blockers"]:break
             feedback=compiled["compiler"]["blockers"][:6]
+            # DE-15: a note of the model that blocks is not an input guarantee
+            # gap the compiler found; say what the unresolved list is for.
+            if any(b in (ir.get("unresolved") or []) for b in compiled["compiler"]["blockers"]):
+                feedback.append(NOTE_GUIDANCE)
         except (ProviderError,CompileError,ValueError,TypeError,KeyError) as exc:
             last=exc;code=getattr(exc,"code","provider_or_contract_error")
             history.append({"stage":"compile","attempt":attempt+1,"status":"rejected","code":code,"reason":str(exc)[:220]})
