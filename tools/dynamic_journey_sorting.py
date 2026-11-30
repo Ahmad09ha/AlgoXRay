@@ -2,6 +2,7 @@
 
 from heapq import nlargest, nsmallest
 from itertools import combinations
+import re
 from textwrap import dedent
 
 
@@ -119,10 +120,10 @@ def boats_oracle(raw):
     return lines(best(a) for a in boats_input(raw))
 
 
-def case(problem, read, oracle, reference, bug, witness, invalid):
-    number = problem.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-    return {"url": f"https://codeforces.com/problemset/problem/{number}/{problem[len(number):]}",
-            "family": "sorting_greedy", "legal": read, "oracle": oracle,
+def case(problem, read, oracle, reference, bug, witness, invalid, *, family="sorting_greedy"):
+    number, index = re.fullmatch(r"(\d+)([A-Z][0-9]?)", problem).groups()
+    return {"url": f"https://codeforces.com/problemset/problem/{number}/{index}",
+            "family": family, "legal": read, "oracle": oracle,
             "reference": dedent(reference).lstrip(), "bug": bug, "witness": witness, "invalid": invalid}
 
 
