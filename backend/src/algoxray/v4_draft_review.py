@@ -67,7 +67,8 @@ def notation(text):
     t=re.sub(r"(?<=\d)\\[,;:!]\s*(?=\d{3}(?!\d))"," ",t)
     t=re.sub(r"\\leq?(?![A-Za-z])|<=|\u2a7d","\u2264",t)
     t=re.sub(r"\\geq?(?![A-Za-z])|>=|\u2a7e","\u2265",t)
-    t=re.sub(r"\^\s*\(\s*(\d{1,3})\s*\)",r"^\1",t)
+    # DE-18: a decimal exponent in parentheses or TeX braces: 10^(9), 10^{14}.
+    t=re.sub(r"\^\s*[({]\s*(\d{1,3})\s*[)}]",r"^\1",t)
     return _SPACES.sub(" ",t).strip()
 
 def quote_in_source(quote,statement):

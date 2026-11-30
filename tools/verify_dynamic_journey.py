@@ -37,6 +37,7 @@ from dynamic_journey_prefix import PREFIX_CASES
 from dynamic_journey_windows import WINDOW_CASES
 from dynamic_journey_dp import DP_CASES
 from dynamic_journey_heldout import HELDOUT_CASES
+from dynamic_journey_heldout2 import HELDOUT2_CASES
 
 
 def ints(raw):
@@ -410,7 +411,7 @@ def same(spec, got, want):
 
 SETS = {"de05": CASES, "graph": GRAPH_CASES, "sorting": SORTING_CASES, "binary": BINARY_CASES,
         "prefix": PREFIX_CASES, "windows": WINDOW_CASES, "dp": DP_CASES,
-        "heldout": HELDOUT_CASES}
+        "heldout": HELDOUT_CASES, "heldout2": HELDOUT2_CASES}
 ALL_CASES = {pid: spec for cases in SETS.values() for pid, spec in cases.items()}
 
 

@@ -243,7 +243,10 @@ def test_scalar_oddness_requires_the_matching_cited_predicate():
                  "The second line contains n integers a_i (1 ≤ a_i ≤ 100).\nOutput\nPrint one integer.\n")
     odd = {"eq": [{"mod": [{"ref": "n"}, 2]}, 1]}
     unrelated = {"ge": [{"ref": "n"}, 3]}
-    assert any("n is odd" in item for item in compile_ir(statement, ir())["compiler"]["blockers"])
+    # DE-18: with no constraint the stated parity is added exactly ...
+    auto = compile_ir(statement, ir())
+    assert odd in auto["manifest"]["constraints"] and not any("n is odd" in item for item in auto["compiler"]["blockers"])
+    # ... but a model constraint that quotes the clause with another predicate still blocks.
     assert any("n is odd" in item for item in compile_ir(
         statement, ir(constraints=[{"predicate": unrelated, "quote": "n is odd"}]))["compiler"]["blockers"])
     ready = compile_ir(statement, ir(constraints=[{"predicate": odd, "quote": "n is odd"}]))

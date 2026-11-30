@@ -173,7 +173,9 @@ def compile_ir(statement,ir,intake=None):
     known_decimal=exact_decimal_candidate(statement,{})
     if known_decimal is not None and (manifest["fields"]!=known_decimal[0]["fields"] or manifest["lines"]!=known_decimal[0]["lines"] or ir.get("repeat") or ir.get("relations")):
         raise CompileError("missing_exact_range","Exact source integer range must be represented without precision loss")
-    pending=list(ir["unresolved"]);repeat_quote=""
+    # DE-18: a note that only advises a wide integer type ("use 64-bit integers") states no input constraint.
+    from .v4_clause_coverage import _DATA_TYPE
+    pending=[u for u in ir["unresolved"] if not (type(u) is str and _DATA_TYPE.search(u) and not re.search(r"[\u2264\u2265<>=]|\\[lg]eq?\b",u))];repeat_quote=""
     if "repeat" in ir:
         r=ir["repeat"]
         manifest["repeat"]={"min":r["min"],"max":r["max"]}
@@ -185,6 +187,8 @@ def compile_ir(statement,ir,intake=None):
         canonical_notes.append(note)
     for note in unsupported_element_refs(manifest,ir.get("evidence",[])):
         canonical_notes.append(note)
+    ir,parity_notes=parity_constraints(statement,ir,manifest)
+    canonical_notes.extend(parity_notes)
     if ir.get("constraints"):
         items=ir["constraints"]
         if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
@@ -203,6 +207,9 @@ def compile_ir(statement,ir,intake=None):
     # about the same field (numeric chain, word length bound, "distinct").
     from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
     canonical_notes.extend(correct_from_source(statement,manifest))
+    # DE-18: an integer field beyond the worker's integer range keeps its exact
+    # domain as a positive decimal string; evidence moves with it.
+    ir={**ir,"evidence":_kind_evidence(manifest,widen_integers(manifest,canonical_notes,ir.get("evidence") or []))}
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -447,6 +454,16 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                 if not out["relations"]:out.pop("relations")
                 return out,[e for e in ev if e.get("field")!=c["name"]]
             edits.append((to_repeat,"count %s moved to repeat {min:%d,max:%d}: every published sample has that many bodies"%(first["name"],first["min"],first["max"])))
+    # DE-18: t values, one per line, drafted as one list of length t.
+    if ("repeat" not in manifest and len(fields)==2 and first["kind"]=="int" and first["min"]>=1 and manifest["lines"]==[[first["name"]],[fields[1]["name"]]]
+            and fields[1]["kind"]=="ints" and fields[1].get("length_from")==first["name"] and not manifest.get("relations")
+            and not any(k in fields[1] for k in ("unique","sorted","descending","min_from","max_from","max_from_factor"))
+            and samples and all(_one_per_line(s["stdin"]) for s in samples)):
+        def to_scalar_repeat(m,ev,c=first,lst=fields[1]):
+            body={"name":lst["name"],"kind":"int","min":lst["min"],"max":lst["max"]}
+            out={**m,"fields":[body],"lines":[[lst["name"]]],"repeat":{"min":c["min"],"max":c["max"]}}
+            return out,[e for e in ev if e.get("field")!=c["name"] and not (e.get("field")==lst["name"] and e.get("attribute")=="length_from")]
+        edits.append((to_scalar_repeat,"list %s of length %s read as %s cases of one integer each: every published sample has one value per line"%(fields[1]["name"],first["name"],first["name"])))
     for f in fields:
         cited=[e["quote"] for e in evidence if type(e) is dict and e.get("field")==f["name"] and type(e.get("quote")) is str]
         if f["kind"]=="ints" and "length" in f:
@@ -478,6 +495,58 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                     return {**m,"fields":changed},kept
                 edits.append((to_digits,"list %s read as one string of digits: the source gives it as a digit string and every published sample writes it without spaces"%f["name"]))
     return edits+_edge_list_edits(manifest,evidence,statement)
+
+INT_LIMIT=10**15
+
+def widen_integers(manifest,notes,evidence):
+    """DE-18: a positive integer field above 10^15 (x <= 10^18) becomes an exact decimal word.
+
+    Only a field nothing else refers to (no relation, size or bound) is
+    widened. Its min/max citations stay: review reads them as the decimal
+    bounds, and every decimal field still needs the owner's semantic review.
+    """
+    refs={r.get(k) for r in manifest.get("relations",[]) if type(r) is dict for k in ("left","right")}
+    refs|={f.get(k) for f in manifest["fields"] for k in ("length_from","count_from","vertices_from","rows_from","cols_from","min_from","max_from","positive_steps_from")}
+    refs|={(manifest.get("repeat") or {}).get("total",{}).get("of")} if type((manifest.get("repeat") or {}).get("total")) is dict else set()
+    widened=set()
+    for i,f in enumerate(manifest["fields"]):
+        if (f.get("kind")=="int" and set(f)=={"name","kind","min","max"} and type(f["min"]) is int and type(f["max"]) is int
+                and 1<=f["min"]<=f["max"] and f["max"]>INT_LIMIT and f["max"]<=10**100 and f["name"] not in refs):
+            lo,hi=str(f["min"]),str(f["max"])
+            manifest["fields"][i]={"name":f["name"],"kind":"word","min":len(lo),"max":len(hi),"alphabet":"0123456789","decimal_min":lo,"decimal_max":hi}
+            widened.add(f["name"])
+            notes.append("%s %s..%s kept exactly as a decimal string: integers above 10^15 are generated as decimal text"%(f["name"],lo,hi))
+    return evidence
+
+def _kind_evidence(manifest,evidence):
+    """Drop citations of attributes the corrected field kind cannot have (an alphabet of an integer)."""
+    ints={f["name"] for f in manifest["fields"] if f.get("kind")=="int"}
+    return [e for e in evidence if not (type(e) is dict and e.get("field") in ints and e.get("attribute") in ("alphabet","choices","length","length_from","separator"))]
+
+def parity_constraints(statement,ir,manifest):
+    """DE-18: "n is odd" in Input becomes the exact constraint mod(n, 2) = 1.
+
+    The clause is quoted verbatim from the source and names one integer field;
+    clause coverage then checks it like any model-written constraint.
+    """
+    from .v4_draft_review import notation
+    section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
+    if not section:return ir,[]
+    ints={f["name"] for f in manifest["fields"] if f["kind"]=="int"}
+    have=[c for c in (ir.get("constraints") or []) if type(c) is dict]
+    added,notes=[],[]
+    for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\1 (?:is|must be) (odd|even)\b",section.group(1)):
+        name,word=m.group(2),m.group(3).lower()
+        if name not in ints:continue
+        predicate={"eq":[{"mod":[{"ref":name},2]},int(word=="odd")]}
+        if any(c.get("predicate")==predicate for c in have+added):continue
+        # A model constraint that quotes this clause is checked as written, never overridden.
+        clause=notation(m.group(0))
+        if any(type(c.get("quote")) is str and (clause in notation(c["quote"]) or notation(c["quote"]) in clause) for c in have):continue
+        added.append({"predicate":predicate,"quote":m.group(0)})
+        notes.append("constraint mod(%s, 2) = %d added: the source states %s is %s"%(name,int(word=="odd"),name,word))
+    if not added:return ir,[]
+    return {**ir,"constraints":have+added},notes
 
 def uncapped(manifest):
     """The manifest with every generation cap undone: declared_max restored.
@@ -733,6 +802,11 @@ def infer_layout(manifest,intake):
             found.append(lines)
             if len(found)>1:return None
     return found[0] if found else None
+
+def _one_per_line(stdin):
+    """The sample is a count t followed by exactly t lines of one token each."""
+    rows=_sample_lines(stdin)
+    return len(rows)>=2 and re.fullmatch(r"\d+",rows[0].strip()) is not None and len(rows)-1==int(rows[0]) and all(len(r.split())==1 for r in rows[1:])
 
 def _sample_lines(stdin):
     return [x for x in stdin.replace("\r\n","\n").strip("\n").split("\n")]

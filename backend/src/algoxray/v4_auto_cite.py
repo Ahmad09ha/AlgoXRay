@@ -260,6 +260,8 @@ def chain_fields(text, fields, lists=()):
 
 _DESCR = re.compile(r"\s[\u2014\u2013]\s|\s--?\s")
 _LEN_OF = re.compile(r"^(?:the |its )?(?:length|size) of (?:the |this |given |each |a )?([A-Za-z]{3,})", re.I)
+_CONSISTING = re.compile(r"\b(string|word|password|name)\b(?:\s+[A-Za-z]\w{0,3})?,?\s+(?:that\s+)?(?:consisting|consists|composed|made up)\s+of\s+(?:exactly\s+)?"
+                         r"([A-Za-z]\w{0,3})\s+(?:[\w'-]+\s+){0,4}?(?:letters|characters|symbols|digits)\b", re.I)
 _WORD_NOUNS = {"string", "word", "name", "password", "text", "message"}
 _LIST_NOUNS = {"array", "sequence", "list", "permutation"}
 
@@ -290,6 +292,14 @@ def described_lengths(sentences, manifest):
             m = _LEN_OF.match(d)
             if m:
                 out.append((g, m.group(1).lower(), s["text"]))
+    # DE-18: "a string s, consisting of n uppercase English letters" states the length too.
+    for s in sentences:
+        if not s["inside"]:
+            continue
+        for m in _CONSISTING.finditer(s["text"]):
+            g = [f for f in sorted(_names(m.group(2), ints))]
+            if len(g) == 1 and (g[0], m.group(1).lower(), s["text"]) not in out:
+                out.append((g[0], m.group(1).lower(), s["text"]))
     return out
 
 
@@ -383,6 +393,18 @@ def correct(statement, manifest):
     notes = repeat_total(statement, manifest)
     lists_of = [_line_lists(manifest, about) for about in subj]
     chains = chain_bounds(sentences, list(fields), lists_of)
+    # DE-18: a field the source calls an integer and bounds by value is an
+    # integer, even when the model wrote it as a string of digits (n <= 10^14).
+    for name, f in fields.items():
+        if (f.get("kind") == "word" and f.get("alphabet") and set(f["alphabet"]) <= set("0123456789")
+                and not any(k in f for k in ("choices", "decimal_min", "length_from", "separator", "required_groups", "exclude_repeated_token"))
+                and len(chains.get((name, "min"), ())) == 1 and len(chains.get((name, "max"), ())) == 1
+                and any(s["inside"] and re.search(r"\bintegers?\b[^.;]*?(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name), s["text"])
+                        for s in sentences)):
+            low, high = next(iter(chains[(name, "min")])), next(iter(chains[(name, "max")]))
+            f.clear()
+            f.update(name=name, kind="int", min=low, max=high)
+            notes.append("%s read as an integer %d..%d: the source calls it an integer and bounds its value" % (name, low, high))
     for (name, attr), values in sorted(chains.items()):
         f = fields[name]
         if (len(values) != 1 or f.get("kind") not in ("int", "ints", "word") or "decimal_min" in f

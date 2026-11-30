@@ -470,7 +470,13 @@ def _verbal(mf, start, end):
     return mf.constraint_at(start, end) or mf.legacy_at(start, end)
 
 
+_DATA_TYPE = re.compile(r"\b\d+\s*-?\s*bits?\b[^.]*\b(?:integer|data|variable)?\s*types?\b", re.I)
+
+
 def _atoms(mf, at, text, graph):
+    # DE-18: "use at least 64-bit integer type" advises on data types; it bounds no input value.
+    if _DATA_TYPE.search(text):
+        return []
     atoms, claimed = [], []
     aggregate = _AGGREGATE.search(text) is not None
     across = _ACROSS_CASES.search(text) is not None
