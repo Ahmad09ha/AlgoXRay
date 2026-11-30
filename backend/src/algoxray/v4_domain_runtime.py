@@ -166,13 +166,22 @@ class DomainRuntime:
             return c
         # Declared guarantees: keep the constructive policy, retry a bounded
         # number of times, and fail explicitly rather than emit illegal input.
-        from .v4_domain_constraints import GENERATION_ATTEMPTS,satisfied
+        from .v4_domain_constraints import GENERATION_ATTEMPTS,satisfied,scope_of
         from .v4_domain_graph import GraphInfeasible
+        from .v4_domain_scan import scan_rules,shape_list,shape_word
+        rules=scan_rules(self.constraints)
         for attempt in range(GENERATION_ATTEMPTS):
             c={}
             try:
-                for f in self.fields:
-                    c[f["name"]]=choose(f,self.resolve(f,c))
+                for i,f in enumerate(self.fields):
+                    d=self.resolve(f,c);value=choose(f,d)
+                    if f["name"] in rules:
+                        # Prefix-scan guarantees: reshape constructively; the
+                        # full check below still decides whether c is kept.
+                        scope=scope_of(self.fields[:i],c)
+                        if f["kind"]=="word":value=shape_word(f,value,rules[f["name"]],scope)
+                        elif f["kind"]=="ints":value=shape_list(f,value,rules[f["name"]],scope,d.lo,d.hi)
+                    c[f["name"]]=value
             except GraphInfeasible:
                 c=None
             if c is not None and satisfied(self.constraints,self.fields,c):return c

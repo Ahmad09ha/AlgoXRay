@@ -795,9 +795,12 @@ predicate grammar (JSON, nothing else is accepted):
     | {"count":{"of":"a","equals":K}} | {"count":{"of":"a","mod":[K,R]}} (items x with x%K==R)
     | {"count":{"of":"s","chars":"xyz"}} (characters of word s in the set)
     | {"add"|"min"|"max":[e,e,...]} | {"sub"|"mul":[e,e]} | {"div"|"mod":[e,K]} (K positive literal) | {"digit_sum"|"digit_count":e}
+    | {"prefix_min"|"prefix_max":{"of":"a"}} (smallest/largest running sum of list a over its nonempty prefixes)
+    | {"prefix_min"|"prefix_max"|"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}} (running balance of word s; unlisted characters add 0)
   predicate: {"le"|"lt"|"ge"|"gt"|"eq"|"ne":[e,e]} | {"all"|"any":[p,...]} | {"not":p}
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
+  example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
 A matrix field is visible to constraints as its row-major list of cells.
 output.policy is tokens unless exact, unordered or explicit float tolerance is required; tolerance and output_count belong only to float_tokens.
 Return precise source evidence (exact quotations) for every field bound, length and choice.

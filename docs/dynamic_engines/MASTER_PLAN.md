@@ -1,4 +1,4 @@
-﻿# Dynamic engines — master execution plan
+# Dynamic engines — master execution plan
 
 Branch `feature/dynamic-engines`. Goal: add a Codeforces problem (non-interactive,
 Python) and get constraints → tests → execution → drawing → hints → performance
@@ -78,6 +78,7 @@ run journeys, fix generic gaps, report.
 - [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5
 - [x] Capacity decision (owner, 2026-11-29): **generate within capacity** — `declared_max` on size fields and repeat, proportional cap, citation checked against the declared bound, explicit review item (`ed70bad`, `65c3afa`). Graph run 5: capacity blocks 0/9; still 1/8 journeys; main blocker model notes (5/9) → raises the priority of 3.1
 - [x] 3.1 clause coverage (DE-12): gate, auto-cited graph flags, reference time/output capacity for generated optional cases (`2ac0448`, `df4f477`, `d1127c0`, `ffac735`, `6988a12`). Final live run on 6988a12: 9/18 held-out journeys (DE-05 5/10, graph 4/8), 0 illegal inputs, 0 probes accepted, 0 correct solutions accused; budget-matched baselines B0 52 / B1 51.3 / B5 53 of 59 variants. Camera-ready paper: `docs/paper/AlgoXRay_ICIPS2026_camera_ready.docx`
-- [ ] 3.2 · [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
+- [x] 3.2 prefix-scan guarantees: `prefix_min` / `prefix_max` (list running sums, word running balance with integer character weights) and `weighted_sum` in the closed expression language, sound intervals, model grammar line + regular-bracket example; generation reshapes a word or list by a bounded walk that keeps every prefix within the floor/ceiling and reaches a declared total, then the full check still decides (`v4_domain_scan.py`). Tests: independent brute force, stack-based bracket oracle at every level up to n=200, length-300 sequence unconstructible without shaping, two shaping mutations caught (669 passed, 537/537)
+- [ ] 3.3 · [ ] 3.4 (owner) · [ ] 3.5
 - [ ] 4.1 · [ ] 4.2
 - [ ] 5.1 · [ ] 5.2 · [ ] 5.3 (owner)

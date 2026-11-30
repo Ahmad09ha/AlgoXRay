@@ -18,6 +18,11 @@ Expression forms (exactly one key per object, except integer literals):
   {"sub"|"mul": [e1, e2]}
   {"div"|"mod": [e, c]}              floor division / modulo by a literal c > 0
   {"digit_sum"|"digit_count": e}     decimal digits of a nonnegative value
+  {"prefix_min"|"prefix_max": {"of": "a"}}      running sums of an integer list
+  {"prefix_min"|"prefix_max"|"weighted_sum": {"of": "s", "weights": {"(": 1, ")": -1}}}
+                                     running balance of a word, each character
+                                     adding its weight (characters not listed add 0)
+  A prefix scan ranges over the nonempty prefixes; an empty sequence scans to 0.
 Predicate forms:
   {"le"|"lt"|"ge"|"gt"|"eq"|"ne": [e1, e2]}
   {"all"|"any": [p1, ...]}  (1..16)   {"not": p}
@@ -38,6 +43,8 @@ COMPARISONS=("le","lt","ge","gt","eq","ne")
 _LIST_AGG=("sum","min_of","max_of","distinct")
 _NAMED=("ref","len")+_LIST_AGG
 _NARY=("add","min","max")
+_SCAN=("prefix_min","prefix_max","weighted_sum")
+MAX_WEIGHT=10**6
 
 class ExprError(ValueError):
     """A construct is not representable exactly; it is never approximated."""
@@ -102,6 +109,7 @@ class Expr:
         if op=="count_chars":return {"count":{"of":a[0],"chars":a[1]}}
         if op=="count_eq":return {"count":{"of":a[0],"equals":a[1]}}
         if op=="count_mod":return {"count":{"of":a[0],"mod":[a[1],a[2]]}}
+        if op in _SCAN:return {op:{"of":a[0]} if a[1] is None else {"of":a[0],"weights":dict(a[1])}}
         if op in _NARY or op in ("sub","mul"):return {op:[x.describe() for x in a]}
         if op in ("div","mod"):return {op:[a[0].describe(),a[1]]}
         return {op:a[0].describe()}
@@ -109,7 +117,7 @@ class Expr:
     @property
     def refs(self):
         if self.op=="const":return frozenset()
-        if self.op in _NAMED or self.op in ("count_chars","count_eq","count_mod"):return frozenset((self.args[0],))
+        if self.op in _NAMED or self.op in ("count_chars","count_eq","count_mod")+_SCAN:return frozenset((self.args[0],))
         return frozenset().union(*(x.refs for x in self.args if isinstance(x,Expr)))
 
     def affine(self):
@@ -234,6 +242,8 @@ class _Compiler:
             elif info.lo==info.hi:lo,hi=info.len_lo,info.len_hi
             else:lo,hi=0,info.len_hi
             return Expr("count_eq",(arg["of"],value),lo,hi)
+        if op in _SCAN:
+            return self.scan(op,arg)
         if op in _NARY:
             _require(type(arg) is list and 2<=len(arg)<=MAX_ARGS,"Expected 2..8 operands")
             items=tuple(self.expr(x,depth+1) for x in arg)
@@ -263,6 +273,35 @@ class _Compiler:
             else:lo,hi=(0 if a.lo==0 else 1),9*len(str(a.hi))
             return _bounded(op,(a,),lo,hi)
         raise ExprError("Unknown expression operator: "+str(op)[:40])
+
+    def scan(self,op,arg):
+        _require(type(arg) is dict and set(arg) in ({"of"},{"of","weights"}),"Invalid "+op+" operator")
+        if "weights" in arg:
+            info=self.field(arg["of"],WordInfo);weights=arg["weights"]
+            _require(type(weights) is dict and 1<=len(weights)<=64,"weights must map 1..64 characters to integers")
+            for ch,w in weights.items():
+                _require(type(ch) is str and len(ch)==1 and ch in info.alphabet,"Weighted character not in the word alphabet")
+                _require(_int(w) and abs(w)<=MAX_WEIGHT,"Weights must be integers with |w| <= 10^6")
+            step=[weights.get(c,0) for c in info.alphabet]
+            lo,hi,len_lo,len_hi=min(step),max(step),info.len_lo,info.len_hi
+            key=tuple(sorted(weights.items()))
+        else:
+            _require(op!="weighted_sum","weighted_sum needs weights; use sum for an integer list")
+            info=self.field(arg["of"],ListInfo)
+            lo,hi,len_lo,len_hi=info.lo,info.hi,info.len_lo,info.len_hi
+            key=None
+        empty=len_lo==0
+        if op=="weighted_sum":
+            low,high=min(len_lo*lo,len_hi*lo),max(len_lo*hi,len_hi*hi)
+        elif len_hi==0:
+            low=high=0
+        elif op=="prefix_min":
+            low=lo if lo>=0 else len_hi*lo;high=hi
+            if empty:low,high=min(low,0),max(high,0)
+        else:
+            low=lo;high=hi if hi<=0 else len_hi*hi
+            if empty:low,high=min(low,0),max(high,0)
+        return _bounded(op,(arg["of"],key),low,high)
 
     def pred(self,raw,depth=0):
         self.tick(depth)
@@ -315,6 +354,7 @@ def _eval(e,scope):
         chars=set(a[1]);return sum(1 for c in value if c in chars)
     if op=="count_eq":return _ints(scope,a[0]).count(a[1])
     if op=="count_mod":return sum(1 for x in _ints(scope,a[0]) if x%a[1]==a[2])
+    if op in _SCAN:return scan_value(op,_steps(scope,a[0],a[1]))
     if op=="add":return sum(_eval(x,scope) for x in a)
     if op=="min":return min(_eval(x,scope) for x in a)
     if op=="max":return max(_eval(x,scope) for x in a)
@@ -326,6 +366,22 @@ def _eval(e,scope):
     _require(value>=0,op+" of a negative value")
     digits=str(value)
     return len(digits) if op=="digit_count" else sum(ord(c)-48 for c in digits)
+
+def _steps(scope,key,weights):
+    if weights is None:return _ints(scope,key)
+    value=scope.get(key) if type(scope) is dict else None
+    _require(type(value) is str,"Expected a word value for "+key)
+    table=dict(weights);return [table.get(c,0) for c in value]
+
+def scan_value(op,steps):
+    """Exact value of a prefix scan over integer steps."""
+    if op=="weighted_sum":return sum(steps)
+    if not steps:return 0
+    total=0;best=None
+    for x in steps:
+        total+=x
+        if best is None or (total<best if op=="prefix_min" else total>best):best=total
+    return best
 
 def _affine(e):
     if e.op=="const":return e.args[0],{}
