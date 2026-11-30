@@ -55,4 +55,32 @@ was on battery (GPU at P8, 9 tokens/s, every call hit `inference_deadline`;
 worker timings would also not be comparable). The rerun starts automatically
 when the charger is connected (`D:/icips-dynamic-runs/wait_power.ps1`).
 
-Results: pending.
+### Phase A — local Qwen 7B, 18 problems (started 04:59 on mains power)
+
+| | 3.1 final (6988a12) | 3.5 local (b960744) |
+|---|---|---|
+| Full journeys | 9/18 | **8/18** |
+| Graph | 4/8 (601A, 825E, 862B, 938D) | **5/8** (+977E) |
+| DE-05 | 5/10 (1030A, 1335A, 486A, 492B, 520A) | **3/10** (1030A, 492B, 520A) |
+| Illegal generated / probes accepted / correct accused | 0 / 0 / 0 | 0 / 0 / 0 |
+| Hint at the injected fault line | 3/9 | 1/8 |
+
+* Gained: **977E** (cycle detection) now passes end to end.
+* Lost: **1335A** (`1 ≤ n ≤ 2·10^9` not cited this time) and **486A** (a model
+  note about integer overflow, not an absence statement, so it blocks). Both
+  statements are unchanged; the prompt changed (3.2 grammar lines), and the
+  local 7B's drafts changed with it. Not tuned back on held-out data.
+* Still stopped: 445B (repeats a refused proposal although the operator text
+  is present), 580C (`cats.max` uncited), 690C2 (validity by reference to
+  another problem), 25A (parity guarantee not declared although `count mod`
+  can state it), 381A (`unique` not set), 69A (duplicate proposal), 785A
+  (`choices` uncited), 141A (word bounds and alphabet uncited).
+
+### Phase B — Groq for understanding: blocked
+
+Every Groq call returned HTTP 403 (`groq_permission_error`) for the 10
+problems that stopped; after 18 counted attempts the local cap (20/day)
+refused the rest (`local_request_budget_exhausted`). No draft was produced,
+so Phase B has no result. A 403 is an account/permission or regional refusal
+by the provider, not a quota; it needs the owner (another configured model,
+or the key/account). Nothing was retried around it.
