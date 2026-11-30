@@ -230,13 +230,18 @@ def diagram_choices(structure, witness, tables=()):
     return choices
 
 
-def graph_diagram_with_evidence(package, witness):
+def graph_diagram_with_evidence(package, witness, student_source=None):
     """Keep the original input topology; add checked route evidence when available."""
     diagram = input_diagram(package, witness)
     if diagram and diagram["kind"] == "graph" and not diagram.get("too_large"):
         from .v4_graph_paths import graph_path_evidence
         _, config = effective_visualization(package)
-        evidence = graph_path_evidence(diagram, witness, config.get("path_comparison"))
+        evidence = None
+        if not config.get("path_comparison"):
+            from .v4_graph_vector_paths import vector_path_evidence
+            evidence = vector_path_evidence(diagram, witness, package["manifest"], student_source)
+        if not evidence:
+            evidence = graph_path_evidence(diagram, witness, config.get("path_comparison"))
         if evidence:
             diagram["path_evidence"] = evidence
     return diagram

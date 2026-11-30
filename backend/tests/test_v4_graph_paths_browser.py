@@ -59,9 +59,11 @@ def test_graph_comparison_browser():
             panel = page.locator("#graph-path-comparison")
             assert panel.is_visible()
             assert panel.locator(".path-card").count() == 2
+            assert panel.locator("svg.path-graph").count() == 1
+            assert not page.locator("#diagram-graph").is_visible()
             assert panel.locator(".graph-edge.correct").count() == 2
             assert panel.locator(".graph-edge.wrong").count() == 1
-            assert panel.locator(".graph-edge.transition").count() == 1
+            assert panel.locator(".graph-edge.evidence-halo").count() == 1
             assert "الكلفة: 2" in panel.inner_text()
             assert "الكلفة: 10" in panel.inner_text() or report["diagram"]["path_evidence"]["student"]["reported_cost"] in panel.inner_text()
             panel.get_by_role("button", name="اذهب إلى خطوة الدليل").click()
@@ -80,6 +82,58 @@ def test_graph_comparison_browser():
             assert cards.nth(1).bounding_box()["y"] >= cards.nth(0).bounding_box()["y"] + cards.nth(0).bounding_box()["height"]
             if screenshots:
                 panel.screenshot(path=target / "mobile.png")
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_seeded_cost_vector_comparison_uses_one_graph_and_target_picker():
+    from test_v4_graph_vector_paths import package as vector_package, DEFECT as VECTOR_DEFECT, INPUT
+    playwright = pytest.importorskip("playwright.sync_api")
+    p = vector_package()
+    raw = analyze_package(p, VECTOR_DEFECT, case=parse_stdin(p["manifest"], INPUT), reduce_calls=0,
+                          run=local_guest, generator="catalog")
+    report = student_analysis(p, raw)
+    with playwright.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except playwright.Error as exc:
+            pytest.skip("Chromium executable unavailable: " + str(exc))
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            def route(request):
+                path = urlparse(request.request.url).path
+                if path.startswith("/static/") and (WEB / path.lstrip("/")).is_file():
+                    request.fulfill(path=WEB / path.lstrip("/"))
+                elif path == "/catalog-test":
+                    request.fulfill(path=WEB / "v4-catalog.html", content_type="text/html")
+                elif path.startswith("/api/"):
+                    request.fulfill(status=200, content_type="application/json", body="[]")
+                else:
+                    request.fulfill(status=404, body="")
+            page.route("**/*", route)
+            page.goto("http://algoxray.test/catalog-test")
+            page.wait_for_function("typeof window.CatalogDiagrams !== 'undefined' && typeof render === 'function'")
+            page.evaluate("data => render(data, 'trace')", report)
+            panel = page.locator("#graph-path-comparison")
+            assert panel.is_visible()
+            assert panel.locator("svg.path-graph").count() == 1
+            assert not page.locator("#diagram-graph").is_visible()
+            assert panel.locator(".graph-node").count() == 4
+            assert panel.locator(".graph-edge.correct").count() == 3
+            assert panel.locator(".graph-edge.shared-wrong").count() == 3
+            assert panel.locator(".graph-reference-cost").count() == 5
+            assert panel.locator(".graph-student-cost").count() == 3
+            assert "الكلفة: 13" in panel.inner_text() and "الكلفة: 7" in panel.inner_text()
+            picker = panel.get_by_role("combobox", name="العقدة المطلوب فحصها")
+            assert picker.input_value() == "4"
+            picker.select_option("2")
+            assert "الكلفة: 5" in panel.inner_text() and "الكلفة: 3" in panel.inner_text()
+            assert panel.locator(".graph-edge.shared-wrong").count() == 1
+            panel.get_by_role("button", name="اذهب إلى خطوة الدليل").click()
+            assert panel.locator(".graph-edge.path-active-edge").count() == 1
             assert not errors, errors
         finally:
             browser.close()

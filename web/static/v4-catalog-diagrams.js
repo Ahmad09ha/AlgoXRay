@@ -19,7 +19,7 @@ window.CatalogDiagrams = (() => {
     return element;
   }
 
-  function buildGraph(target = graph, model = structure, route = null, transition = null, prefix = "catalog", tone = "neutral") {
+  function buildGraph(target = graph, model = structure, route = null, transition = null, prefix = "catalog", tone = "neutral", comparison = null) {
     target.replaceChildren(svg("defs", {}));
     for (const style of ["neutral", "correct", "wrong", "transition"]) {
       const marker = svg("marker", {id: prefix + "-" + style, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -28,6 +28,11 @@ window.CatalogDiagrams = (() => {
       target.firstChild.append(marker);
     }
     const active = new Set(route?.edge_indices ?? []), activeNodes = new Set(route?.vertices ?? []);
+    const correctEdges = new Set(comparison?.reference?.edge_indices ?? []);
+    const actualEdges = new Set(comparison?.student?.edge_indices ?? []);
+    const correctNodes = new Set(comparison?.reference?.vertices ?? []);
+    const actualNodes = new Set(comparison?.student?.vertices ?? []);
+    const wrong = comparison?.student?.status !== "optimal";
     const count = model.vertices.length;
     const points = new Map(model.vertices.map((id, i) => {
       const angle = 2 * Math.PI * i / count - Math.PI / 2;
@@ -57,20 +62,35 @@ window.CatalogDiagrams = (() => {
         d = `M${x + dx * 13} ${y + dy * 13} Q${(x + tx) / 2 - dy * offset} ${(y + ty) / 2 + dx * offset} ${tx - dx * 16} ${ty - dy * 16}`;
         mx -= dy * offset / 2; my += dx * offset / 2;
       }
-      const style = transition?.edge_index === index ? "transition" : active.has(index) ? tone : "neutral";
+      const style = comparison ? correctEdges.has(index) ? "correct" : actualEdges.has(index) ? (wrong ? "wrong" : "correct") : "neutral" :
+        transition?.edge_index === index ? "transition" : active.has(index) ? tone : "neutral";
+      if (comparison && transition?.edge_index === index) {
+        target.append(svg("path", {d, fill: "none", class: "graph-edge evidence-halo"}));
+      }
       const attrs = {d, fill: "none", class: "graph-edge " + style, "data-edge-index": index};
       if (directed) attrs["marker-end"] = "url(#" + prefix + "-" + style + ")";
       target.append(svg("path", attrs));
+      if (comparison && correctEdges.has(index) && actualEdges.has(index) && wrong) {
+        target.append(svg("path", {d, fill: "none", class: "graph-edge shared-wrong", "data-shared-edge": index}));
+      }
       if (Array.isArray(model.weights) && model.weights[index] !== undefined) {
         target.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(model.weights[index])));
       }
     }
     return new Map(model.vertices.map(id => {
       const [x, y] = points.get(id);
-      const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node " + (activeNodes.has(id) ? tone : ""), "data-vertex": id});
+      const nodeTone = comparison ? correctNodes.has(id) && actualNodes.has(id) && wrong ? "shared" :
+        correctNodes.has(id) ? "correct" : actualNodes.has(id) ? (wrong ? "wrong" : "correct") : "" :
+        activeNodes.has(id) ? tone : "";
+      const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node " + nodeTone, "data-vertex": id});
       node.append(svg("circle", {r: 13}), svg("text", {"text-anchor": "middle", y: 4}, id),
-        svg("text", {"text-anchor": "middle", y: 27, class: "graph-distance"}));
-      const endpoints = model.path_evidence;
+        svg("text", {"text-anchor": "middle", y: comparison?.targets ? 53 : 27, class: "graph-distance"}));
+      const row = comparison?.targets?.find(row => row.target === id);
+      if (row) {
+        node.append(svg("text", {"text-anchor": "middle", y: 27, class: "graph-reference-cost"}, "✓ " + row.reference.cost),
+          svg("text", {"text-anchor": "middle", y: 40, class: row.matches ? "graph-reference-cost" : "graph-student-cost"}, (row.matches ? "= " : "× ") + row.student.reported_cost));
+      }
+      const endpoints = comparison || model.path_evidence;
       if (endpoints?.status === "verified" && (endpoints.source === id || endpoints.target === id)) {
         node.append(svg("text", {"text-anchor": "middle", y: -19, class: "graph-endpoint"},
           endpoints.source === id && endpoints.target === id ? "S/T" : endpoints.source === id ? "S" : "T"));
@@ -81,11 +101,12 @@ window.CatalogDiagrams = (() => {
   }
 
   const pathPanel = by("graph-path-comparison");
-  let reducedModel, originalModel, pathEvents = [], showOriginal = false, pathStudentNodes, pathReplayCaption;
+  let reducedModel, originalModel, pathEvents = [], showOriginal = false, pathStudentNodes, pathReplayCaption, selectedTarget;
   const pathStatuses = {
     optimal: "مسار أمثل", suboptimal: "مسار أطول من الأمثل", invalid_path: "مسار غير صالح",
     unreachable: "لا يوجد مسار", incorrect_unreachable_claim: "أعلن عدم وجود مسار رغم وجوده",
-    distance_only: "خرج مسافة فقط؛ لم يثبت مسار الكود", unavailable: "المسار غير قابل للاستخراج"
+    distance_only: "خرج مسافة فقط؛ لم يثبت مسار الكود", unavailable: "المسار غير قابل للاستخراج",
+    cost_mismatch: "كلفة خاطئة"
   };
   const pathReasons = {
     unknown_vertex: "يتضمن الخرج عقدة غير موجودة.", missing_edge: "انتقال غير موجود في المدخل.",
@@ -106,7 +127,7 @@ window.CatalogDiagrams = (() => {
   function pathCard(host, model, route, side, evidence) {
     const card = document.createElement("article");
     const tone = side === "reference" || route?.status === "optimal" ? "correct" :
-      route && (["suboptimal", "invalid_path", "incorrect_unreachable_claim"].includes(route.status) || route.distance_matches === false) ? "wrong" : "neutral";
+      route && (["suboptimal", "invalid_path", "incorrect_unreachable_claim", "cost_mismatch"].includes(route.status) || route.distance_matches === false) ? "wrong" : "neutral";
     card.className = "path-card " + tone;
     pathText(card, "h4", side === "reference" ? "المسار الأمثل" : side === "student" ? "نتيجة كودك" : "غراف الاختبار");
     if (route) {
@@ -121,19 +142,18 @@ window.CatalogDiagrams = (() => {
       if (route.basis === "inferred_distance_consistent_route") pathText(card, "p", "مسار متوافق مع متغيّر مرصود قابل للتفسير كمسافات؛ لم يثبت أن الكود اختاره.");
       if (route.basis === "bound_predecessor_snapshot") pathText(card, "p", "مستخرج من سلسلة الآباء في لقطة " + route.event_id);
       if (route.basis === "student_stdout" && route.vertices?.length) pathText(card, "p", "مستخرج من الخرج الفعلي.");
-    }
-    const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": side === "reference" ? "المسار الأمثل" : "غراف نتيجة الكود", class: "path-graph"});
-    const nodes = buildGraph(picture, model, route, side === "student" ? evidence?.transition : null, "path-" + side, tone);
-    card.append(picture);
-    if (side === "student") {
-      pathStudentNodes = nodes;
-      pathReplayCaption = pathText(card, "p", "", "path-replay-caption");
+      if (route.basis === "observed_heap_push_route") pathText(card, "p", "مسار متوافق مع الخرج ومدعوم بلقطات الإضافة للطابور.");
+      if (route.basis === "output_consistent_seeded_route") pathText(card, "p", "مسار متوافق مع الخرج؛ لم يثبت أنه المسار الذي اختاره الكود.");
+      if (route.multiplier !== undefined) pathText(card, "p", "كلفة البداية: " + route.seed_cost + " · معامل الحافة: ×" + route.multiplier);
     }
     host.append(card);
   }
+  function hasPathComparison() {
+    return reducedModel?.kind === "graph" && Boolean(reducedModel.path_evidence || originalModel?.path_evidence);
+  }
   function paintPathComparison() {
     const model = showOriginal ? originalModel : reducedModel;
-    pathPanel.hidden = model?.kind !== "graph";
+    pathPanel.hidden = !hasPathComparison();
     if (pathPanel.hidden) return;
     by("path-case-switch").hidden = !originalModel;
     by("path-reduced").setAttribute("aria-pressed", String(!showOriginal));
@@ -146,20 +166,45 @@ window.CatalogDiagrams = (() => {
       pathText(detail, "p", "الغراف يحتوي " + model.size + " عقدة و " + model.edge_count + " حافة؛ أكبر من حد الرسم التفاعلي.");
       return;
     }
-    const evidence = model.path_evidence;
+    let evidence = model.path_evidence;
     if (evidence?.status === "verified") {
+      if (evidence.targets?.length) {
+        const row = evidence.targets.find(r => r.target === selectedTarget) ?? evidence.targets.find(r => r.target === evidence.target);
+        evidence = {...evidence, ...row, source: row.reference.vertices[0]};
+        const targetPicker = document.createElement("select");
+        targetPicker.setAttribute("aria-label", "العقدة المطلوب فحصها");
+        for (const r of evidence.targets) targetPicker.append(new Option("العقدة " + r.target + (r.matches ? " ✓" : " ✕"), String(r.target)));
+        targetPicker.value = String(row.target);
+        targetPicker.addEventListener("change", () => { selectedTarget = Number(targetPicker.value); paintPathComparison(); });
+        const label = pathText(detail, "label", "اختر عقدة لمقارنة المسارين: ");
+        label.append(targetPicker);
+      }
       pathText(detail, "p", evidence.binding === "configured" ? "حساب مستقل لأقصر مسار ومقارنة مع المرجع." :
+        evidence.binding === "seeded_vector_interpretation" ?
+          "تطابقت جميع تكاليف المرجع مع نموذج أقصر كلفة يبدأ من قيم المدخل. اختر أي عقدة؛ الأرقام تحتها: الصحيح ثم الفعلي." :
         evidence.binding === "trace_interpretation" ?
           "تفسير ديناميكي: تطابقت قيم مرصودة مع المسافات المثلى من بداية إلى نهاية محددتين بشكل فريد؛ دلالة المسألة غير مربوطة صراحة." :
           "تم التحقق من الخرج باعتباره مساراً أمثل بين طرفيه؛ تفسير بنيوي وليس تعريفاً مؤكداً لهدف المسألة.");
       pathText(detail, "p", "البداية: " + evidence.source + " · النهاية: " + evidence.target);
       pathCard(host, model, evidence.reference, "reference", evidence);
       pathCard(host, model, evidence.student, "student", evidence);
+      const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "غراف واحد يقارن المسار الصحيح والفعلي", class: "path-graph combined-path-graph"});
+      pathStudentNodes = buildGraph(picture, model, null, evidence.transition, "combined-path", "neutral", evidence);
+      host.append(picture);
+      const legend = pathText(host, "p", "", "path-legend");
+      for (const [label, tone] of [["الصحيح", "correct"], ["الخاطئ / الفعلي المختلف", "wrong"], ["حافة مشتركة مع خطأ في الكلفة", "shared"], ["موضع الدليل", "transition"]]) {
+        pathText(legend, "span", label, tone);
+      }
+      pathReplayCaption = pathText(host, "p", "", "path-replay-caption");
       const t = evidence.transition;
       if (t) {
         pathText(detail, "h4", t.basis === "inferred_vector" ? "انتقال محتمل للمراجعة وفق تفسير القيم" : "انتقال يحتاج إلى المراجعة");
-        pathText(detail, "p", t.from + " → " + t.to + ": " + t.from_distance + " + " + t.weight + " = " +
-          t.candidate + " < " + t.to_distance + " · المسافة المرصودة لم تحقق شرط أقصر مسار.");
+        if (t.kind === "edge_cost_mismatch") {
+          pathText(detail, "p", "الحافة " + t.from + " → " + t.to + ": الكلفة الصحيحة " + t.expected_weight + " بينما مرّر الكود " + t.actual_weight + " إلى الطابور. لذلك اختلفت الكلفة حتى عندما تطابق مسار العقد.");
+        } else {
+          pathText(detail, "p", t.from + " → " + t.to + ": " + t.from_distance + " + " + t.weight + " = " +
+            t.candidate + " < " + t.to_distance + " · المسافة المرصودة لم تحقق شرط أقصر مسار.");
+        }
         pathText(detail, "p", "الدليل: " + t.event_id + " · السطر " + t.line + " (لقطة مرصودة، وليست إثباتاً لسبب الخطأ).");
         const index = !showOriginal ? pathEvents.findIndex(e => e.event_id === t.event_id) : -1;
         if (index >= 0) {
@@ -170,20 +215,29 @@ window.CatalogDiagrams = (() => {
       } else if (evidence.student.status === "suboptimal") {
         pathText(detail, "p", "كلفة المسار المطبوع أكبر من الكلفة المثلى. لا يمكن تحديد سطر الخطأ من الخرج وحده.");
       }
-      pathText(detail, "p", "الحواف المتوازية: تُحسب أقل كلفة متوافقة مع تسلسل العقد. المقارنة لا تغيّر حكم الاختبارات.");
+      pathText(detail, "p", "المقارنة لا تغيّر حكم الاختبارات. المسار المتوافق مع الخرج ليس بالضرورة المسار الوحيد الذي اختاره الكود.");
       paintPathReplay(pathEvents, selectedPosition);
     } else {
-      pathCard(host, model, null, "input");
+      const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "غراف الاختبار", class: "path-graph combined-path-graph"});
+      buildGraph(picture, model, null, null, "combined-path");
+      host.append(picture);
       pathText(detail, "p", evidence ? (pathReasons[evidence.reason] ?? "المقارنة غير متاحة.") :
         "لا توجد دلالة موثوقة لمسار مطلوب في هذا المدخل؛ يُعرض الغراف دون اختلاق مسار.");
     }
   }
-  by("path-original").addEventListener("click", () => { showOriginal = true; paintPathComparison(); });
-  by("path-reduced").addEventListener("click", () => { showOriginal = false; paintPathComparison(); });
+  by("path-original").addEventListener("click", () => { showOriginal = true; selectedTarget = undefined; paintPathComparison(); });
+  by("path-reduced").addEventListener("click", () => { showOriginal = false; selectedTarget = undefined; paintPathComparison(); });
 
   function paintPathReplay(events, position) {
     if (showOriginal || !pathStudentNodes || !pathReplayCaption) return;
     const binding = reducedModel?.path_evidence?.replay_binding;
+    const active = events[position];
+    const currentEvidence = reducedModel?.path_evidence;
+    const row = currentEvidence?.targets?.find(r => r.target === selectedTarget) ?? currentEvidence;
+    const activeEdge = row?.student?.trace_edges?.find(e => e.event_id === active?.event_id)?.edge_index;
+    for (const edge of by("path-graphs").querySelectorAll("[data-edge-index]")) {
+      edge.classList.toggle("path-active-edge", activeEdge !== undefined && Number(edge.dataset.edgeIndex) === activeEdge);
+    }
     if (!binding) return;
     const ids = reducedModel.vertices;
     function cells(sample) {
@@ -300,6 +354,7 @@ window.CatalogDiagrams = (() => {
     originalModel = originalDiagram;
     pathEvents = events;
     showOriginal = false;
+    selectedTarget = undefined;
     paintPathComparison();
     overlays = Array.isArray(vertexOverlays) ? vertexOverlays : [];
     overlaySelect.replaceChildren(...overlays.map((binding, index) =>
@@ -429,7 +484,8 @@ window.CatalogDiagrams = (() => {
     selectedPosition = position;
     event = events[position];
     paintPathReplay(events, position);
-    const showInput = Boolean(structure && !structure.too_large && select.value === structure.kind);
+    pathPanel.hidden = !hasPathComparison() || (select.value !== "graph" && !structure?.too_large);
+    const showInput = Boolean(structure && !structure.too_large && select.value === structure.kind && pathPanel.hidden);
     input.hidden = !showInput;
     if (showInput) {
       by("diagram-title").textContent = labels[structure.kind];
@@ -455,6 +511,6 @@ window.CatalogDiagrams = (() => {
     hint = [...select.options].find(option => option.value === key)?.value;
     recommendation.hidden = !hint;
     if (hint) recommendation.textContent = "اقتراح الموديل · " + labels[hint];
-    return Boolean(hint && hint !== select.value && !touched && choose(hint));
+    return Boolean(hint && hint !== select.value && !touched && !hasPathComparison() && choose(hint));
   }, applySuggestion() { return choose(hint); }};
 })();

@@ -220,6 +220,22 @@
 .path-graph .graph-node.path-updated circle { stroke: #b86c0c; stroke-width: 4; }
 .path-graph .graph-node .graph-distance { font-size: 11px; }
 .path-graph .graph-node .graph-endpoint { font-size: 11px; font-weight: 800; }
+.combined-path-graph { grid-column: 1 / -1; width: 100%; max-height: 520px; max-width: 860px; background: var(--workspace-bg); border: 1px solid var(--workspace-line); border-radius: 12px; }
+.path-graph .graph-edge.evidence-halo { stroke: #b86c0c; stroke-width: 10; stroke-dasharray: 4 4; opacity: .8; }
+.path-graph .graph-edge.shared-wrong { stroke: #c52e3b; stroke-width: 2.8; stroke-dasharray: 5 5; }
+.path-graph .graph-edge.path-active-edge { stroke-width: 7; }
+.path-graph .graph-node.shared circle { fill: #d7f0e2; stroke: #c52e3b; stroke-width: 2.4; }
+.path-graph .graph-node .graph-reference-cost { fill: #168253; font-size: 11px; }
+.path-graph .graph-node .graph-student-cost { fill: #c52e3b; font-size: 11px; }
+.path-legend { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .85rem; }
+.path-legend span { display: inline-flex; gap: 5px; align-items: center; }
+.path-legend span::before { content: ""; width: 20px; border-top: 4px solid #91a29e; }
+.path-legend span.correct::before { border-color: #168253; }
+.path-legend span.wrong::before { border-color: #c52e3b; }
+.path-legend span.shared::before { border-top: 4px dashed #c52e3b; background: #168253; height: 3px; }
+.path-legend span.transition::before { border-top: 4px dashed #b86c0c; }
+#path-graphs .path-replay-caption { grid-column: 1 / -1; min-height: 0; }
+.path-comparison { min-width: 0; }
 .path-replay-caption { min-height: 2rem; font-size: .85rem; }
 .path-graph .graph-node text { fill: var(--workspace-ink); font: 650 13px var(--workspace-mono); }
 .path-graph .graph-weight { fill: var(--workspace-ink); font-size: 12px; paint-order: stroke; stroke: var(--workspace-bg, #fff); stroke-width: 3px; }
