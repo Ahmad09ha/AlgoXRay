@@ -193,6 +193,37 @@
 #diagram-graph .graph-node.current text { fill: white; }
 #diagram-graph .graph-node .graph-distance { fill: var(--workspace-ink); font-size: 11px; }
 #diagram-graph .graph-weight { fill: var(--workspace-ink); font-size: 10px; paint-order: stroke; stroke: var(--workspace-bg, #fff); stroke-width: 3px; }
+.path-comparison { margin-block-end: 14px; }
+#path-graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+#path-case-switch { display: flex; flex-wrap: wrap; gap: 6px; }
+#path-case-switch button[aria-pressed="true"] { border-color: var(--workspace-accent-strong); font-weight: 700; }
+#path-case-switch[hidden], #graph-path-comparison[hidden] { display: none; }
+.path-card { min-width: 0; border: 1px solid var(--workspace-line); border-radius: 9px; padding: 14px; background: var(--workspace-bg); }
+.path-card h4 { margin: 0 0 8px; }
+.path-card p, #path-evidence-detail p { margin-block: 5px; overflow-wrap: anywhere; }
+.path-card.correct .path-status, .path-card.correct .path-cost { color: #16704c; }
+.path-card.wrong .path-status, .path-card.wrong .path-cost { color: #b4232a; }
+.path-cost { font-size: 1.25rem; }
+.path-route { font-family: var(--workspace-mono); text-align: center; font-weight: 700; }
+.path-graph { width: 100%; max-height: 330px; display: block; margin-inline: auto; }
+.path-graph .graph-edge { stroke: #91a29e; stroke-width: 1.6; fill: none; }
+.path-graph .graph-arrow { fill: #91a29e; }
+.path-graph .graph-edge.correct { stroke: #168253; stroke-width: 4; }
+.path-graph .graph-arrow.correct { fill: #168253; }
+.path-graph .graph-edge.wrong { stroke: #c52e3b; stroke-width: 4; }
+.path-graph .graph-arrow.wrong { fill: #c52e3b; }
+.path-graph .graph-edge.transition { stroke: #b86c0c; stroke-width: 3.5; stroke-dasharray: 6 4; }
+.path-graph .graph-arrow.transition { fill: #b86c0c; }
+.path-graph .graph-node circle { fill: var(--workspace-surface); stroke: #678079; stroke-width: 1.8; }
+.path-graph .graph-node.correct circle { fill: #d7f0e2; stroke: #168253; }
+.path-graph .graph-node.wrong circle { fill: #fde4e4; stroke: #c52e3b; }
+.path-graph .graph-node.path-updated circle { stroke: #b86c0c; stroke-width: 4; }
+.path-graph .graph-node .graph-distance { font-size: 11px; }
+.path-graph .graph-node .graph-endpoint { font-size: 11px; font-weight: 800; }
+.path-replay-caption { min-height: 2rem; font-size: .85rem; }
+.path-graph .graph-node text { fill: var(--workspace-ink); font: 650 13px var(--workspace-mono); }
+.path-graph .graph-weight { fill: var(--workspace-ink); font-size: 12px; paint-order: stroke; stroke: var(--workspace-bg, #fff); stroke-width: 3px; }
+#path-evidence-detail { margin-block-start: 10px; }
 #diagram-state { display: flex; gap: 6px 12px; flex-wrap: wrap; padding: 0; list-style: none; margin: 8px 0; font-size: .85rem; }
 #diagram-state li { border: 1px solid var(--workspace-line); border-radius: 5px; padding: 2px 8px; overflow-wrap: anywhere; max-width: 100%; }
 #diagram-array { display: flex; flex-wrap: wrap; list-style: none; gap: 6px; padding: 0; margin: 0 0 8px; }

@@ -651,8 +651,23 @@ function catalogVisualSettings(existing) {
  if (kind === "graph") {
   visual_config.vertex_base = Number($("catalog-graph-base").value);
   visual_config.function = $("catalog-graph-function").value.trim() || "<module>";
-  visual_config.trace = Object.fromEntries(["current", "visited", "frontier", "distances"]
+  visual_config.trace = Object.fromEntries(["current", "visited", "frontier", "distances", "parents"]
    .map(role => [role, $("catalog-graph-" + role).value.trim()]).filter(([, name]) => name));
+  const output = $("catalog-path-output").value;
+  const endpoint = id => {
+    const value = $(id).value.trim();
+    if (/^-?\d+$/.test(value)) {
+      const number = Number(value);
+      if (!Number.isSafeInteger(number)) throw Error("عقدة خارج نطاق الأعداد المدعومة.");
+      return number;
+    }
+    return value;
+  };
+  if (output === "vertices" || output === "distance") {
+    visual_config.path_comparison = {output, source: endpoint("catalog-path-source"), target: endpoint("catalog-path-target")};
+  } else if (!output && existing?.visual_config?.field === field && existing.visual_config.path_comparison) {
+    visual_config.path_comparison = existing.visual_config.path_comparison;
+  }
  }
  return {visualization: kind, visual_config};
 }

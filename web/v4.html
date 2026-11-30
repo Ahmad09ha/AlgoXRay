@@ -12,7 +12,7 @@
 <label>مصدر المرجع <input id="catalog-origin" maxlength="300"></label>
 <label>التاغات <input id="catalog-tags" dir="auto" maxlength="670" placeholder="مثال: math, sorting, binary search"></label>
 <label><input type="checkbox" id="catalog-accepted"> أبلغ المجهّز بأن المرجع حصل على Accepted</label></div>
-<label>رسم المسألة <select id="catalog-visualization"><option value="">إعداد الحزمة أو مسار التنفيذ</option><option value="graph">غراف موجّه · مصفوفة مجاورة 0/1</option><option value="array">مصفوفة أعداد</option><option value="grid">شبكة أعداد</option></select></label>
+ <label>رسم المسألة <select id="catalog-visualization"><option value="">إعداد الحزمة أو مسار التنفيذ</option><option value="graph">غراف · حواف أو مصفوفة مجاورة 0/1</option><option value="array">مصفوفة أعداد</option><option value="grid">شبكة أعداد</option></select></label>
 <div id="catalog-visual-fields" class="toolbar" hidden>
   <label>اسم حقل المدخل <input id="catalog-visual-field" dir="ltr" maxlength="31" placeholder="a"></label>
   <div id="catalog-graph-settings" hidden>
@@ -21,6 +21,18 @@
     <label>متغيّر العقدة الحالية <input id="catalog-graph-current" dir="ltr" maxlength="60" placeholder="u"></label>
     <label>متغيّر العقد المزارة <input id="catalog-graph-visited" dir="ltr" maxlength="60" placeholder="seen"></label>
     <label>متغيّر الطابور أو المكدّس <input id="catalog-graph-frontier" dir="ltr" maxlength="60" placeholder="queue"></label>
+    <label>متغيّر الآباء (اختياري) <input id="catalog-graph-parents" dir="ltr" maxlength="60" placeholder="parent"></label>
+    <label>دلالة خرج المسألة (اختياري)
+      <select id="catalog-path-output">
+        <option value="">الإعداد الحالي / عرض بنيوي</option>
+        <option value="vertices">أقصر مسار · تسلسل العقد</option>
+        <option value="distance">أقصر مسافة · عدد صحيح</option>
+        <option value="disabled">أزل الربط الدلالي الصريح</option>
+      </select>
+    </label>
+    <label>عقدة البداية <input id="catalog-path-source" dir="ltr" maxlength="64" value="first" placeholder="first / 1 / field:s"></label>
+    <label>عقدة النهاية <input id="catalog-path-target" dir="ltr" maxlength="64" value="last" placeholder="last / 3 / field:t"></label>
+    <p>يُراجع المجهّز دلالة المسار والعقدتين عند إعداد المسألة؛ ليست كل مسائل الغراف مسائل أقصر مسار.</p>
     <label>متغيّر المسافات <input id="catalog-graph-distances" dir="ltr" maxlength="60" placeholder="dist"></label>
     <p>أسماء المتغيّرات اختيارية. الرسم يستعمل القيم المسجّلة بالأسماء اللي تربطها هون.</p>
   </div>

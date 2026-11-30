@@ -19,22 +19,26 @@ window.CatalogDiagrams = (() => {
     return element;
   }
 
-  function buildGraph() {
-    graph.replaceChildren(svg("defs", {}));
-    const marker = svg("marker", {id: "catalog-edge-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5,
-      markerWidth: 6, markerHeight: 6, orient: "auto"});
-    marker.append(svg("path", {d: "M0 0L10 5L0 10Z", class: "graph-arrow"}));
-    graph.firstChild.append(marker);
-    const count = structure.vertices.length;
-    const points = new Map(structure.vertices.map((id, i) => {
+  function buildGraph(target = graph, model = structure, route = null, transition = null, prefix = "catalog", tone = "neutral") {
+    target.replaceChildren(svg("defs", {}));
+    for (const style of ["neutral", "correct", "wrong", "transition"]) {
+      const marker = svg("marker", {id: prefix + "-" + style, viewBox: "0 0 10 10", refX: 9, refY: 5,
+        markerWidth: 6, markerHeight: 6, orient: "auto"});
+      marker.append(svg("path", {d: "M0 0L10 5L0 10Z", class: "graph-arrow " + style}));
+      target.firstChild.append(marker);
+    }
+    const active = new Set(route?.edge_indices ?? []), activeNodes = new Set(route?.vertices ?? []);
+    const count = model.vertices.length;
+    const points = new Map(model.vertices.map((id, i) => {
       const angle = 2 * Math.PI * i / count - Math.PI / 2;
-      return [id, count === 1 ? [240, 160] : [240 + 179 * Math.cos(angle), 160 + 102 * Math.sin(angle)]];
+      return [id, count === 1 ? [240, 145] : count === 2 ? [115 + i * 250, 145] :
+        [240 + 170 * Math.cos(angle), 145 + 96 * Math.sin(angle)]];
     }));
     // Adjacency-matrix graphs are directed; edge-list graphs state it.
-    const directed = structure.directed !== false;
-    const reverse = new Set(structure.edges.map(([a, b]) => b + ":" + a));
+    const directed = model.directed !== false;
+    const reverse = new Set(model.edges.map(([a, b]) => b + ":" + a));
     const repeats = new Map();
-    for (const [index, [a, b]] of structure.edges.entries()) {
+    for (const [index, [a, b]] of model.edges.entries()) {
       const [x, y] = points.get(a);
       const [tx, ty] = points.get(b);
       const pair = directed ? a + ":" + b : Math.min(a, b) + ":" + Math.max(a, b);
@@ -53,21 +57,159 @@ window.CatalogDiagrams = (() => {
         d = `M${x + dx * 13} ${y + dy * 13} Q${(x + tx) / 2 - dy * offset} ${(y + ty) / 2 + dx * offset} ${tx - dx * 16} ${ty - dy * 16}`;
         mx -= dy * offset / 2; my += dx * offset / 2;
       }
-      const attrs = {d, class: "graph-edge"};
-      if (directed) attrs["marker-end"] = "url(#catalog-edge-arrow)";
-      graph.append(svg("path", attrs));
-      if (Array.isArray(structure.weights) && structure.weights[index] !== undefined) {
-        graph.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(structure.weights[index])));
+      const style = transition?.edge_index === index ? "transition" : active.has(index) ? tone : "neutral";
+      const attrs = {d, fill: "none", class: "graph-edge " + style, "data-edge-index": index};
+      if (directed) attrs["marker-end"] = "url(#" + prefix + "-" + style + ")";
+      target.append(svg("path", attrs));
+      if (Array.isArray(model.weights) && model.weights[index] !== undefined) {
+        target.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(model.weights[index])));
       }
     }
-    vertices = new Map(structure.vertices.map(id => {
+    return new Map(model.vertices.map(id => {
       const [x, y] = points.get(id);
-      const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node", "data-vertex": id});
+      const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node " + (activeNodes.has(id) ? tone : ""), "data-vertex": id});
       node.append(svg("circle", {r: 13}), svg("text", {"text-anchor": "middle", y: 4}, id),
         svg("text", {"text-anchor": "middle", y: 27, class: "graph-distance"}));
-      graph.append(node);
+      const endpoints = model.path_evidence;
+      if (endpoints?.status === "verified" && (endpoints.source === id || endpoints.target === id)) {
+        node.append(svg("text", {"text-anchor": "middle", y: -19, class: "graph-endpoint"},
+          endpoints.source === id && endpoints.target === id ? "S/T" : endpoints.source === id ? "S" : "T"));
+      }
+      target.append(node);
       return [id, node];
     }));
+  }
+
+  const pathPanel = by("graph-path-comparison");
+  let reducedModel, originalModel, pathEvents = [], showOriginal = false, pathStudentNodes, pathReplayCaption;
+  const pathStatuses = {
+    optimal: "مسار أمثل", suboptimal: "مسار أطول من الأمثل", invalid_path: "مسار غير صالح",
+    unreachable: "لا يوجد مسار", incorrect_unreachable_claim: "أعلن عدم وجود مسار رغم وجوده",
+    distance_only: "خرج مسافة فقط؛ لم يثبت مسار الكود", unavailable: "المسار غير قابل للاستخراج"
+  };
+  const pathReasons = {
+    unknown_vertex: "يتضمن الخرج عقدة غير موجودة.", missing_edge: "انتقال غير موجود في المدخل.",
+    wrong_endpoints: "بداية المسار أو نهايته لا تطابقان العقدتين المطلوبتين.",
+    not_integer_vertex_sequence: "الخرج ليس تسلسلاً من أرقام العقد.",
+    not_single_integer_distance: "الخرج ليس مسافة صحيحة واحدة.",
+    reference_conflicts_with_shortest_path: "لم يتوافق خرج المرجع مع حساب أقصر مسار؛ أوقفت المقارنة.",
+    negative_or_unsupported_weights: "المقارنة الحالية للأوزان غير السالبة فقط.",
+    endpoint_outside_case: "عقدة البداية أو النهاية غير موجودة في هذا الاختبار."
+  };
+  function pathText(parent, tag, content, className) {
+    const el = document.createElement(tag);
+    el.textContent = content;
+    if (className) el.className = className;
+    parent.append(el);
+    return el;
+  }
+  function pathCard(host, model, route, side, evidence) {
+    const card = document.createElement("article");
+    const tone = side === "reference" || route?.status === "optimal" ? "correct" :
+      route && (["suboptimal", "invalid_path", "incorrect_unreachable_claim"].includes(route.status) || route.distance_matches === false) ? "wrong" : "neutral";
+    card.className = "path-card " + tone;
+    pathText(card, "h4", side === "reference" ? "المسار الأمثل" : side === "student" ? "نتيجة كودك" : "غراف الاختبار");
+    if (route) {
+      pathText(card, "p", pathStatuses[route.status] ?? route.status, "path-status");
+      const value = route.reported_cost ?? route.cost;
+      if (value !== undefined && value !== null) pathText(card, "strong", "الكلفة: " + value, "path-cost");
+      if (route.vertices?.length) pathText(card, "p", route.vertices.join(" → "), "path-route").dir = "ltr";
+      if (side === "student" && route.vertices?.length) pathText(card, "p", "المسار النهائي أو المسار المدعوم بالأدلة.");
+      if (route.printed_vertices) pathText(card, "p", "الخرج: " + route.printed_vertices.join(" → "));
+      if (route.reason) pathText(card, "p", pathReasons[route.reason] ?? route.reason);
+      if (route.basis === "distance_consistent_route") pathText(card, "p", "مسار متوافق مع المسافات المرصودة، وليس مساراً صرّح به الكود.");
+      if (route.basis === "inferred_distance_consistent_route") pathText(card, "p", "مسار متوافق مع متغيّر مرصود قابل للتفسير كمسافات؛ لم يثبت أن الكود اختاره.");
+      if (route.basis === "bound_predecessor_snapshot") pathText(card, "p", "مستخرج من سلسلة الآباء في لقطة " + route.event_id);
+      if (route.basis === "student_stdout" && route.vertices?.length) pathText(card, "p", "مستخرج من الخرج الفعلي.");
+    }
+    const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": side === "reference" ? "المسار الأمثل" : "غراف نتيجة الكود", class: "path-graph"});
+    const nodes = buildGraph(picture, model, route, side === "student" ? evidence?.transition : null, "path-" + side, tone);
+    card.append(picture);
+    if (side === "student") {
+      pathStudentNodes = nodes;
+      pathReplayCaption = pathText(card, "p", "", "path-replay-caption");
+    }
+    host.append(card);
+  }
+  function paintPathComparison() {
+    const model = showOriginal ? originalModel : reducedModel;
+    pathPanel.hidden = model?.kind !== "graph";
+    if (pathPanel.hidden) return;
+    by("path-case-switch").hidden = !originalModel;
+    by("path-reduced").setAttribute("aria-pressed", String(!showOriginal));
+    by("path-original").setAttribute("aria-pressed", String(showOriginal));
+    by("path-case-caption").textContent = showOriginal ? "الاختبار الأصلي المتحقق منه · لا يتضمن تتبعاً كاملاً" : "الاختبار الحالي · نفس المدخل المستخدم في التتبّع";
+    const host = by("path-graphs"), detail = by("path-evidence-detail");
+    host.replaceChildren(); detail.replaceChildren();
+    pathStudentNodes = pathReplayCaption = null;
+    if (model.too_large) {
+      pathText(detail, "p", "الغراف يحتوي " + model.size + " عقدة و " + model.edge_count + " حافة؛ أكبر من حد الرسم التفاعلي.");
+      return;
+    }
+    const evidence = model.path_evidence;
+    if (evidence?.status === "verified") {
+      pathText(detail, "p", evidence.binding === "configured" ? "حساب مستقل لأقصر مسار ومقارنة مع المرجع." :
+        evidence.binding === "trace_interpretation" ?
+          "تفسير ديناميكي: تطابقت قيم مرصودة مع المسافات المثلى من بداية إلى نهاية محددتين بشكل فريد؛ دلالة المسألة غير مربوطة صراحة." :
+          "تم التحقق من الخرج باعتباره مساراً أمثل بين طرفيه؛ تفسير بنيوي وليس تعريفاً مؤكداً لهدف المسألة.");
+      pathText(detail, "p", "البداية: " + evidence.source + " · النهاية: " + evidence.target);
+      pathCard(host, model, evidence.reference, "reference", evidence);
+      pathCard(host, model, evidence.student, "student", evidence);
+      const t = evidence.transition;
+      if (t) {
+        pathText(detail, "h4", t.basis === "inferred_vector" ? "انتقال محتمل للمراجعة وفق تفسير القيم" : "انتقال يحتاج إلى المراجعة");
+        pathText(detail, "p", t.from + " → " + t.to + ": " + t.from_distance + " + " + t.weight + " = " +
+          t.candidate + " < " + t.to_distance + " · المسافة المرصودة لم تحقق شرط أقصر مسار.");
+        pathText(detail, "p", "الدليل: " + t.event_id + " · السطر " + t.line + " (لقطة مرصودة، وليست إثباتاً لسبب الخطأ).");
+        const index = !showOriginal ? pathEvents.findIndex(e => e.event_id === t.event_id) : -1;
+        if (index >= 0) {
+          const button = pathText(detail, "button", "اذهب إلى خطوة الدليل");
+          button.type = "button";
+          button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); by("execution-map").scrollIntoView({block: "nearest"}); });
+        }
+      } else if (evidence.student.status === "suboptimal") {
+        pathText(detail, "p", "كلفة المسار المطبوع أكبر من الكلفة المثلى. لا يمكن تحديد سطر الخطأ من الخرج وحده.");
+      }
+      pathText(detail, "p", "الحواف المتوازية: تُحسب أقل كلفة متوافقة مع تسلسل العقد. المقارنة لا تغيّر حكم الاختبارات.");
+      paintPathReplay(pathEvents, selectedPosition);
+    } else {
+      pathCard(host, model, null, "input");
+      pathText(detail, "p", evidence ? (pathReasons[evidence.reason] ?? "المقارنة غير متاحة.") :
+        "لا توجد دلالة موثوقة لمسار مطلوب في هذا المدخل؛ يُعرض الغراف دون اختلاق مسار.");
+    }
+  }
+  by("path-original").addEventListener("click", () => { showOriginal = true; paintPathComparison(); });
+  by("path-reduced").addEventListener("click", () => { showOriginal = false; paintPathComparison(); });
+
+  function paintPathReplay(events, position) {
+    if (showOriginal || !pathStudentNodes || !pathReplayCaption) return;
+    const binding = reducedModel?.path_evidence?.replay_binding;
+    if (!binding) return;
+    const ids = reducedModel.vertices;
+    function cells(sample) {
+      if (sample?.frame_id !== binding.frame_id || sample?.function !== binding.function) return null;
+      const value = sample.locals?.[binding.name];
+      const data = Array.isArray(value) ? value : value?.truncated === false && ["list", "tuple"].includes(value.kind) ? value.items : null;
+      if (!Array.isArray(data)) return null;
+      if (data.length === ids.length) return data;
+      if (ids[0] === 1 && data.length === ids.length + 1) return ids.map(id => data[id]);
+      return null;
+    }
+    let at = Math.min(position, events.length - 1), values = null;
+    for (; at >= 0; at--) { values = cells(events[at]); if (values) break; }
+    let previous = null;
+    for (let i = at - 1; i >= 0 && !previous; i--) previous = cells(events[i]);
+    const changes = [];
+    ids.forEach((id, i) => {
+      const node = pathStudentNodes.get(id);
+      node.querySelector(".graph-distance").textContent = values ? shown(values[i]) : "";
+      const changed = Boolean(at === position && previous && values && shown(previous[i]) !== shown(values[i]));
+      node.classList.toggle("path-updated", changed);
+      if (changed) changes.push(id + ": " + shown(previous[i]) + " → " + shown(values[i]));
+    });
+    pathReplayCaption.textContent = values ? (binding.basis === "configured" ? "المسافات المرصودة" : "قيم مرصودة قابلة للتفسير كمسافات") +
+      " · " + events[at].event_id + " · السطر " + events[at].line +
+      (changes.length ? " · تغيرت: " + changes.join(" | ") : "") : "لم تُرصد قيم كاملة بعد في هذه الخطوة.";
   }
 
   function items(value, kinds) {
@@ -121,13 +263,14 @@ window.CatalogDiagrams = (() => {
     const frontier = items(pick("frontier"), ["deque", "list", "tuple"]);
     const distances = items(pick("distances"), ["list", "tuple"]);
     const boolFlags = Boolean(visited?.length && visited.every(value => typeof value === "boolean"));
-    const marked = new Set(boolFlags ? structure.vertices.filter((id, i) => visited[i]) : visited);
+    const indexed = (data, id, index) => data?.[structure.vertices[0] === 1 && data.length === structure.vertices.length + 1 ? id : index];
+    const marked = new Set(boolFlags ? structure.vertices.filter((id, i) => indexed(visited, id, i)) : visited);
     const queue = new Set(frontier);
     for (const [index, [id, node]] of [...vertices].entries()) {
       node.classList.toggle("visited", marked.has(id));
       node.classList.toggle("queued", queue.has(id));
       node.classList.toggle("current", current === id);
-      const distance = distances?.[index];
+      const distance = indexed(distances, id, index);
       node.querySelector(".graph-distance").textContent = Number.isSafeInteger(distance) ? String(distance) : "";
     }
     const rows = [];
@@ -139,7 +282,7 @@ window.CatalogDiagrams = (() => {
       rows.push("الطابور أو المكدّس · " + (queueText || "فارغ") + (pick("frontier")?.truncated ? " …" : ""));
     }
     if (distances) {
-      const known = structure.vertices.flatMap((id, i) => typeof distances[i] === "number" ? [id + ": " + distances[i]] : []);
+      const known = structure.vertices.flatMap((id, i) => typeof indexed(distances, id, i) === "number" ? [id + ": " + indexed(distances, id, i)] : []);
       if (known.length) rows.push("المسافات المسجّلة · " + known.join(" | "));
     }
     if (!distances) {
@@ -151,8 +294,13 @@ window.CatalogDiagrams = (() => {
       "العقد والحواف من المدخل. حالة الزيارة تظهر عند وجود قيم مرصودة للخطوة.";
   }
 
-  function setInput(diagram, events, traceTables = [], vertexOverlays = []) {
+  function setInput(diagram, events, traceTables = [], vertexOverlays = [], originalDiagram = null) {
     structure = diagram;
+    reducedModel = diagram;
+    originalModel = originalDiagram;
+    pathEvents = events;
+    showOriginal = false;
+    paintPathComparison();
     overlays = Array.isArray(vertexOverlays) ? vertexOverlays : [];
     overlaySelect.replaceChildren(...overlays.map((binding, index) =>
       new Option(binding.name + " · " + binding.function + " · " + binding.observed_changes + " تغيّر", String(index))));
@@ -175,7 +323,7 @@ window.CatalogDiagrams = (() => {
       options.push(diagram.kind);
       graph.toggleAttribute("hidden", diagram.kind !== "graph");
       if (diagram.kind === "graph") {
-        buildGraph();
+        vertices = buildGraph();
         edges.hidden = false;
         const joiner = diagram.directed === false ? " — " : " → ";
         by("diagram-edge-list").textContent = diagram.edges.map(([a, b], i) => a + joiner + b +
@@ -280,6 +428,7 @@ window.CatalogDiagrams = (() => {
     selectedEvents = events;
     selectedPosition = position;
     event = events[position];
+    paintPathReplay(events, position);
     const showInput = Boolean(structure && !structure.too_large && select.value === structure.kind);
     input.hidden = !showInput;
     if (showInput) {
