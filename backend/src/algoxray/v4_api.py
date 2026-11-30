@@ -48,6 +48,11 @@ class Intake(BaseModel):
     text:str=Field(default="",max_length=8000)
     url:str=Field(default="",max_length=250)
     samples:list[dict]=Field(default_factory=list,max_length=8)
+class FormulaTranscription(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    statement:str=Field(min_length=1,max_length=8000)
+    intake:dict
+    formulas:list[str]=Field(min_length=1,max_length=256)
 class ImportProblem(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     url:str=Field(min_length=1,max_length=250)
@@ -73,6 +78,13 @@ class Approve(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     package:dict
     owner_reviewed:bool=False
+class RawDraftControl(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    stdin:str=Field(max_length=65536)
+    expected:str=Field(max_length=65536)
+    origin:Literal["published","independent_calculation","owner_reviewed"]|None=None
+class DraftPreflight(Approve):
+    raw_controls:list[RawDraftControl]|None=Field(default=None,min_length=1,max_length=8)
 class Audit(Approve):
     max_cases:int=Field(default=16,ge=2,le=32)
 class Run(BaseModel):
@@ -507,6 +519,13 @@ def router_for(require_loopback,token):
         from .v4_intake import prepare_problem
         try:return prepare_problem(body.kind,text=body.text,url=body.url,samples=body.samples)
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(422,str(exc)[:240]) from None
+    @router.post("/packages/intake/transcribe")
+    def transcribe_problem_formulas(body:FormulaTranscription,request:Request):
+        guard(request)
+        from .v4_intake import transcribe_formulas
+        try:
+            return transcribe_formulas({"statement":body.statement,"intake":body.intake},body.formulas)
+        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(422,str(exc)[:240]) from None
     @router.post("/packages/draft")
     def draft(body:Draft,request:Request):
         guard(request)
@@ -607,13 +626,26 @@ def router_for(require_loopback,token):
         except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
             raise HTTPException(422,str(exc)[:240]) from None
     @router.post("/packages/draft/preflight")
-    def draft_preflight(body:Approve,request:Request):
+    def draft_preflight(body:DraftPreflight,request:Request):
         """Validate a draft without approving it or discarding unresolved evidence."""
         guard(request)
         try:
-            p=validate_package(body.package,allow_pending_review=True)
+            package=body.package
+            if body.raw_controls is not None:
+                manifest=validate_manifest(package["manifest"])
+                controls=[]
+                for index,row in enumerate(body.raw_controls,1):
+                    try:case=parse_stdin(manifest,row.stdin)
+                    except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                        raise ValueError(f"الاختبار {index}: {exc}") from None
+                    control={"case":case,"expected":row.expected}
+                    if row.origin is not None:control["origin"]=row.origin
+                    controls.append(control)
+                package={**package,"controls":controls}
+            p=validate_package(package,allow_pending_review=True)
             checked=validate_provenance(p,allow_pending_review=True) or {}
             return {"status":"draft_structure","already_approved":False,
+                    **({"controls":p["controls"]} if body.raw_controls is not None else {}),
                     "uncited_attributes":checked.get("uncited_attributes",[]),
                     "unresolved":p.get("provenance",{}).get("unresolved",[]),
                     "sample_issues":sample_issues(p["manifest"],p.get("intake"))}

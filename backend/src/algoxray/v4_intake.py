@@ -80,7 +80,7 @@ def prepare_problem(kind, *, text="", url="", samples=None, importer=import_prob
             "clarifications":questions}
     validate_intake(record,statement)
     return {"status":"intake_unreviewed","statement":statement,"source_url":source,
-            "samples":samples,"tags":tags,"intake":record,
+            "samples":samples,"tags":tags,"intake":record,"formula_count":untranscribed_formulas(statement),
             "warning":"Review source and samples. These do not approve a grammar or reference."}
 
 def untranscribed_formulas(statement):
@@ -94,12 +94,14 @@ def transcribe_formulas(prepared,texts):
     in the intake clarifications so its provenance stays visible: the text is
     the operator's reading of the original page, not extracted source."""
     statement=prepared["statement"];count=untranscribed_formulas(statement)
+    validate_intake(prepared["intake"],statement)
     if not count:raise ValueError("No untranscribed formula images")
     if type(texts) is not list or len(texts)!=count:raise ValueError("Provide exactly %d formula transcription(s)"%count)
     for t in texts:
         if type(t) is not str or not 1<=len(t.strip())<=200 or "\n" in t or FORMULA_MARK in t:
             raise ValueError("Each transcription is one line of 1..200 characters")
     for t in texts:statement=statement.replace(FORMULA_MARK,t.strip(),1)
+    if len(statement)>8000:raise ValueError("Transcribed statement exceeds 8000 characters")
     record=dict(prepared["intake"])
     notes=["Operator transcribed formula image %d: %s"%(i+1,t.strip()) for i,t in enumerate(texts)]
     clar=[x for x in record["clarifications"] if FORMULA_MARK not in x]
@@ -107,4 +109,4 @@ def transcribe_formulas(prepared,texts):
     clar=(clar+notes) if len(clar)+len(notes)<=12 else clar[:11]+[joined[:400]]
     record.update(statement_sha256=hashlib.sha256(statement.encode("utf-8")).hexdigest(),clarifications=clar)
     validate_intake(record,statement)
-    return {**prepared,"statement":statement,"intake":record}
+    return {**prepared,"statement":statement,"intake":record,"formula_count":0}

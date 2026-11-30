@@ -75,3 +75,26 @@ def test_operator_transcription_replaces_the_mark_with_provenance():
 def test_a_formula_image_in_the_legend_does_not_block():
     d = prepared(page("The first line contains two integers n and m.", legend='DZY has <img class="tex-formula" src="/y.png"/> chemicals.'))
     assert untranscribed_formulas(d["statement"]) == 1 and formula_gap(d["statement"]) == ""
+
+
+def test_operator_can_transcribe_with_the_bound_intake_and_session_token():
+    from fastapi.testclient import TestClient
+    from algoxray.api import app
+
+    intake = prepared(page(NO_ALT))
+    assert intake["formula_count"] == 1
+    body = {"statement": intake["statement"], "intake": intake["intake"],
+            "formulas": ["(1 ≤ n ≤ 50, 0 ≤ m ≤ n(n-1)/2)"]}
+    with TestClient(app) as client:
+        path = "/api/v4/packages/intake/transcribe"
+        assert client.post(path, json=body).status_code == 403
+        token = client.get("/api/session").json()["custom_code_token"]
+        headers = {"x-algoxray-token": token}
+        assert client.post(path, json={**body, "statement": body["statement"] + " "}, headers=headers).status_code == 422
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200
+        updated = response.json()
+    assert updated["formula_count"] == 0 and FORMULA_MARK not in updated["statement"]
+    assert updated["intake"]["samples"] == intake["samples"]
+    assert updated["intake"]["source_url"] == URL
+    validate_intake(updated["intake"], updated["statement"])

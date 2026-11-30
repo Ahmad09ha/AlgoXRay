@@ -83,3 +83,24 @@ def test_default_graph_diagram_reaches_the_student_result():
     correct = student_analysis(pkg, analyze_package(pkg, REFERENCE, case=case, reduce_calls=0, run=local_guest,
                                                     generator="catalog", capture_example=True))
     assert correct["status"] != "observed_mismatch"
+
+
+def test_operator_preflight_parses_raw_graph_controls_without_approving():
+    from fastapi.testclient import TestClient
+    from algoxray.api import app
+
+    pkg = {**package(), "controls": []}
+    rows = [{"stdin": "3 0\n", "expected": "3", "origin": "independent_calculation"},
+            {"stdin": "3 1\n1 3\n", "expected": "2", "origin": "independent_calculation"}]
+    path = "/api/v4/packages/draft/preflight"
+    with TestClient(app) as client:
+        token = client.get("/api/session").json()["custom_code_token"]
+        headers = {"x-algoxray-token": token}
+        response = client.post(path, json={"package": pkg, "raw_controls": rows}, headers=headers)
+        assert response.status_code == 200, response.text
+        report = response.json()
+        assert report["already_approved"] is False
+        assert [control["case"]["e"] for control in report["controls"]] == [[], [[1, 3]]]
+        invalid = [{"stdin": "3 1\n2 2\n", "expected": "3"}]
+        rejected = client.post(path, json={"package": pkg, "raw_controls": invalid}, headers=headers)
+        assert rejected.status_code == 422 and "Graph must be simple" in rejected.json()["detail"]

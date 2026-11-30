@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 let token="",demos={},activeDemo="hamburgers",result=null,side="student",index=0,sources={},busy=false,analysisId=null,profileSelection=null,activeIntake=null,preparedStatement=null,benchmarkResult=null;
 let traceTimer=null;
+let reviewedDraft=null;
 async function api(path,body){
  const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-AlgoXRay-Token":token},body:JSON.stringify(body)};
  const response=await fetch(path,opts);const data=await response.json();if(!response.ok){let detail=typeof data.detail==="string"?data.detail:JSON.stringify(data.detail);
@@ -28,15 +29,63 @@ $("model").onchange=()=>{$("cloud-consent").checked=false;$("cloud-consent-label
 
 function setBusy(value){busy=value;if(value){lastRunReport=null;$("run-report-panel").hidden=true}for(const id of ["session-seconds","analysis-case","run-report-import","prepare-replay","run-report-export","candidate","patch-reviewed","package","reviewed","trusted","packages","demo","generator","guided","spectrum","count","reduce-count","observe-run","plain-benchmark","scaling-benchmark","manual-stdin","manual-expected","sample-reviewed","sample-comparison","size-field","size-values","timing-repetitions","timing-seconds","prepare-statement","statement","statement-kind","manual-samples","draft-schema","problem-url","approve","run","draft","load","correct","mutant","propose","verify-patch","model","cloud-consent","import-problem","draft-reference","profile-run","source","profile-case","ai","clear-cache","use-cache","audit-reference"])$(id).disabled=value}
 async function packages(selected){const p=await api("/api/v4/packages");$("packages").replaceChildren();for(const x of p){const opt=document.createElement("option");opt.value=x.key;opt.textContent=x.manifest.title+" · "+x.key.slice(0,8);$("packages").append(opt)}if(selected)$("packages").value=selected;}
-function loadDemo(includeSource=true){activeIntake=null;preparedStatement=null;$("intake-review").hidden=true;$("manual-samples").value="";activeDemo=$("demo").value;const d=demos[activeDemo];if(!d)return;$("package").value=JSON.stringify(d.package,null,2);$("statement").value=d.package.manifest.statement;if(includeSource)$("source").value=d.mutant;$("reviewed").checked=false;$("trusted").checked=false;msg("approval","مسودة مثال؛ يجب المراجعة قبل الاعتماد.");}
+function loadDemo(includeSource=true){resetIntake();$("manual-samples").value="";activeDemo=$("demo").value;const d=demos[activeDemo];if(!d)return;$("package").value=JSON.stringify(d.package,null,2);$("statement").value=d.package.manifest.statement;if(includeSource)$("source").value=d.mutant;$("trusted").checked=false;msg("approval","مسودة مثال؛ يجب المراجعة قبل الاعتماد.");}
 $("load").onclick=()=>loadDemo();
 $("correct").onclick=()=>{$("source").value=demos[activeDemo].correct;$("trusted").checked=false};
 $("mutant").onclick=()=>{$("source").value=demos[activeDemo].mutant;$("trusted").checked=false};
 function displayIntake(r){
+ clearDraftReview();
  activeIntake=r.intake;preparedStatement=r.statement;
  $("intake-review").hidden=false;msg("intake-review",JSON.stringify(r.intake,null,2));$("reviewed").checked=false;
+ const fields=$("formula-fields");fields.replaceChildren();
+ for(let i=0;i<r.formula_count;i++){
+  const label=document.createElement("label");label.textContent="الصيغة "+(i+1);
+  const input=document.createElement("input");input.type="text";input.dir="auto";input.maxLength=200;
+  label.append(input);fields.append(label);
+ }
+ $("formula-review").hidden=!fields.children.length;
 }
-function resetIntake(){activeIntake=null;preparedStatement=null;$("intake-review").hidden=true;$("reviewed").checked=false}
+function clearDraftReview(){reviewedDraft=null;$("constraint-review-panel").hidden=true;$("draft-review").hidden=true}
+function resetIntake(){activeIntake=null;preparedStatement=null;$("intake-review").hidden=true;$("reviewed").checked=false;$("formula-review").hidden=true;$("formula-fields").replaceChildren();clearDraftReview()}
+function draftIdentity(pkg){return JSON.stringify([pkg.manifest,pkg.provenance,pkg.intake])}
+$("package").addEventListener("input",()=>{
+ $("reviewed").checked=false;
+ if(reviewedDraft===null)return;
+ try{if(draftIdentity(JSON.parse($("package").value))!==reviewedDraft)clearDraftReview()}catch{clearDraftReview()}
+});
+function showDraftReview(d,pkg){
+ reviewedDraft=draftIdentity(pkg);
+ const fields=$("constraint-fields"),evidence=$("constraint-review-evidence");
+ fields.replaceChildren();evidence.replaceChildren();
+ for(const field of d.manifest.fields){
+  const {name,kind,...attributes}=field;
+  const row=fields.insertRow();
+  for(const value of [name,kind,Object.entries(attributes).map(([key,val])=>key+" = "+JSON.stringify(val)).join(" · ")]){
+   const cell=row.insertCell();cell.dir="ltr";cell.textContent=value;
+  }
+ }
+ function addList(label,items){
+  if(!items?.length)return;
+  const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
+  summary.textContent=label+" ("+items.length+")";
+  for(const text of items){const item=document.createElement("li");item.dir="auto";item.textContent=text;list.append(item)}
+  details.append(summary,list);evidence.append(details);
+ }
+ const compiler=d.compiler,review=d.constraint_review;
+ const blockers=compiler?.blockers??(d.provenance?.unresolved??[]).filter(note=>!note.startsWith("Manual semantic review:"));
+ msg("constraint-review-summary",blockers.length?"قيود تحتاج إلى تصحيح قبل الاعتماد.":"راجع القيود والاقتباسات والنتائج المستقلة قبل الاعتماد.");
+ addList("قيود تحتاج إلى تصحيح",blockers);
+ addList("اقتباسات من نص المسألة",review?.checks?.map(row=>row.field+"."+row.attribute+" · «"+row.quote+"» · "+
+   (row.status==="unmatched_requires_review"?"بحاجة إلى مطابقة":"تحقّق من المعنى")));
+ const clauseStatus={unmapped:"غير ممثّل",mapped:"ممثّل",restates:"إعادة صياغة"};
+ addList("بنود القيود من النص",compiler?.clause_coverage?.clauses?.map(row=>"«"+row.text+"» · "+clauseStatus[row.status]));
+ addList("العلاقات والشروط المركّبة",[...(d.manifest.relations??[]),...(d.manifest.constraints??[])].map(row=>JSON.stringify(row)));
+ addList("تعديلات المترجم",compiler?.canonicalization);
+ addList("ملاحظات النموذج",compiler?.model_notes);
+ $("constraint-review-panel").hidden=false;
+ $("draft-review").hidden=false;
+ msg("draft-review",JSON.stringify(compiler?{compiler,constraint_review:review}:review,null,2));
+}
 $("statement").addEventListener("input",resetIntake);
 $("manual-samples").addEventListener("input",resetIntake);
 $("statement-kind").addEventListener("change",resetIntake);
@@ -46,8 +95,21 @@ async function prepareCurrent(){
  const r=await api("/api/v4/packages/intake",{kind:$("statement-kind").value,text:$("statement").value,samples:raw?JSON.parse(raw):[]});
  displayIntake(r);return activeIntake;
 }
+$("apply-formulas").onclick=async()=>{
+ if(busy||!activeIntake)return;
+ const inputs=[...$("formula-fields").querySelectorAll("input")],formulas=inputs.map(input=>input.value.trim());
+ const missing=formulas.indexOf("");if(missing>=0){inputs[missing].focus();msg("approval","أكمل كل الصيغ الظاهرة.");return}
+ setBusy(true);$("apply-formulas").disabled=true;for(const input of inputs)input.disabled=true;
+ try{
+  const result=await api("/api/v4/packages/intake/transcribe",{statement:preparedStatement,intake:activeIntake,formulas});
+  $("statement").value=result.statement;displayIntake(result);msg("approval","حُفظت الصيغ مع مصدرها. جهّز مسودة القيود من النص المحدّث.");
+  $("draft").focus();
+ }catch(error){msg("approval",error.message)}finally{
+  setBusy(false);$("apply-formulas").disabled=false;for(const input of inputs)input.disabled=false;
+ }
+};
 $("prepare-statement").onclick=async()=>{if(busy)return;setBusy(true);try{await prepareCurrent();msg("approval","Prepared; review statement and examples before drafting.")}catch(e){msg("approval",e.message)}finally{setBusy(false)}};
-$("draft").onclick=async()=>{if(busy)return;setBusy(true);msg("approval","توليد مسودة باستخدام الموديل المختار...");try{const intake=await prepareCurrent();const version=Number($("draft-schema").value);let d=await api(version===3?"/api/v4/problem-engine/draft":"/api/v4/packages/draft",{statement:$("statement").value,schema_version:version===3?2:version,intake,...aiOptions()});$("package").value=JSON.stringify({manifest:d.manifest,reference:"",controls:[],provenance:d.provenance,...(d.intake?{intake:d.intake}:{})},null,2);$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(d.compiler?{compiler:d.compiler,constraint_review:d.constraint_review}:d.constraint_review,null,2));msg("approval","تم تجهيز مسودة القيود. راجعها وأضف المرجع والاختبارات المستقلة.")}catch(e){if(e.payload?.draft?.manifest){$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(e.payload,null,2))}msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
+$("draft").onclick=async()=>{if(busy)return;setBusy(true);clearDraftReview();msg("approval","توليد مسودة باستخدام الموديل المختار...");try{const intake=await prepareCurrent();const version=Number($("draft-schema").value);const d=await api(version===3?"/api/v4/problem-engine/draft":"/api/v4/packages/draft",{statement:$("statement").value,schema_version:version===3?2:version,intake,...aiOptions()});const pkg={manifest:d.manifest,reference:"",controls:[],provenance:d.provenance,...(d.intake?{intake:d.intake}:{})};$("package").value=JSON.stringify(pkg,null,2);$("reviewed").checked=false;showDraftReview(d,pkg);msg("approval","تم تجهيز مسودة القيود. راجعها وأضف المرجع والاختبارات المستقلة.")}catch(e){if(e.payload?.draft?.manifest){$("reviewed").checked=false;$("draft-review").hidden=false;msg("draft-review",JSON.stringify(e.payload,null,2))}msg("approval",e.message)}finally{setBusy(false);refreshModels().catch(()=>{})}};
 async function importProblemStatement(url){
  if(busy)return;
  setBusy(true);

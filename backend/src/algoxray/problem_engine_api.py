@@ -13,7 +13,7 @@ def router_for_problem_engine(require_loopback,token):
         require_loopback(request)
         return {"revision":REVISION,"experimental":True,"lowering_target":2,
                 "approval_required":True,"max_model_calls":4,"wall_seconds":180,
-                "unsupported":["nested repeats","aggregate constraints","decimal input","graphs/trees","arbitrary predicates","general semantic checker"]}
+                "unsupported":["nested repeats","aggregate constraints","decimal input","arbitrary predicates","general semantic checker"]}
     @router.post("/draft")
     def draft(body:Draft,request:Request):
         require_loopback(request)

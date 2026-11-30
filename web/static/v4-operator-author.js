@@ -105,7 +105,7 @@ window.AlgoXRayAuthorWorkspace = (() => {
       [draftEntry, setupHost], [preparation, setupHost], [modelControls, setupHost], [setupDetails, setupHost],
       [packageReview, evidenceHost], ...reviewExtras.map(element => [element, advancedReview]),
       [examples, exampleOptions], [publication, publicationHost],
-      [reviewLabel, publicationHost], [approval, statusHost]
+      [reviewLabel, publicationHost], [by("approve"), publicationHost], [approval, statusHost]
     ].map(([element, destination]) => {
       const anchor = document.createComment("");
       element.before(anchor);
@@ -119,7 +119,6 @@ window.AlgoXRayAuthorWorkspace = (() => {
     function select(index, navigate = true) {
       step = index;
       reviewAlert.hidden = true;
-      statusHost.hidden = step === 2;
       for (let i = 0; i < stepButtons.length; i++) {
         if (i === step) stepButtons[i].setAttribute("aria-current", "step");
         else stepButtons[i].removeAttribute("aria-current");

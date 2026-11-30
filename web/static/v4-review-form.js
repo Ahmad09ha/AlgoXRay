@@ -56,7 +56,8 @@ window.AlgoXRayReviewForm=(()=>{
   return c;
  }
  function format(m,c){
-  const body=c=>m.lines.map(row=>row.map(k=>{
+  const layout=new Map(m.fields.map(field=>[field.name,field.kind]));
+  const body=c=>m.lines.filter(row=>row.length!==1||layout.get(row[0])!=="edges"||c[row[0]].length).map(row=>row.map(k=>{
    const v=c[k];return Array.isArray(v)?(Array.isArray(v[0])?v.map(r=>r.join(" ")).join("\n"):v.join(" ")):String(v);
   }).join(" ")).join("\n")+"\n";
   return m.repeat?String(c.t)+"\n"+c.cases.map(body).join(""):body(c);
@@ -101,20 +102,16 @@ window.AlgoXRayReviewForm=(()=>{
     if(JSON.stringify(pkg)!==baseline||JSON.stringify(pkg.manifest)!==manifestKey)throw Error("تغيّرت القيود. افتح نموذج المراجعة مرة أخرى.");
     if(!ref.input.value.trim())throw Error("أضف الحل المرجعي أولاً.");
     pkg.reference=ref.input.value;
-    pkg.controls=rows.map((r,index)=>{
-     try{
-      if(new TextEncoder().encode(r.input.value).length>65536)throw Error("المدخل الملصق كبير جداً.");
-      const raw=normalizeInput(pkg.manifest,r.input.value);
-      const c=parse(pkg.manifest,raw);
-      if(raw!==format(pkg.manifest,c))
-       throw Error("رتب المدخل على نفس أسطر المسألة. لا تغيّر الأسطر الداخلية المطلوبة.");
-      const expected=["tokens","unordered_tokens","float_tokens"].includes(pkg.manifest.output)?r.output.value.trim():r.output.value;
-      return {case:c,expected};
-     }catch(e){throw Error("الاختبار "+(index+1)+": "+e.message);}
+    const rawControls=rows.map((r,index)=>{
+     if(new TextEncoder().encode(r.input.value).length>65536)throw Error("المدخل الملصق كبير جداً في الاختبار "+(index+1));
+     const stdin=normalizeInput(pkg.manifest,r.input.value);
+     const expected=["tokens","unordered_tokens","float_tokens"].includes(pkg.manifest.output)?r.output.value.trim():r.output.value;
+     return pkg.catalog?{stdin,expected,origin:"owner_reviewed"}:{stdin,expected};
     });
     // Pure validation. A successful preflight neither executes nor approves.
-    const checked=await api(pkg);
+    const checked=await api(pkg,rawControls);
     if(isBusy()||JSON.stringify(readPackage())!==baseline)throw Error("تغيّرت المسألة أثناء الفحص.");
+    pkg.controls=checked.controls;
     dirty=false;baseline=JSON.stringify(pkg);writePackage(pkg);
     const blockers=[...(checked.uncited_attributes||[]),...(checked.sample_issues||[]),...(checked.unresolved||[]).filter(x=>!x.startsWith("Manual semantic review:"))];
     status.textContent=blockers.length?"حُفظت المسودة، لكن النشر يحتاج تصحيح القيود: "+blockers.join(" · "):"حُفظت المدخلات والمرجع. راجع القيود والنتائج قبل النشر؛ الحفظ ليس اعتماداً.";
@@ -131,9 +128,7 @@ window.AlgoXRayReviewForm=(()=>{
    testList.replaceChildren();rows=[];
    try{for(const c of (pkg.controls||[]).slice(0,8))addRow(format(pkg.manifest,c.case),c.expected)}
    catch(e){status.textContent="تعذر عرض بعض الحالات؛ راجع العقد التقني."}
-   if(!rows.length)for(const sample of (pkg.intake?.samples||[]).slice(0,8)){
-   try{const raw=normalizeInput(pkg.manifest,sample.stdin);const c=parse(pkg.manifest,raw);if(raw===format(pkg.manifest,c))addRow(raw,sample.stdout);}catch(e){/* Invalid samples cannot become controls. */}
-  }
+   if(!rows.length)for(const sample of (pkg.intake?.samples||[]).slice(0,8))addRow(sample.stdin,sample.stdout);
   while(rows.length<2)addRow();
    syncButtons();save.disabled=isBusy();
   }

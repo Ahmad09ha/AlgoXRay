@@ -55,7 +55,7 @@
  const packageJson=disclosure("تعديل العقد التقني JSON","ux-package-json",[pkgField]);
  const packageReview=disclosure("مراجعة المسألة والحل المرجعي","ux-package-review",[
   desc("قبل البحث عن الخطأ، راجع قيود المدخلات والحل المرجعي واختبارات مستقلة. مسودة الذكاء الاصطناعي لا تعد اعتماداً."),
-  packagePreview,packageJson,reviewLabel,append(node("div","ux-actions"),approve,audit),by("reference-audit")
+  by("constraint-review-panel"),packagePreview,packageJson,reviewLabel,append(node("div","ux-actions"),approve,audit),by("reference-audit")
  ]);
  const newProblem=disclosure("إعدادات المسألة والتدقيق","ux-new-problem",[
   desc("يمكنك تعديل طريقة تجهيز المسألة وإضافة أمثلة مستقلة للمراجعة."),
@@ -69,14 +69,14 @@
  statementField.querySelector("textarea").rows=5;statementField.querySelector("textarea").placeholder="ألصق نص المسألة هنا…";
  const prepareDraft=by("draft"),draftReference=by("draft-reference");
  const prepareRow=append(node("div","ux-actions"),prepareDraft);
- const draftEntry=append(node("div","ux-draft-entry"),statementField,prepareRow);
+ const draftEntry=append(node("div","ux-draft-entry"),statementField,by("formula-review"),prepareRow);
 
  const currentProblem=append(node("div",""),node("strong","","المسألة الحالية"),desc(""));currentProblem.id="ux-current-problem";
  packageReview.lastElementChild.insertBefore(draftReference,packageJson);
  const authorForm=window.AlgoXRayReviewForm.form(
   ()=>JSON.parse(by("package").value),
   pkg=>{by("package").value=JSON.stringify(pkg,null,2);by("package").dispatchEvent(new Event("input",{bubbles:true}));},
-  async pkg=>{setBusy(true);try{return await api("/api/v4/packages/draft/preflight",{package:pkg})}finally{setBusy(false)}},
+  async (pkg, rawControls)=>{setBusy(true);try{return await api("/api/v4/packages/draft/preflight",{package:pkg,raw_controls:rawControls})}finally{setBusy(false)}},
   ()=>busy);
  const author=disclosure("إدخال المرجع والاختبارات دون JSON","ux-human-review",[authorForm.panel]);
  packageReview.lastElementChild.insertBefore(author,packageJson);
