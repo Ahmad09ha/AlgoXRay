@@ -5,7 +5,7 @@ from collections import Counter
 
 
 FIELD_KINDS = {"graph": "matrix", "array": "ints", "grid": "matrix"}
-GRAPH_ROLES = {"current", "visited", "frontier", "distances"}
+GRAPH_ROLES = {"current", "visited", "frontier", "distances", "parents"}
 
 
 def _number(value):
@@ -120,7 +120,7 @@ def validate_diagram(manifest, kind, config):
         if set(config) != {"field"}:
             raise ValueError("Array and grid diagrams require only an input field")
         return
-    if set(config) - {"field", "vertex_base", "trace", "function"}:
+    if set(config) - {"field", "vertex_base", "trace", "function", "path_comparison"}:
         raise ValueError("Invalid graph configuration")
     base = config.get("vertex_base", 0)
     if type(base) is not int or base not in (0, 1):
@@ -140,6 +140,9 @@ def validate_diagram(manifest, kind, config):
     function = config.get("function", "<module>")
     if type(function) is not str or len(function) > 60 or (function != "<module>" and not function.isidentifier()):
         raise ValueError("Specify a Python function name for the graph trace")
+    if "path_comparison" in config:
+        from .v4_graph_paths import validate_path_binding
+        validate_path_binding(manifest, config["path_comparison"])
 
 
 def effective_visualization(package):
@@ -265,3 +268,25 @@ def diagram_choices(structure, witness, tables=()):
     if tables:
         choices.append("trace_table")
     return choices
+
+
+def graph_diagram_with_evidence(package, witness, student_source=None):
+    """Keep the original input topology; add checked route evidence when available."""
+    diagram = input_diagram(package, witness)
+    if diagram and diagram["kind"] == "graph" and not diagram.get("too_large"):
+        from .v4_graph_paths import graph_path_evidence
+        _, config = effective_visualization(package)
+        evidence = None
+        if not config.get("path_comparison"):
+            from .v4_graph_vector_paths import vector_path_evidence
+            evidence = vector_path_evidence(diagram, witness, package["manifest"], student_source)
+        if not evidence:
+            evidence = graph_path_evidence(diagram, witness, config.get("path_comparison"))
+        if evidence:
+            diagram["path_evidence"] = evidence
+            if evidence.get("status") == "verified":
+                from .v4_graph_walkthrough import graph_walkthrough
+                walkthrough = graph_walkthrough(diagram, evidence, witness, student_source)
+                if walkthrough:
+                    diagram["walkthrough"] = walkthrough
+    return diagram

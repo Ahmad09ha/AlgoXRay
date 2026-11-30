@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import (FIELD_KINDS, array_index_observations, effective_visualization, input_diagram, trace_tables, validate_diagram,
+from .v4_catalog_diagrams import (FIELD_KINDS, array_index_observations, effective_visualization, graph_diagram_with_evidence, input_diagram,
+                                  trace_tables, validate_diagram,
                                   vertex_overlays)
 from .v4_run_report import sha
 from .codeforces_tags import source_tags
@@ -289,12 +290,17 @@ def student_analysis(package, result):
         public["ai"] = public_explanation(report["parameters"]["model"], result)
     if raw or public.get("partial_observation") or public.get("detail"):
         public["visualization"] = effective_visualization(package)[0]
-        drawn = input_diagram(package, raw or result.get("partial_observation", {}).get("witness") or result.get("detail"))
+        drawn = graph_diagram_with_evidence(package, raw or result.get("partial_observation", {}).get("witness") or result.get("detail"), result.get("student_source"))
         if drawn:
             public["diagram"] = drawn
             overlays = vertex_overlays(drawn, raw["student"].get("events", [])) if raw else []
             if overlays:
                 public["vertex_overlays"] = overlays
+        original = result.get("original_witness")
+        if raw and original and original.get("stdin") != raw.get("stdin") and result.get("reduction", {}).get("original_replay_status") == "verified":
+            original_diagram = graph_diagram_with_evidence(package, original, result.get("student_source"))
+            if original_diagram and original_diagram.get("kind") == "graph":
+                public["original_diagram"] = original_diagram
     return public
 
 
