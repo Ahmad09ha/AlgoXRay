@@ -71,7 +71,7 @@ _MARKER_PREFIX = re.compile(r"^(?:it(?:'|\u2019| i)s (?:also )?guaranteed,? that
 # A guarantee about the solution, not the input format: the manifest cannot
 # state it, so it is listed for the operator instead of blocking.
 _ORACLE = re.compile(r"\b(?:answer|solution)s?\s+(?:always\s+)?exists?\b|\bthere (?:is|exists) (?:always )?(?:at least one |an? )?(?:valid )?(?:answer|solution)\b|\b(?:answer|solution) (?:is|will be) (?:always )?(?:possible|defined)\b", re.I)
-_NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bnecessarily )"
+_NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bnecessarily )(?<!\bmay not be )(?<!\bneed not be )"
 _GRAPH_CONTEXT = re.compile(r"\b(?:vert(?:ex|ices)|nodes?|edges?|graph)\b", re.I)
 _SIMPLE = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:self-?loops?|loops?|multiple|parallel|duplicate|repeated)\b|"
                      r"\b(?:does not|doesn't|do not|don't|cannot|can't|will not|won't)\s+(?:contain|have)\s+(?:any\s+)?(?:self-?loops?|loops?|multiple|parallel)\b|"

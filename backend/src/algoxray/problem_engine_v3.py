@@ -280,16 +280,27 @@ def cite_dependent_lengths(statement,manifest,evidence):
     """Locate the exact Input-section phrase ("n integers") for an uncited list length."""
     section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
     if not section:return [],""
-    text=section.group(1);added=[]
-    from .v4_draft_review import quote_in_source
+    from .v4_draft_review import notation,quote_in_source
+    text=notation(section.group(1));added=[]
     # A citation counts only if it is really in the source and names the field.
     cited={(e.get("field"),e.get("attribute")) for e in evidence if type(e) is dict and type(e.get("quote")) is str
            and quote_in_source(e["quote"],statement) and any(_names(e["quote"],f.get("length_from","")) for f in manifest["fields"] if f["name"]==e.get("field") and f.get("length_from"))}
     for f in manifest["fields"]:
         g=f.get("length_from")
         if f["kind"]!="ints" or type(g) is not str or (f["name"],"length_from") in cited:continue
-        found=re.findall(r"(?<![A-Za-z0-9_])"+re.escape(g)+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers|integer numbers)\b",text,re.I)
-        if len(found)==1:added.append({"field":f["name"],"attribute":"length_from","quote":found[0]})
+        pattern=r"(?<![A-Za-z0-9_])"+re.escape(g)+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers)\b"
+        matches=list(re.finditer(pattern,text,re.I))
+        if len(matches)==1:
+            quote=matches[0][0]
+        elif matches:
+            # A shared count can describe several lists. Use the subscripted
+            # variable immediately following the count to bind its quotation.
+            first_item=r"\s+"+re.escape(f["name"])+r"(?:_\{1\}|_?1)(?![A-Za-z0-9_])"
+            named=[(m,suffix) for m in matches if (suffix:=re.match(first_item,text[m.end():],re.I))]
+            if len(named)!=1:continue
+            m,suffix=named[0];quote=text[m.start():m.end()+suffix.end()]
+        else:continue
+        if quote_in_source(quote,statement):added.append({"field":f["name"],"attribute":"length_from","quote":quote})
     return added,("Located exact source phrase for %d uncited list length(s)"%len(added)) if added else ""
 
 def cite_graph_flags(statement,manifest,evidence):

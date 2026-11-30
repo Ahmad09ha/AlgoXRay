@@ -211,3 +211,24 @@ def test_uncited_dependent_length_gets_the_exact_source_phrase_only_when_unique(
     added, _ = cite_dependent_lengths("Input\nThe next line contains n integers ai.\nOutput\nx\n", m, [])
     assert added == [{"field": "a", "attribute": "length_from", "quote": "n integers"}]
     assert cite_dependent_lengths("Input\nn integers, then n integers again.\nOutput\nx\n", m, [])[0] == []
+
+
+def test_count_quotations_keep_two_named_arrays_distinct_with_math_delimiters():
+    m = {"fields": [{"name": "n", "kind": "int", "min": 1, "max": 9},
+                    {"name": "a", "kind": "ints", "length_from": "n"},
+                    {"name": "b", "kind": "ints", "length_from": "n"}]}
+    text = ("Input\nThe second line contains $$$n$$$ integers $$$a_1, a_2, a_n$$$. "
+            "The third line contains $$$n$$$ integers $$$b_1, b_2, b_n$$$.\nOutput\nOne integer.\n")
+    added, _ = cite_dependent_lengths(text, m, [])
+    assert [(item["field"], item["quote"]) for item in added] == [("a", "n integers a_1"), ("b", "n integers b_1")]
+    assert all(quote_in_source(item["quote"], text) for item in added)
+
+
+def test_permission_for_duplicate_values_is_not_a_uniqueness_guarantee():
+    statement = ("Input\nThe first line contains an integer n (3 ≤ n ≤ 5). The second line contains "
+                 "$$$n$$$ integers $$$a_i$$$ (1 ≤ a_i ≤ 100). Please note that a values may not be distinct.\n"
+                 "Output\nPrint one integer.\n")
+    result = compile_ir(statement, ir())
+    assert result["compiler"]["blockers"] == []
+    required = compile_ir(statement.replace("may not be distinct", "must be distinct"), ir())
+    assert any("must be distinct" in blocker for blocker in required["compiler"]["blockers"])
