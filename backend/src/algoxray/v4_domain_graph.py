@@ -98,9 +98,11 @@ def implied_predicates(f):
     out = []
     if f.get("connected"):
         out.append({"ge": [m, {"sub": [n, 1]}]})
-    if f.get("simple") or f.get("acyclic"):
+    if f.get("simple"):
         pairs = {"mul": [n, {"sub": [n, 1]}]}
         out.append({"le": [m, pairs if f.get("directed") and not f.get("acyclic") else {"div": [pairs, 2]}]})
+    elif f.get("acyclic"):
+        out.append({"any": [{"ge": [n, 2]}, {"eq": [m, 0]}]})
     return out
 
 
@@ -176,9 +178,10 @@ def build_edges(f, values, level, rng):
     if connected and m < n - 1:
         raise GraphInfeasible("A connected graph on %d vertices needs at least %d edges" % (n, n - 1))
     limit = n * (n - 1) // (2 if (not directed or acyclic) else 1)
-    if simple or acyclic:
-        if m > limit:
-            raise GraphInfeasible("%d distinct edges exceed the %d possible vertex pairs" % (m, limit))
+    if simple and m > limit:
+        raise GraphInfeasible("%d distinct edges exceed the %d possible vertex pairs" % (m, limit))
+    if acyclic and n == 1 and m:
+        raise GraphInfeasible("An acyclic graph on one vertex cannot contain edges")
     order = list(range(n))
     if level in ("varied", "near_limits", "middle"):
         rng.shuffle(order)
@@ -214,7 +217,7 @@ def build_edges(f, values, level, rng):
                 continue
             if position[u] > position[v]:
                 u, v = v, u
-        if (simple or acyclic) and (u == v or key(u, v) in used):
+        if simple and (u == v or key(u, v) in used):
             if m > limit // 2 and len(edges) < m:
                 # Dense request: enumerate the remaining pairs once instead of retrying.
                 rest = [(a, b) for a in range(n) for b in range(n) if a != b and (directed or a < b)

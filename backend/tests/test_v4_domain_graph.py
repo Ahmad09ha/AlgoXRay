@@ -95,6 +95,25 @@ def test_every_generated_graph_is_legal_and_roundtrips(kind, make):
     assert len({serialize(m, c) for c in produced}) > 15
 
 
+@pytest.mark.parametrize("variable_count", [False, True])
+def test_non_simple_dag_accepts_and_generates_parallel_edges(variable_count):
+    fields = [{"name": "n", "kind": "int", "min": 2, "max": 2}]
+    if variable_count:
+        fields.append({"name": "m", "kind": "int", "min": 2, "max": 2})
+    header = [field["name"] for field in fields]
+    fields.append({"name": "e", "kind": "edges", "min": 1, "max": 2, "vertices_from": "n",
+                   "directed": True, "acyclic": True, "simple": False,
+                   **({"count_from": "m"} if variable_count else {"count": 2})})
+    m = manifest(fields, [header, ["e"]])
+    raw = ("2 2" if variable_count else "2") + "\n1 2\n1 2\n"
+    assert parse_stdin(m, raw)["e"] == [[1, 2], [1, 2]]
+    for level in LEVELS:
+        case = construct(m, 17, level)
+        assert case["e"][0] == case["e"][1]
+        assert case["e"][0][0] != case["e"][0][1]
+        assert parse_stdin(m, serialize(m, case)) == case
+
+
 def test_boundary_shapes_star_and_path():
     m = tree()
     star = construct(m, 1, "minimum"); path = construct(m, 1, "maximum")
