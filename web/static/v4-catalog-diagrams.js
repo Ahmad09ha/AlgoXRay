@@ -271,6 +271,9 @@ window.CatalogDiagrams = (() => {
   }
   function paintPathComparison() {
     const model = showOriginal ? originalModel : reducedModel;
+    const walkHost = by("graph-walkthrough");
+    walkHost.replaceChildren();
+    walkHost.hidden = true;
     pathPanel.hidden = !hasPathComparison();
     if (pathPanel.hidden) return;
     by("path-case-switch").hidden = !originalModel;
@@ -340,6 +343,10 @@ window.CatalogDiagrams = (() => {
         pathText(detail, "p", "كلفة المسار المطبوع أكبر من الكلفة المثلى. لا يمكن تحديد سطر الخطأ من الخرج وحده.");
       }
       pathText(detail, "p", "المقارنة لا تغيّر حكم الاختبارات. المسار المتوافق مع الخرج ليس بالضرورة المسار الوحيد الذي اختاره الكود.");
+      if (model.walkthrough?.status === "verified") {
+        paintWalkthrough(walkHost, model, model.walkthrough);
+        walkHost.hidden = false;
+      }
       paintPathReplay(pathEvents, selectedPosition);
     } else {
       const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "غراف الاختبار", class: "path-graph combined-path-graph"});
@@ -349,8 +356,206 @@ window.CatalogDiagrams = (() => {
         "لا توجد دلالة موثوقة لمسار مطلوب في هذا المدخل؛ يُعرض الغراف دون اختلاق مسار.");
     }
   }
-  by("path-original").addEventListener("click", () => { showOriginal = true; selectedTarget = undefined; paintPathComparison(); });
-  by("path-reduced").addEventListener("click", () => { showOriginal = false; selectedTarget = undefined; paintPathComparison(); });
+  by("path-original").addEventListener("click", () => { showOriginal = true; selectedTarget = undefined; walkPosition = 0; revealedHints = 1; paintPathComparison(); });
+  by("path-reduced").addEventListener("click", () => { showOriginal = false; selectedTarget = undefined; walkPosition = 0; revealedHints = 1; paintPathComparison(); });
+
+  // Correct walkthrough, the student's recorded writes and progressive hints.
+  // All values come from the backend walkthrough; nothing is recomputed here.
+  let walkPosition = 0, revealedHints = 1;
+  const costText = value => value === null || value === undefined ? "∞" : String(value);
+  // Keep arrows and sums left-to-right inside Arabic sentences.
+  const ltr = text => "⁦" + text + "⁩";
+  function jumpButton(parent, eventId, label) {
+    const index = !showOriginal && eventId ? pathEvents.findIndex(e => e.event_id === eventId) : -1;
+    if (index < 0) return null;
+    const button = pathText(parent, "button", label);
+    button.type = "button";
+    button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); by("execution-map").scrollIntoView({block: "nearest"}); });
+    return button;
+  }
+  function stepCaption(step, multiplied) {
+    if (step.kind === "init") {
+      return step.starts.length === 1 ? "البداية: العقدة " + step.starts[0].vertex + " بكلفة " + step.starts[0].cost + "، وباقي العقد كلفتها ∞." :
+        "البداية: كل عقدة بتبدأ بكلفتها من المدخل (" + step.starts.map(s => s.vertex + ": " + s.cost).join("، ") + ").";
+    }
+    if (step.kind === "settle") return "منسحب العقدة " + step.vertex + " لأنها الأقل كلفة بين العقد غير النهائية (" + step.distance + "). كلفتها صارت نهائية.";
+    const sum = ltr(step.from_distance + " + " + step.weight + " = " + step.candidate);
+    const weight = multiplied ? " (كلفة الضلع بعد الضرب)" : "";
+    return "الضلع " + ltr(step.from + " → " + step.to) + weight + ": " + sum + (step.improved ?
+      (step.before === null ? "، والعقدة " + step.to + " ما كان إلها كلفة ← صارت " + step.candidate + "." :
+        " أقل من " + step.before + " ← منحدّث العقدة " + step.to + " إلى " + step.candidate + ".") :
+      " مو أقل من " + step.before + " ← ما في تغيير.");
+  }
+  function divergenceStep(walk) {
+    const d = walk.divergence;
+    if (!d) return -1;
+    return walk.reference_steps.findIndex(s => d.kind === "missed_update" || d.kind === "wrong_value" ?
+      s.kind === "relax" && s.from === d.from && s.to === d.vertex && s.improved :
+      s.kind === "settle" && s.vertex === d.vertex);
+  }
+  function hintSentence(h, d) {
+    if (h.kind === "observation") {
+      return "العقدة " + h.vertex + ": كودك وصل لـ " + (h.student_value ?? "∞ (ما وصلها)") + "، والقيمة الصحيحة " +
+        (h.correct_value ?? "∞ (ما في مسار)") + ".";
+    }
+    if (h.kind === "location") {
+      return d?.kind === "underestimate" ? "القيمة الغلط للعقدة " + h.vertex + " انكتبت بالسطر " + h.line + " (" + h.event_id + ")." :
+        "آخر قيمة انكتبت للعقدة " + h.vertex + " كانت بالسطر " + h.line + " (" + h.event_id + ")، وما تغيّرت بعدها.";
+    }
+    if (h.kind === "edge_cost") {
+      return "الضلع " + ltr(h.from + " → " + h.to) + ": كودك زاد " + h.used_weight + " على كلفة العقدة " + h.from + " (" + h.from_value +
+        ")، بس كلفة هالضلع بهالمسألة " + h.correct_weight + ". راجع كيف عم تنحسب كلفة الضلع" +
+        (h.push_line ? "؛ القيمة دخلت الطابور بالسطر " + h.push_line : "") + ".";
+    }
+    if (h.kind === "impossible_value") return "ما في أي مسار بيوصل للعقدة " + h.vertex + " بهالكلفة. راجع كيف انحسبت القيمة بالسطر " + h.line + ".";
+    if (h.kind === "missed_relaxation") {
+      return "لما صارت كلفة العقدة " + h.from + " = " + h.from_value + "، الضلع " + ltr(h.from + " → " + h.to) + " (كلفته " + h.weight + ") بيعطي " +
+        ltr(h.from_value + " + " + h.weight + " = " + h.candidate) + "، وهي أقل من " + costText(h.student_value) + " المسجّلة للعقدة " + h.to +
+        "، بس كودك ما حدّثها." + (h.guard_line && h.line ? " الشرط بالسطر " + h.guard_line + " هو يلي بيقرر إذا السطر " + h.line +
+        " بيتنفّذ: هل بيسمح بالتحديث كل ما لقينا كلفة أقل؟" : " راجع الشرط يلي بيقرر إمتى منحدّث كلفة العقدة.");
+    }
+    return "";
+  }
+  function paintHints(parent, walk) {
+    if (!walk.hints?.length) return;
+    const section = document.createElement("section");
+    section.className = "graph-fix-hints";
+    pathText(section, "h4", "تلميحات للإصلاح");
+    const list = document.createElement("ol");
+    section.append(list);
+    const shownCount = Math.min(revealedHints, walk.hints.length);
+    for (const h of walk.hints.slice(0, shownCount)) {
+      const item = pathText(list, "li", hintSentence(h, walk.divergence));
+      item.dataset.hintKind = h.kind;
+      const target = h.kind === "location" ? h.event_id : null;
+      if (target) jumpButton(item, target, "اذهب للسطر " + h.line);
+    }
+    if (shownCount < walk.hints.length) {
+      const more = pathText(section, "button", "التلميح التالي (" + (shownCount + 1) + " من " + walk.hints.length + ")");
+      more.type = "button";
+      more.className = "graph-next-hint";
+      more.addEventListener("click", () => { revealedHints++; paintPathComparison(); });
+    }
+    pathText(section, "p", "التلميحات مبنية على قيم انرصدت فعلاً بكودك وعلى حساب مستقل للحل الصحيح؛ ما بتكشف الحل المرجعي، والشرط المذكور هو مكان للمراجعة مو إثبات للسبب.", "walk-note");
+    parent.append(section);
+  }
+  function studentWritesTable(parent, walk, model) {
+    const section = document.createElement("section");
+    section.className = "graph-student-writes";
+    pathText(section, "h4", "خطوات كودك على نفس الغراف");
+    if (!walk.student_writes) {
+      pathText(section, "p", "ما في تتبّع كامل لمتغيّر الكلفة بكودك، فالمقارنة مبنية على الخرج بس.", "walk-note");
+      parent.append(section);
+      return [];
+    }
+    const final = walk.truncated ? null : walk.reference_steps[walk.reference_steps.length - 1].distances;
+    const wrap = document.createElement("div");
+    wrap.className = "path-edge-scroll";
+    const table = document.createElement("table");
+    table.className = "path-edge-table walk-table";
+    const header = table.createTHead().insertRow();
+    for (const name of ["#", "السطر", "العقدة", "قبل → بعد", "مقارنة مع الصحيح", ""]) {
+      const cell = document.createElement("th"); cell.scope = "col"; cell.textContent = name; header.append(cell);
+    }
+    const body = table.createTBody(), rows = [];
+    const d = walk.divergence;
+    const divergent = d?.kind === "underestimate" ? d.write : d?.kept_write;
+    walk.student_writes.forEach((write, i) => {
+      const row = body.insertRow();
+      row.dataset.vertex = String(write.vertex);
+      const correct = final ? final[model.vertices.indexOf(write.vertex)] : undefined;
+      const later = walk.student_writes.slice(i + 1).some(w => w.vertex === write.vertex);
+      let verdict = "—", tone = "";
+      if (write.after !== null && correct !== undefined) {
+        const a = BigInt(write.after);
+        if (correct === null || a < BigInt(correct)) { verdict = "✗ أقل من أي مسار ممكن"; tone = "wrong"; }
+        else if (a === BigInt(correct)) { verdict = "✓ تساوي الصحيح"; tone = "correct"; }
+        else if (later) verdict = "أكبر من الصحيح (مؤقتة، تحدّثت بعدين)";
+        else { verdict = "✗ ضلّت أكبر من الصحيح"; tone = "wrong"; }
+      }
+      [String(i + 1), String(write.line), String(write.vertex), costText(write.before) + " → " + costText(write.after), verdict].forEach((value, j) => {
+        const cell = row.insertCell(); cell.textContent = value; if (j === 3) cell.dir = "ltr"; if (j === 4 && tone) cell.className = tone;
+      });
+      const action = row.insertCell();
+      jumpButton(action, write.observed_at, "اعرض");
+      if (divergent && divergent.event_id === write.event_id && divergent.vertex === write.vertex) row.classList.add("path-evidence-row");
+      rows.push(row);
+    });
+    wrap.append(table); section.append(wrap); parent.append(section);
+    return rows;
+  }
+  function paintWalkthrough(parent, model, walk) {
+    const section = document.createElement("section");
+    section.className = "graph-walkthrough";
+    pathText(section, "h4", "الحل الصحيح خطوة بخطوة");
+    pathText(section, "p", "حساب مستقل على نفس مدخل الاختبار: بكل خطوة منسحب العقدة الأقل كلفة ومنجرّب أضلاعها. الرقم تحت كل عقدة هو أفضل كلفة معروفة لحد هالخطوة.", "walk-note");
+    const scale = model.path_evidence?.mode === "vertex_costs" ? model.path_evidence.reference_multiplier : 1;
+    if (scale !== 1) pathText(section, "p", "الأرقام على الأضلاع هي الأوزان كما بالمدخل؛ كلفة الضلع بالحل = الوزن × " + scale + "، وكل عقدة بتبدأ بكلفتها من المدخل.", "walk-note walk-scale");
+    const steps = walk.reference_steps;
+    walkPosition = Math.min(walkPosition, steps.length - 1);
+    const controls = document.createElement("div");
+    controls.className = "walk-controls";
+    const make = (label, aria) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.setAttribute("aria-label", aria); controls.append(b); return b; };
+    const first = make("⏮", "أول خطوة"), prev = make("◀", "الخطوة السابقة");
+    const range = document.createElement("input");
+    Object.assign(range, {type: "range", min: "0", max: String(steps.length - 1), value: String(walkPosition)});
+    range.setAttribute("aria-label", "خطوة الحل الصحيح");
+    controls.append(range);
+    const next = make("▶", "الخطوة التالية"), last = make("⏭", "آخر خطوة");
+    const counter = pathText(controls, "span", "", "walk-counter");
+    const divergenceAt = divergenceStep(walk);
+    let jump = null;
+    if (divergenceAt >= 0) {
+      jump = make("وين اختلف كودك؟", "اذهب لخطوة الاختلاف");
+      jump.className = "walk-divergence-button";
+    }
+    section.append(controls);
+    const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "الحل الصحيح على الغراف", class: "path-graph walk-graph"});
+    const nodes = buildGraph(picture, model, null, null, "walk", "neutral");
+    section.append(picture);
+    const caption = pathText(section, "p", "", "walk-caption");
+    const warning = pathText(section, "p", "", "walk-divergence");
+    if (walk.truncated) pathText(section, "p", "الخطوات مقطوعة بعد " + steps.length + " خطوة.", "walk-note");
+    const rows = studentWritesTable(section, walk, model);
+    paintHints(section, walk);
+    parent.append(section);
+    const multiplied = scale !== 1;
+    function show(position) {
+      walkPosition = Math.max(0, Math.min(steps.length - 1, position));
+      const step = steps[walkPosition];
+      range.value = String(walkPosition);
+      counter.textContent = "الخطوة " + (walkPosition + 1) + " من " + steps.length;
+      for (const [id, node] of nodes) {
+        node.querySelector(".graph-distance").textContent = costText(step.distances[model.vertices.indexOf(id)]);
+        node.classList.toggle("visited", step.settled.includes(id));
+        node.classList.toggle("current", (step.kind === "settle" && step.vertex === id) || (step.kind === "relax" && step.from === id));
+        node.classList.toggle("walk-target", step.kind === "relax" && step.to === id);
+      }
+      for (const edge of picture.querySelectorAll("[data-edge-index]")) {
+        const on = step.kind === "relax" && Number(edge.dataset.edgeIndex) === step.edge_index;
+        edge.classList.toggle("walk-improved", on && step.improved);
+        edge.classList.toggle("walk-rejected", on && !step.improved);
+        if (edge.hasAttribute("marker-end")) {
+          edge.dataset.marker ??= edge.getAttribute("marker-end");
+          edge.setAttribute("marker-end", on && step.improved ? "url(#walk-correct)" : edge.dataset.marker);
+        }
+      }
+      caption.textContent = stepCaption(step, multiplied);
+      const d = walk.divergence;
+      warning.textContent = walkPosition === divergenceAt ? (d.kind === "underestimate" ?
+        "⚠ هون الكلفة الصحيحة للعقدة " + d.vertex + " صارت نهائية = " + d.minimum_possible + "، بينما كودك كتبلها " + d.written + " وهي أقل من أي مسار ممكن." :
+        "⚠ هون الحل الصحيح بيحدّث العقدة " + d.vertex + " إلى " + d.candidate + "، بينما كودك ضلّ على " + costText(d.student_value) + ".") : "";
+      const focus = step.kind === "settle" ? step.vertex : step.kind === "relax" ? step.to : null;
+      for (const row of rows) row.classList.toggle("walk-focus", focus !== null && row.dataset.vertex === String(focus));
+    }
+    first.addEventListener("click", () => show(0));
+    prev.addEventListener("click", () => show(walkPosition - 1));
+    next.addEventListener("click", () => show(walkPosition + 1));
+    last.addEventListener("click", () => show(steps.length - 1));
+    range.addEventListener("input", () => show(Number(range.value)));
+    jump?.addEventListener("click", () => show(divergenceAt));
+    show(walkPosition);
+  }
 
   function paintPathReplay(events, position) {
     if (showOriginal || !pathStudentNodes || !pathReplayCaption) return;
@@ -482,6 +687,8 @@ window.CatalogDiagrams = (() => {
     pathEvents = events;
     showOriginal = false;
     selectedTarget = undefined;
+    walkPosition = 0;
+    revealedHints = 1;
     paintPathComparison();
     overlays = Array.isArray(vertexOverlays) ? vertexOverlays : [];
     overlaySelect.replaceChildren(...overlays.map((binding, index) =>
@@ -612,6 +819,7 @@ window.CatalogDiagrams = (() => {
     event = events[position];
     paintPathReplay(events, position);
     pathPanel.hidden = !hasPathComparison() || (select.value !== "graph" && !structure?.too_large);
+    by("graph-walkthrough").hidden = pathPanel.hidden || !by("graph-walkthrough").childElementCount;
     const showInput = Boolean(structure && !structure.too_large && select.value === structure.kind && pathPanel.hidden);
     input.hidden = !showInput;
     if (showInput) {

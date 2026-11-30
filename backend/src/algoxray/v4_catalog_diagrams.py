@@ -244,4 +244,9 @@ def graph_diagram_with_evidence(package, witness, student_source=None):
             evidence = graph_path_evidence(diagram, witness, config.get("path_comparison"))
         if evidence:
             diagram["path_evidence"] = evidence
+            if evidence.get("status") == "verified":
+                from .v4_graph_walkthrough import graph_walkthrough
+                walkthrough = graph_walkthrough(diagram, evidence, witness, student_source)
+                if walkthrough:
+                    diagram["walkthrough"] = walkthrough
     return diagram
