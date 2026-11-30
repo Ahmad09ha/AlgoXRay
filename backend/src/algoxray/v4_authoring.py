@@ -10,6 +10,10 @@ from .codeforces_tags import source_tags
 MAX_HTML=2*1024*1024
 VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
 BLOCK={"p","div","li","pre","h1","h2","h3","br","tr"}
+# Codeforces sometimes renders a formula as an image (class "tex-formula").
+# Its alt text, when present, is the formula; without it nothing can be
+# recovered, so the gap is marked and must be typed by the operator.
+FORMULA_MARK="[formula image not transcribed]"
 def normalize_url(value):
     if type(value) is not str or len(value)>250:raise ValueError("Invalid Codeforces URL")
     u=urlsplit(value)
@@ -21,11 +25,15 @@ def normalize_url(value):
 
 class Parser(HTMLParser):
     def __init__(self):
-        super().__init__(convert_charrefs=True);self.stack=[];self.parts=[];self.samples={"input":[],"output":[]};self.current=None;self.tags=[];self.tag_parts=None
+        super().__init__(convert_charrefs=True);self.stack=[];self.parts=[];self.samples={"input":[],"output":[]};self.current=None;self.tags=[];self.tag_parts=None;self.untranscribed=0
     def active(self,cls):return any(cls in c for _,c in self.stack)
     def inside(self):return self.active("problem-statement") and not any(t in ("script","style") for t,_ in self.stack)
     def handle_starttag(self,tag,attrs):
         classes=set(dict(attrs).get("class","").split())
+        if tag=="img" and "tex-formula" in classes and self.inside() and not self.current:
+            alt=" ".join(str(dict(attrs).get("alt") or "").split()).strip("$ ")
+            if not alt:self.untranscribed+=1
+            self.parts.append(" "+(alt[:300] if alt else FORMULA_MARK)+" ")
         if tag=="span" and "tag-box" in classes and not self.inside():self.tag_parts=[]
         if tag=="pre" and self.inside():
             mode=next((x for x in ("input","output") if self.active(x)),None)
@@ -54,6 +62,8 @@ def parse_problem(html,url):
     statement="\n".join(x.strip() for x in "".join(p.parts).splitlines() if x.strip())
     if not statement or len(statement)>8000:raise ValueError("Statement missing or exceeds supported 8000 characters; paste text manually")
     limitations=[]
+    if p.untranscribed:
+        limitations.append("%d formula image(s) have no text on the page and are marked %s; the operator must type each one before the input description can be approved."%(p.untranscribed,FORMULA_MARK))
     if len(p.samples["input"])!=len(p.samples["output"]):
         pairs=[]
         limitations.append("Sample input/output counts differ; supply reviewed pairs manually.")

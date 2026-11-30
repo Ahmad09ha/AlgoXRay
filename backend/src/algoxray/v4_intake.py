@@ -5,7 +5,7 @@ are untrusted data. No URL supplied as text is fetched automatically.
 """
 from datetime import datetime, timezone
 import hashlib
-from .v4_authoring import import_problem, normalize_url
+from .v4_authoring import FORMULA_MARK, import_problem, normalize_url
 from .v4_isolation import MAX_INPUT,MAX_OUTPUT
 from .codeforces_tags import source_tags
 
@@ -82,3 +82,29 @@ def prepare_problem(kind, *, text="", url="", samples=None, importer=import_prob
     return {"status":"intake_unreviewed","statement":statement,"source_url":source,
             "samples":samples,"tags":tags,"intake":record,
             "warning":"Review source and samples. These do not approve a grammar or reference."}
+
+def untranscribed_formulas(statement):
+    """Number of formula images the importer could not turn into text."""
+    return statement.count(FORMULA_MARK) if type(statement) is str else 0
+
+def transcribe_formulas(prepared,texts):
+    """Operator-typed text for each untranscribed formula image, in page order.
+
+    The edited statement gets a new hash, and each transcription is recorded
+    in the intake clarifications so its provenance stays visible: the text is
+    the operator's reading of the original page, not extracted source."""
+    statement=prepared["statement"];count=untranscribed_formulas(statement)
+    if not count:raise ValueError("No untranscribed formula images")
+    if type(texts) is not list or len(texts)!=count:raise ValueError("Provide exactly %d formula transcription(s)"%count)
+    for t in texts:
+        if type(t) is not str or not 1<=len(t.strip())<=200 or "\n" in t or FORMULA_MARK in t:
+            raise ValueError("Each transcription is one line of 1..200 characters")
+    for t in texts:statement=statement.replace(FORMULA_MARK,t.strip(),1)
+    record=dict(prepared["intake"])
+    notes=["Operator transcribed formula image %d: %s"%(i+1,t.strip()) for i,t in enumerate(texts)]
+    clar=[x for x in record["clarifications"] if FORMULA_MARK not in x]
+    joined="; ".join(notes)
+    clar=(clar+notes) if len(clar)+len(notes)<=12 else clar[:11]+[joined[:400]]
+    record.update(statement_sha256=hashlib.sha256(statement.encode("utf-8")).hexdigest(),clarifications=clar)
+    validate_intake(record,statement)
+    return {**prepared,"statement":statement,"intake":record}

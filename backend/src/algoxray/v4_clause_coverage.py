@@ -1,4 +1,4 @@
-﻿"""Clause-level coverage of source guarantees (DE-12, step 3.1).
+"""Clause-level coverage of source guarantees (DE-12, step 3.1).
 
 Every constraint-bearing clause of the Input section, and of each sentence
 elsewhere that states a guarantee, must map to an element of the manifest:
@@ -12,6 +12,7 @@ The mapping is literal and structural (positions of verified quotations,
 declared values, field names, flags). It never proves that a predicate means
 what its sentence says; the owner's semantic review is still required.
 """
+from .v4_authoring import FORMULA_MARK
 import json
 import re
 
@@ -537,6 +538,14 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
     for at, text, _inside, sentence_end in found:
         lead = _MARKER_PREFIX.match(text)
         body_at, body = (at + lead.end(), text[lead.end():]) if lead and lead.end() < len(text) else (at, text)
+        if FORMULA_MARK in text:
+            # A formula the importer could not read: no description may claim
+            # to state it; only the operator's transcription removes the mark.
+            entry = {"text": show(text), "start": at, "end": at + len(text), "status": "unmapped",
+                     "atoms": [{"kind": "formula_image", "text": show(text[:80]), "mapped_by": None}]}
+            result.append(entry)
+            primary = previous = entry
+            continue
         if _ORACLE.search(body):
             oracle.append(show(text))
             continue
@@ -585,9 +594,19 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
             "_spans": [(c["start"], c["end"]) for c in result if c["status"] != "unmapped"], "_source": mf.flat}
 
 
+def formula_gap(statement):
+    """The first constraint-bearing clause holding an untranscribed formula image, or ''."""
+    if FORMULA_MARK not in statement:
+        return ""
+    _, found = source_clauses(statement)
+    return next((show(text) for _, text, _, _ in found or () if FORMULA_MARK in text), "")
+
+
 def repair_hint(atom, has_edges):
     """What in the manifest could state an unmapped atom (repair feedback only)."""
     kind, text = atom["kind"], atom["text"]
+    if kind == "formula_image":
+        return "a formula on the original page is an image without text; the operator must type it (it cannot be inferred)"
     if kind == "relation" and "\u2260" in text:
         return "an edge list states it with simple: true (or tree / acyclic)" if has_edges else "declare a constraint (ne) quoting this sentence"
     if kind == "relation":

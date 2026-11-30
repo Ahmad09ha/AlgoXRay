@@ -16,7 +16,7 @@ from .v4_draft_review import (field_schema, review_draft, sample_issues,
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
-from .v4_clause_coverage import clause_coverage, note_blocks, public, stating_sentences
+from .v4_clause_coverage import clause_coverage, formula_gap, note_blocks, public, repair_hint, stating_sentences
 from .problem_engine_source import scalar_list_candidate,bounded_word_candidate,scalar_group_candidate,independent_words_candidate,dependent_words_candidate,structured_domain_candidate,common_counted_candidate,correlated_lists_candidate,scaled_and_token_candidate,positive_steps_candidate,balanced_flow_candidate,exact_decimal_candidate,large_counted_candidate,short_token_rows_candidate,explicit_unsupported
 
 REVISION="v3-compiler-preview-9"
@@ -814,6 +814,11 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
     if not 1<=attempts<=MAX_ATTEMPTS or not 1<=wall_seconds<=WALL_SECONDS:raise ValueError("Invalid V3 budget")
     if intake is None:intake=prepare_problem("text",text=statement)["intake"]
     validate_intake(intake,statement)
+    blocked=formula_gap(statement)
+    if blocked:
+        # Nothing a model proposes can state a formula nobody can read: stop
+        # before spending any model call and ask for the operator's text.
+        raise CompileError("formula_not_transcribed","Not represented: «%s» (%s)"%(blocked[:240],repair_hint({"kind":"formula_image","text":blocked},False)))
     # A provider may declare its own per-call time (cloud adapters: their HTTP
     # timeout); the local model keeps 55 s and the 180 s stage budget unchanged.
     per_call=getattr(provider,"call_seconds",55)
