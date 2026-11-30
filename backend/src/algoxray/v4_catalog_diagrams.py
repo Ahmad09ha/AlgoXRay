@@ -107,11 +107,11 @@ def validate_diagram(manifest, kind, config):
 
 
 def effective_visualization(package):
-    """The configured drawing, or a graph for an edge-list package left on the default.
+    """The configured drawing, or a diagram for an unambiguous input field.
 
     "execution" without a visual configuration is what the operator form stores
     when nothing was chosen, so it is treated as unconfigured. The default comes
-    from the field kind alone (exactly one `edges` field), never from names.
+    from the field kinds and uses a graph first when there is one edge list.
     Stored packages are not rewritten, so their digests stay the same.
     """
     meta = package["catalog"]
@@ -119,10 +119,14 @@ def effective_visualization(package):
     manifest = package["manifest"]
     if kind != "execution" or config is not None or type(manifest) is not dict:
         return kind, config
-    edges = [field["name"] for field in manifest.get("fields", ()) if field.get("kind") == "edges"]
-    if len(edges) != 1:
-        return kind, config
-    return "graph", {"field": edges[0]}
+    fields = manifest.get("fields", ())
+    edges = [field["name"] for field in fields if field.get("kind") == "edges"]
+    if len(edges) == 1:
+        return "graph", {"field": edges[0]}
+    arrays = [field["name"] for field in fields if field.get("kind") == "ints"]
+    if not edges and len(arrays) == 1:
+        return "array", {"field": arrays[0]}
+    return kind, config
 
 
 def _single_case(package, case):
