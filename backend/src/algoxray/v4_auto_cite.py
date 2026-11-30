@@ -258,6 +258,63 @@ def chain_fields(text, fields, lists=()):
     return out
 
 
+_DESCR = re.compile(r"\s[\u2014\u2013]\s|\s--?\s")
+_LEN_OF = re.compile(r"^(?:the |its )?(?:length|size) of (?:the |this |given |each |a )?([A-Za-z]{3,})", re.I)
+_WORD_NOUNS = {"string", "word", "name", "password", "text", "message"}
+_LIST_NOUNS = {"array", "sequence", "list", "permutation"}
+
+
+def described_lengths(sentences, manifest):
+    """[(integer field, noun, sentence)] for "n (...) - the length of the string".
+
+    Several names before the dash are paired with the descriptions after it by
+    position ("n and k - the length of the string and the number of changes").
+    """
+    ints = [f["name"] for f in manifest["fields"] if f.get("kind") == "int"]
+    out = []
+    for s in sentences:
+        if not s["inside"]:
+            continue
+        parts = _DESCR.split(s["text"], 1)
+        if len(parts) != 2:
+            continue
+        left, right = parts
+        names = []
+        for token in _idents(left):
+            for f in sorted(_names(token, ints)):
+                if f not in names:
+                    names.append(f)
+        descs = [x.strip() for x in re.split(r",\s*(?:and\s+)?|\s+and\s+", right.strip().rstrip(".")) if x.strip()]
+        pairs = [(names[0], right.strip())] if len(names) == 1 else list(zip(names, descs)) if len(names) == len(descs) else []
+        for g, d in pairs:
+            m = _LEN_OF.match(d)
+            if m:
+                out.append((g, m.group(1).lower(), s["text"]))
+    return out
+
+
+def _length_target(manifest, g, noun):
+    """The one word (string-like noun) or list field whose length the noun names."""
+    stem = noun[:-1] if noun.endswith("s") else noun
+    # Only a noun that names a string or an array; "the length of the street" is a value.
+    kind = "word" if stem in _WORD_NOUNS else "ints" if stem in _LIST_NOUNS else None
+    if kind is None:
+        return None
+    found = [f for f in manifest["fields"] if f["name"] != g and f.get("kind") == kind
+             and not any(k in f for k in ("choices", "decimal_min", "length"))]
+    return found[0] if len(found) == 1 else None
+
+
+def length_gaps(statement, manifest):
+    """Described lengths that no field represents: they block (DE-16)."""
+    gaps = []
+    for g, noun, text in described_lengths(source_sentences(statement), manifest):
+        target = _length_target(manifest, g, noun)
+        if target is not None and target.get("length_from") != g:
+            gaps.append("Not represented: \u00ab%s\u00bb (%s is the length of the %s: set length_from: %s on %s)" % (text[:200], g, noun, g, target["name"]))
+    return gaps
+
+
 def chain_bounds(sentences, fields, lists_of=None):
     """{(field, min|max): {value}} from closed numeric chains naming the field."""
     found = {}
@@ -291,6 +348,31 @@ def _list_size(field, fields):
     return parent.get("declared_max", parent.get("max")) if type(parent.get("max")) is int else None
 
 
+_TOTAL = re.compile(r"\bsum of (?:the )?(?:values? of |lengths? of )?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?\b(?:over|for|in|among|across) (?:all|every|each of the) "
+                    r"(?:test ?cases|sets of input data|testcases|cases|tests|queries)\b[^.;]*?"
+                    r"(?:does not exceed|doesn't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
+
+
+def repeat_total(statement, manifest):
+    """Set repeat.total from the one sentence that bounds a field's sum over all cases."""
+    repeat = manifest.get("repeat")
+    if type(repeat) is not dict or "total" in repeat:
+        return []
+    fields = [f["name"] for f in manifest["fields"]]
+    found = set()
+    for s in source_sentences(statement):
+        for m in _TOTAL.finditer(norm(s["text"])):
+            named = _names(m.group(1), fields)
+            value = _value(m.group(2))
+            if len(named) == 1 and type(value) is int and value >= 1:
+                found.add((next(iter(named)), value))
+    if len(found) != 1:
+        return []
+    of, value = found.pop()
+    repeat["total"] = {"of": of, "max": value}
+    return ["repeat.total set: the sum of %s over all test cases is at most %d (source guarantee)" % (of, value)]
+
+
 def correct(statement, manifest):
     """Replace unsupported values by explicit source values. Returns notes."""
     sentences = source_sentences(statement)
@@ -298,7 +380,7 @@ def correct(statement, manifest):
         return []
     fields = {f["name"]: f for f in manifest["fields"]}
     subj = subjects(sentences, manifest)
-    notes = []
+    notes = repeat_total(statement, manifest)
     lists_of = [_line_lists(manifest, about) for about in subj]
     chains = chain_bounds(sentences, list(fields), lists_of)
     for (name, attr), values in sorted(chains.items()):
@@ -357,6 +439,15 @@ def correct(statement, manifest):
                     continue
                 manifest["relations"] = candidate
                 notes.append("relation %s %s %s added: the source chain compares them" % (left, name, right))
+    for g, noun, _ in described_lengths(sentences, manifest):
+        target = _length_target(manifest, g, noun)
+        if target is None or "length_from" in target or fields[g].get("kind") != "int":
+            continue
+        target["length_from"] = g
+        if target["kind"] == "word":
+            target["min"], target["max"] = fields[g]["min"], fields[g].get("declared_max", fields[g]["max"])
+            target.pop("declared_max", None)
+        notes.append("%s.length_from set to %s: the source describes %s as the length of the %s" % (target["name"], g, g, noun))
     for (s, about) in zip(sentences, subj):
         if not s["inside"] or not _UNIQUE.search(s["text"]):
             continue
@@ -369,6 +460,29 @@ def correct(statement, manifest):
             f["unique"] = True
             notes.append("%s.unique set: the source says its values are distinct" % f["name"])
     return notes
+
+
+def _borrowed(text, field, value, fields):
+    """True when `value` appears in the sentence only as another field's chain bound."""
+    if type(value) is not int:
+        return False
+    own, others = set(), set()
+    # A field compared with another in a chain ("0 <= k <= n") takes its bound from it.
+    linked = {field}
+    for a, op, b in chain_links(text, fields):
+        fa, fb = _single_field(a, fields), _single_field(b, fields)
+        if field in (fa, fb) and fa and fb:
+            linked |= {fa, fb}
+    for f, low, high in _closed_chains(text, fields):
+        (own if f in linked else others).update((low, high))
+    for a, op, b in chain_links(text, fields):
+        for x, y in ((a, b), (b, a)):
+            if _NUM_FULL.match(y):
+                for member in x.split(GROUP_SEP):
+                    f = _single_field(member, fields)
+                    if f:
+                        (own if f in linked else others).add(_value(y))
+    return value in others and value not in own
 
 
 def cite(statement, manifest, evidence):
@@ -387,6 +501,11 @@ def cite(statement, manifest, evidence):
         field, attr = item.split(".", 1)
         if attr == "length_from":
             added += [e for e in cite_counted_length(statement, manifest, sentences, subj) if e["field"] == field]
+            target = next(f for f in manifest["fields"] if f["name"] == field)
+            for g, noun, text in described_lengths(sentences, manifest):
+                if target.get("length_from") == g and _length_target(manifest, g, noun) is target and quote_in_source(text, statement):
+                    added.append({"field": field, "attribute": "length_from", "quote": text})
+                    break
             continue
         if attr not in CITABLE:
             continue
@@ -394,7 +513,10 @@ def cite(statement, manifest, evidence):
         if attr == "choices":
             candidates = _choice_blocks(statement) + candidates
         order = sorted(range(len(candidates)), key=lambda i: (field not in named_fields(candidates[i], fields), i))
+        value = next((f.get(attr) for f in manifest["fields"] if f["name"] == field), None)
         for i in order:
+            if attr in ("min", "max") and _borrowed(candidates[i], field, value, fields):
+                continue
             if quote_in_source(candidates[i], statement) and _supports(statement, manifest, field, attr, candidates[i]):
                 added.append({"field": field, "attribute": attr, "quote": candidates[i]})
                 break
@@ -408,7 +530,7 @@ def cite(statement, manifest, evidence):
         lists = _line_lists(manifest, about)
         for field in sorted({f for f, _, _ in _closed_chains(s["text"], fields, lists)} | chain_fields(s["text"], fields, lists)):
             for attr in ("min", "max"):
-                if (field, attr, s["text"]) in have or attr not in by_name[field]:
+                if (field, attr, s["text"]) in have or attr not in by_name[field] or _borrowed(s["text"], field, by_name[field].get(attr), fields):
                     continue
                 if _supports(statement, manifest, field, attr, s["text"]):
                     added.append({"field": field, "attribute": attr, "quote": s["text"]})

@@ -59,7 +59,9 @@ def validate_manifest(m):
         if f.get("sorted") and f.get("descending"):
             raise ValueError("Conflicting ascending and descending list order")
         low, high = f["min"], f["max"]
-        if "declared_max" in f and (f["kind"]!="int" or type(f["declared_max"]) is not int or not high<f["declared_max"]<=10**15):
+        # DE-16: a free word's length may also be generated below its declared maximum.
+        if "declared_max" in f and (f["kind"] not in ("int","word") or (f["kind"]=="word" and "alphabet" not in f)
+                                    or type(f["declared_max"]) is not int or not high<f["declared_max"]<=10**15):
             raise ValueError("A generation cap needs an integer field whose declared maximum is larger than its generated maximum")
         if f["kind"]=="int" and "positive_steps_from" in f:
             key=f["positive_steps_from"]
@@ -119,8 +121,19 @@ def validate_manifest(m):
     if any(f.get("kind")=="edges" for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
         raise ValueError("Lines must list every field exactly once in field order")
     if "repeat" in m:
-        if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max"} or any(type(v) is not int for v in repeat.values()) or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=10**15):
+        if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max","total"} or any(type(v) is not int for k,v in repeat.items() if k!="total") or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=10**15):
             raise ValueError(f"repeat requires min/max within 1..{repeat_capacity(m)}")
+        total=repeat.get("total")
+        if total is not None:
+            body={f["name"]:f for f in m["fields"]}
+            of=body.get(total.get("of")) if type(total) is dict else None
+            if (type(total) is not dict or set(total)!={"of","max"} or type(total["max"]) is not int or not 1<=total["max"]<=10**15
+                    or of is None or of["kind"] not in ("int","ints","word")):
+                raise ValueError("Invalid repeated total")
+            peak=(of["max"] if of["kind"] in ("int","word") else of["length"] if "length" in of
+                  else body.get(of.get("length_from"),{}).get("max",total["max"]+1))
+            if peak*repeat["max"]>total["max"]:
+                raise ValueError("Repeated total exceeds the generation budget: %d cases of up to %d over %d"%(repeat["max"],peak,total["max"]))
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":
             raise ValueError("Repeated cases require order-preserving output policy")
@@ -136,7 +149,7 @@ def validate_manifest(m):
     # A cap below the declared bound is only for sizes (lengths, counts, vertex
     # numbers); a value field keeps its full declared domain.
     sizes={f.get(k) for f in m["fields"] for k in ("length_from","count_from","vertices_from","rows_from","cols_from")}
-    if any("declared_max" in f and f["name"] not in sizes for f in m["fields"]):
+    if any("declared_max" in f and f["name"] not in sizes and f["kind"]!="word" for f in m["fields"]):
         raise ValueError("Only fields that set a size may be generated below their declared maximum")
     if type(relations) is not list or len(relations)>16:
         raise ValueError("Invalid scalar relations")

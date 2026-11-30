@@ -96,7 +96,7 @@ _CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)\s+(odd|even)\s*[.)]*\s*", re.I)
 _AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
-_ACROSS_CASES = re.compile(r"\b(?:all|every|each of the) (?:test ?cases|cases|tests|queries)\b|\bin one (?:input|test)\b", re.I)
+_ACROSS_CASES = re.compile(r"\b(?:all|every|each of the) (?:test ?cases|cases|tests|queries|sets of input data)\b|\bin one (?:input|test)\b", re.I)
 _OUTPUT_TERMS = re.compile(r"\b(?:output|print|prints|printed|answers?|checker|special judge|any of them|interactive)\b", re.I)
 # A note that only says the statement gives no (further) constraint: the class
 # of notes DE-12 lets the operator read instead of blocking. Any other note,
@@ -338,10 +338,13 @@ class _Manifest:
         return None
 
 
-def _number_atom(mf, value, start, end, names, aggregate, across):
+def _number_atom(mf, value, start, end, names, aggregate, across, context=()):
     if aggregate:
-        # A total is a constraint of one body; a total over all cases is not expressible.
+        # A total over all cases is the repeat total (DE-16); within one body, a constraint.
         if across or mf.repeat:
+            total = (mf.repeat or {}).get("total")
+            if type(total) is dict and total.get("max") == value and total.get("of") in mf.named(list(names) + list(context)):
+                return "repeat.total"
             return None
         for predicate, spans in mf.constraints:
             if mf.covers(spans, start, end) and "sum" in json.dumps(predicate):
@@ -495,7 +498,7 @@ def _atoms(mf, at, text, graph):
                 if len(names) == 1 and names[0] in ("i", "j") and not mf.named(names):
                     continue  # an index range "(1 <= i <= n)" describes positions
                 v = _value(t)
-                by = None if v is None else _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across)
+                by = None if v is None else _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across, _idents(text))
                 atoms.append({"kind": "aggregate" if aggregate else "bound", "text": label, "mapped_by": by})
             else:
                 if any(len(_idents(t)) == 1 and _idents(t)[0] in ("i", "j") and not mf.named(_idents(t)) for t in (t1, t2)):
@@ -509,7 +512,7 @@ def _atoms(mf, at, text, graph):
             if any(a <= o < b for a, b in claimed):
                 continue
             v = _value(m.group(g))
-            by = None if v is None else _number_atom(mf, v, at + o, at + m.end(g), [], aggregate, across)
+            by = None if v is None else _number_atom(mf, v, at + o, at + m.end(g), [], aggregate, across, _idents(text))
             atoms.append({"kind": "aggregate" if aggregate else "bound", "text": show(m.group(0)), "mapped_by": by})
     whole = (at, at + len(text))
     formal = bool(atoms) or bool(re.search(r"\d", text))
@@ -630,7 +633,7 @@ def repair_hint(atom, has_edges, clause=""):
     if kind == "bound":
         return "cite this inequality for the field's min/max (or the repeat count)"
     if kind == "aggregate":
-        return "only a constraint with sum over one input body; a total over all test cases cannot be expressed"
+        return "a sum within one input body is a constraint with sum; a total over all test cases is repeat.total {of, max}"
     if kind == "parity":
         return "quote this clause and declare mod(field, 2) equal to 1 for odd or 0 for even"
     if kind in ("tree", "connected", "acyclic", "directed", "simple"):
@@ -690,9 +693,17 @@ def note_blocks(note, coverage):
     """
     if not coverage.get("complete") or coverage.get("unmapped"):
         return True
-    if _OUTPUT_TERMS.search(note) or not _ABSENCE.search(note):
-        return True
     flat, mapped = coverage["_source"], coverage["_spans"]
+    if not _ABSENCE.search(note) and not _OUTPUT_TERMS.search(note):
+        # DE-16: a note that is a verbatim source sentence already mapped by the
+        # manifest (the model repeating a represented guarantee) does not block.
+        q = norm(note.replace("*", "\u00b7")).strip(" .")
+        hits = [m for m in re.finditer(re.escape(q), flat)] if len(q) >= 20 else []
+        if hits and all(any(a <= m.start() + 1 and m.end() - 1 <= b for a, b in _merge(mapped)) for m in hits):
+            return False
+        return True
+    if _OUTPUT_TERMS.search(note):
+        return True
     text = norm(note)
     snippets = [next(g for g in m.groups() if g) for m in _QUOTED.finditer(text)]
     snippets += [m.group(0).strip(".,;()") for m in _RELATION_SNIPPET.finditer(text)]
@@ -704,6 +715,17 @@ def note_blocks(note, coverage):
             if not any(a <= m.start() and m.end() <= b for a, b in mapped):
                 return True
     return False
+
+
+def _merge(spans):
+    """Adjacent or overlapping mapped clause spans as one interval."""
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + 3:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
 
 
 def public(coverage):

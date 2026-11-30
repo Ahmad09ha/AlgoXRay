@@ -253,6 +253,13 @@ def compile_ir(statement,ir,intake=None):
             manifest={**manifest,"lines":layout}
             canonical_notes.append("Line layout regrouped so that every published sample parses: "+json.dumps(layout))
             issues=sample_issues(manifest,intake)
+            if not issues:
+                # The regrouped lines change which sentence is about which field.
+                cited,cite_notes=cite_from_source(statement,manifest,evidence)
+                if cited:
+                    evidence=prune_evidence(statement,manifest,evidence+cited);canonical_notes.extend(cite_notes)
+                    try:review=review_draft(statement,manifest,evidence,pending)
+                    except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
     if issues:raise CompileError("sample_mismatch","; ".join(issues+layout_hints(manifest,intake,issues)))
     checks=[]
     for index,level in enumerate(LEVELS[1:]):
@@ -275,6 +282,12 @@ def compile_ir(statement,ir,intake=None):
     coverage=clause_coverage(statement,manifest,evidence,review["checks"],
         [(c["predicate"],c["quote"]) for c in ir.get("constraints") or [] if type(c) is dict],repeat_quote)
     unmapped=[("Not represented: \u00ab%s\u00bb (%s)"%(x[:240],coverage["hints"].get(x,"")))[:400] for x in coverage["unmapped"]]
+    # DE-16: "n - the length of the string" has no number or relation, so the clause
+    # gate cannot see it; a described length that no field states blocks too.
+    from .v4_auto_cite import length_gaps
+    gaps=[x[:400] for x in length_gaps(statement,manifest)]
+    if gaps:
+        unmapped+=gaps;coverage={**coverage,"unmapped":coverage["unmapped"]+["described length"]}
     model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
     if model_notes:
         canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
@@ -309,7 +322,7 @@ def cite_dependent_lengths(statement,manifest,evidence):
         elif matches:
             # A shared count can describe several lists. Use the subscripted
             # variable immediately following the count to bind its quotation.
-            first_item=r"\s+"+re.escape(f["name"])+r"(?:_\{1\}|_?1)(?![A-Za-z0-9_])"
+            first_item=r"\s+"+re.escape(f["name"])+r"(?:_\{[1i]\}|_?[1i])(?![A-Za-z0-9_])"
             named=[(m,suffix) for m in matches if (suffix:=re.match(first_item,text[m.end():],re.I))]
             if len(named)!=1:continue
             m,suffix=named[0];quote=text[m.start():m.end()+suffix.end()]
@@ -450,6 +463,23 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                 edits.append((drop,"%s.%s %s removed: a published sample, which is a legal input, violates it"%(f["name"],attr,f[attr])))
     return edits+_edge_list_edits(manifest,evidence,statement)
 
+def uncapped(manifest):
+    """The manifest with every generation cap undone: declared_max restored.
+
+    Caps fit one structure to the worker; after a structural edit they must be
+    recomputed jointly from the source bounds, never inherited.
+    """
+    m=deepcopy(manifest)
+    for f in m["fields"]:
+        if "declared_max" in f:f["max"]=f.pop("declared_max")
+    r=m.get("repeat")
+    if type(r) is dict and "declared_max" in r:r["max"]=r.pop("declared_max")
+    by_name={f["name"]:f for f in m["fields"]}
+    for f in m["fields"]:
+        parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
+        if parent and parent.get("kind")=="int":f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+    return m
+
 def structural_repair(manifest,intake,evidence,statement=""):
     """The unique smallest set of structural edits under which every sample parses.
 
@@ -468,11 +498,14 @@ def structural_repair(manifest,intake,evidence,statement=""):
             except (ValueError,TypeError,KeyError):continue
             for lines in [m["lines"]]+([infer_layout(m,intake)] if len(m["fields"])>1 else []):
                 if lines is None:continue
-                trial={**m,"lines":lines}
+                trial=uncapped({**m,"lines":lines})
+                from .v4_auto_cite import repeat_total
+                total_note=repeat_total(statement,trial)
+                if total_note:combo=combo+((None,total_note[0]),)
                 try:validate_manifest(trial)
                 except (ValueError,TypeError,KeyError,OverflowError) as exc:
                     # Owner policy: a structure that only exceeds the worker is generated within it.
-                    capped=scale_to_capacity(trial) if any(x in str(exc).lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length")) else None
+                    capped=scale_to_capacity(trial) if any(x in str(exc).lower() for x in ("budget","repeat requires","invalid list length","invalid dependent length","invalid word length bounds")) else None
                     if capped is None:continue
                     trial,cap_note=capped;combo=combo+((None,cap_note),)
                 if not sample_issues(trial,intake):
@@ -495,6 +528,9 @@ def scale_to_capacity(manifest):
     """
     sizes={f.get(k) for f in manifest["fields"] for k in SIZE_KEYS}-{None}
     targets=[f["name"] for f in manifest["fields"] if f["name"] in sizes and f["kind"]=="int" and f["max"]>f["min"] and "declared_max" not in f]
+    # A free word's length is a size too (no choices, exact decimal or dependent length).
+    targets+=[f["name"] for f in manifest["fields"] if f["kind"]=="word" and f["max"]>f["min"] and "declared_max" not in f
+              and not any(k in f for k in ("choices","decimal_min","length_from","separator","exclude_repeated_token","required_groups"))]
     repeat=manifest.get("repeat")
     scale_repeat=type(repeat) is dict and repeat.get("max",0)>repeat.get("min",0) and "declared_max" not in repeat
     if not targets and not scale_repeat:return None
@@ -510,6 +546,12 @@ def scale_to_capacity(manifest):
         for f in m["fields"]:
             parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
             if parent:f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+            # An element bound by an earlier capped field follows its cap (a_i <= n).
+            bound=by_name.get(f.get("max_from")) if f.get("kind")=="ints" and "max_from_factor" not in f else None
+            if bound and bound.get("kind")=="int" and "declared_max" in bound and f["max"]>bound["max"]:f["max"]=bound["max"]
+            # A word whose length is an earlier capped integer follows that cap.
+            length=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
+            if length and length.get("kind")=="int" and f["max"]>length["max"]:f["max"]=max(f["min"],length["max"])
         return m
 
     def fits(p):

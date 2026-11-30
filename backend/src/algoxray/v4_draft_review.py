@@ -63,6 +63,8 @@ def notation(text):
     parentheses of a decimal exponent are normalized.
     """
     t=text.replace("$$$","")
+    # TeX thin spaces inside a grouped number ("150\,000") are digit grouping.
+    t=re.sub(r"(?<=\d)\\[,;:!]\s*(?=\d{3}(?!\d))"," ",t)
     t=re.sub(r"\\leq?(?![A-Za-z])|<=|\u2a7d","\u2264",t)
     t=re.sub(r"\\geq?(?![A-Za-z])|>=|\u2a7e","\u2265",t)
     t=re.sub(r"\^\s*\(\s*(\d{1,3})\s*\)",r"^\1",t)
@@ -342,9 +344,18 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
                 and re.fullmatch(r"the strings are of the same length",quote,re.I) is not None)
         elif attr=="alphabet" and fields[field]["kind"]=="word" and found and re.fullmatch(r'Then the i-th character [A-Za-z_]\w* equals "[A-Za-z]", if the i-th [A-Za-z ]+ is [A-Za-z]+, "[A-Za-z]", if it\'s [A-Za-z]+ and "[A-Za-z]", if it\'s [A-Za-z]+\.',quote):
             literal=set(re.findall(r'"([A-Za-z])"',quote))==set(value)
+        elif (attr=="alphabet" and found and type(value) is str and 1<len(value)<=10 and
+              re.search(r"\b(?:consist|contain|only|letters|characters|symbols)",quote,re.I) and
+              set(re.findall(r"[\"'\u00ab\u201c]([!-~])[\"'\u00bb\u201d]",quote))==set(value) and len(set(value))==len(value)):
+            # "consisting of letters 'a' and 'b' only": the quoted characters are the alphabet.
+            literal=True
         elif attr=="choices":
             parsed=explicit_token_choices(quote)
             literal=found and parsed is not None and sorted(value)==parsed
+        elif (attr=="min" and fields[field]["kind"] in ("int","ints") and found and type(value) is int and value<0
+              and str(-value) in literal_numbers(quote) and re.search(r"\|[^|]{1,40}\|\s*\u2264",notation(quote))):
+            # "|a_i| <= 10^9": an absolute-value bound is also the lower bound -10^9.
+            literal=True
         elif (attr=="min" and fields[field]["kind"] in ("int","ints") and found and "min_from" not in fields[field] and
               ((value==1 and re.search(r"(?<!non-)\b(?:natural|positive)\b",quote,re.I)) or (value==0 and re.search(r"\bnon-?negative\b",quote,re.I)))):
             # "n natural numbers", "a positive integer n": the word is the lower bound.
@@ -355,7 +366,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
     missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
-             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False))]
+             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="word" and "length_from" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
     pending=element_bound_hints(manifest,evidence,covered)+pending
     if manifest.get("schema_version")==2:
