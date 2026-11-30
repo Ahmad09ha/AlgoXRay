@@ -10,6 +10,15 @@ def test_parse():
     r=parse_problem('<div class="problem-statement"><div class="title">Sum</div><p>Read n.</p><div class="input"><pre>1<br>2</pre></div><div class="output"><pre>3</pre></div><script>BAD</script></div><p>OUTSIDE</p>',"source")
     assert r["samples"]==[{"stdin":"1\n2","stdout":"3"}]
     assert "BAD" not in r["statement"] and "OUTSIDE" not in r["statement"]
+
+def test_codeforces_sample_line_wrappers_do_not_insert_extra_rows():
+    html = ('<div class="problem-statement"><p>Read input.</p><div class="input"><pre>'
+            '<div class="test-example-line test-example-line-even">2</div>\n'
+            '<div class="test-example-line"><span>4</span> 5</div>\n'
+            '<div class="test-example-line"></div><div class="test-example-line">7</div>'
+            '</pre></div><div class="output"><pre>9</pre></div></div>')
+    assert parse_problem(html, "source")["samples"] == [{"stdin": "2\n4 5\n\n7", "stdout": "9"}]
+
 def test_reference_unapproved():
     m={"id":"x","title":"X","statement":"Read n","fields":[{"name":"n","kind":"int","min":1,"max":9}],"lines":[["n"]],"output":"tokens"}
     r=draft_reference(MockProvider({"reference":"print(input())","rationale":"proposal"}),m)

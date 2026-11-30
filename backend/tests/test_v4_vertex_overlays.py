@@ -1,6 +1,6 @@
 ﻿"""1.3: per-vertex values observed in the trace, chosen by shape and change, never by name."""
 from algoxray.v4_catalog import student_analysis
-from algoxray.v4_catalog_diagrams import vertex_overlays
+from algoxray.v4_catalog_diagrams import array_index_observations, vertex_overlays
 from algoxray.v4_engine import analyze_package
 from algoxray.v4_contracts import parse_stdin
 
@@ -127,3 +127,14 @@ def test_overlays_reach_the_student_result():
     assert report["status"] == "observed_mismatch"
     # The defect's union-find parent list p has n+1 slots and changes on every union.
     assert ("<module>", "p", "label") in picked(report["vertex_overlays"])
+
+
+def test_array_indices_come_from_the_original_source_and_current_trace_event():
+    source = ("values = [4, 9, 16]\nlow = 0\nhigh = -1\nunrelated = 2\n"
+              "print(values[low] + values[high])\n")
+    stream = events(source, "")
+    line = next(item for item in stream if item["line"] == 5 and item["snapshot_timing"] == "before_line")
+    assert array_index_observations(source, stream) == {line["event_id"]: [
+        {"collection": "values", "variable": "low", "index": 0, "value": 4},
+        {"collection": "values", "variable": "high", "index": -1, "value": 16},
+    ]}

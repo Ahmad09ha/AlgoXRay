@@ -269,6 +269,13 @@ function showEvent() {
   const sourceLine = event && current.student_source.split(/\r?\n/)[event.line - 1];
   text("active-line", sourceLine !== undefined && event ? event.line + "  " + sourceLine : "");
   text("locals", event ? JSON.stringify(event.locals, null, 2) : "");
+  const rows = current?.array_indices?.[event?.event_id] ?? [];
+  by("array-index-observations").hidden = !rows.length;
+  by("array-index-values").replaceChildren(...rows.map(row => {
+    const item = document.createElement("li");
+    item.textContent = row.collection + "[" + row.variable + " = " + row.index + "] = " + (row.value ?? "None");
+    return item;
+  }));
   by("event-path").replaceChildren();
   const first = Math.max(0, Math.min(position - 2, events.length - 5));
   events.slice(first, first + 5).forEach((item, offset) => {

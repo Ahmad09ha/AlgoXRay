@@ -566,6 +566,7 @@ def run_case(pid, out, cache, image, stop_after):
         r["student_wrong"] = {"status": result["status"], "fault_line": fault_line, "witness_stdin": str(w.get("stdin", ""))[:200],
                               "trace_events": len(trace.get("events", [])), "profile": bool(trace.get("profile")),
                               "flow": bool(result.get("observed_flow")), "trace_tables": bool(result.get("trace_tables")),
+                              "array_index_steps": len(result.get("array_indices", {})),
                               "visualization": result.get("visualization"),
                               "diagram": {k: v for k, v in (result.get("diagram") or {}).items() if k in ("kind", "too_large", "size", "directed")}
                                          | ({"vertices": len(result["diagram"]["vertices"]), "edges": len(result["diagram"]["edges"]),

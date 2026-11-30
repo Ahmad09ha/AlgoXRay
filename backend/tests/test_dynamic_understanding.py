@@ -232,3 +232,15 @@ def test_permission_for_duplicate_values_is_not_a_uniqueness_guarantee():
     assert result["compiler"]["blockers"] == []
     required = compile_ir(statement.replace("may not be distinct", "must be distinct"), ir())
     assert any("must be distinct" in blocker for blocker in required["compiler"]["blockers"])
+
+
+def test_scalar_oddness_requires_the_matching_cited_predicate():
+    statement = ("Input\nThe first line contains an integer n (3 ≤ n ≤ 5, n is odd). "
+                 "The second line contains n integers a_i (1 ≤ a_i ≤ 100).\nOutput\nPrint one integer.\n")
+    odd = {"eq": [{"mod": [{"ref": "n"}, 2]}, 1]}
+    unrelated = {"ge": [{"ref": "n"}, 3]}
+    assert any("n is odd" in item for item in compile_ir(statement, ir())["compiler"]["blockers"])
+    assert any("n is odd" in item for item in compile_ir(
+        statement, ir(constraints=[{"predicate": unrelated, "quote": "n is odd"}]))["compiler"]["blockers"])
+    ready = compile_ir(statement, ir(constraints=[{"predicate": odd, "quote": "n is odd"}]))
+    assert ready["compiler"]["blockers"] == []

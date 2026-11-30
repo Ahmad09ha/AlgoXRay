@@ -1,4 +1,5 @@
 """Checked input bindings for data-structure diagrams in the student catalog."""
+import ast
 import math
 from collections import Counter
 
@@ -67,6 +68,41 @@ def trace_tables(events):
         previous[frame] = current
     return [{"frame_id": frame, "function": function, "name": name, "layout": layout, "observed_changes": count}
             for (frame, function, name, layout), count in changes.most_common(8)]
+
+
+def array_index_observations(source, events):
+    """Snapshot values for simple name-indexed collections on the current line."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, TypeError):
+        return {}
+    access = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and isinstance(node.slice, ast.Name):
+            pair = (node.value.id, node.slice.id)
+            bindings = access.setdefault(node.lineno, [])
+            if pair not in bindings:
+                bindings.append(pair)
+    result = {}
+    for event in events:
+        event_id, values = event.get("event_id"), event.get("locals")
+        if event.get("snapshot_timing") != "before_line" or type(event_id) is not str or type(values) is not dict:
+            continue
+        observed = []
+        for collection, variable in access.get(event.get("line"), []):
+            items, index = _complete_list(values.get(collection)), values.get(variable)
+            if not items or type(index) is not int or not -len(items) <= index < len(items):
+                continue
+            value = items[index]
+            if _number(value) or type(value) is bool or value is None:
+                observed.append({"collection": collection, "variable": variable, "index": index, "value": value})
+            if len(observed) == 4:
+                break
+        if observed:
+            result[event_id] = observed
+        if len(result) == 200:
+            break
+    return result
 
 
 def validate_diagram(manifest, kind, config):

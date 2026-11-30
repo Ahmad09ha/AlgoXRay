@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import (FIELD_KINDS, effective_visualization, input_diagram, trace_tables, validate_diagram,
+from .v4_catalog_diagrams import (FIELD_KINDS, array_index_observations, effective_visualization, input_diagram, trace_tables, validate_diagram,
                                   vertex_overlays)
 from .v4_run_report import sha
 from .codeforces_tags import source_tags
@@ -265,7 +265,11 @@ def student_analysis(package, result):
     raw = result.get("witness") or result.get("example_observation", {}).get("witness")
     if raw:
         public["witness"] = _witness(raw, show_trace=True)
-        public["trace_tables"] = trace_tables(raw["student"].get("events", []))
+        events = raw["student"].get("events", [])
+        public["trace_tables"] = trace_tables(events)
+        indices = array_index_observations(result.get("student_source", ""), events)
+        if indices:
+            public["array_indices"] = indices
     if result.get("original_witness"):
         public["original_witness"] = _witness(result["original_witness"])
     if result.get("partial_observation", {}).get("witness"):

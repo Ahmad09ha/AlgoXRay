@@ -192,6 +192,9 @@
 #diagram-graph .graph-node.current circle { fill: #075b50; stroke: #075b50; }
 #diagram-graph .graph-node.current text { fill: white; }
 #diagram-graph .graph-node .graph-distance { fill: var(--workspace-ink); font-size: 11px; }
+@media (max-width: 480px) {
+  #diagram-graph .graph-node text:not(.graph-distance) { font-size: 17px; }
+}
 #diagram-graph .graph-weight { fill: var(--workspace-ink); font-size: 10px; paint-order: stroke; stroke: var(--workspace-bg, #fff); stroke-width: 3px; }
 #diagram-state { display: flex; gap: 6px 12px; flex-wrap: wrap; padding: 0; list-style: none; margin: 8px 0; font-size: .85rem; }
 #diagram-state li { border: 1px solid var(--workspace-line); border-radius: 5px; padding: 2px 8px; overflow-wrap: anywhere; max-width: 100%; }

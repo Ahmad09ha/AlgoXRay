@@ -94,6 +94,7 @@ _CMP_WORD = r"(?:(?:\bnot|n't|\bnever)\s+exceed(?:s|ing)?|\b(?:no |not )?(?:more
 _CMP = re.compile(_CMP_WORD, re.I)
 _CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
+_SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)\s+(odd|even)\s*[.)]*\s*", re.I)
 _AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
 _ACROSS_CASES = re.compile(r"\b(?:all|every|each of the) (?:test ?cases|cases|tests|queries)\b|\bin one (?:input|test)\b", re.I)
 _OUTPUT_TERMS = re.compile(r"\b(?:output|print|prints|printed|answers?|checker|special judge|any of them|interactive)\b", re.I)
@@ -516,6 +517,16 @@ def _atoms(mf, at, text, graph):
         m = rx.search(text)
         if m:
             atoms.append({"kind": word, "text": m.group(0), "mapped_by": _word_atom(mf, word, *whole, graph)})
+    parity = _SCALAR_PARITY.fullmatch(text)
+    if parity:
+        name, word = (part.lower() for part in parity.groups())
+        if mf.fields.get(name, {}).get("kind") == "int":
+            remainder = int(word == "odd")
+            expr = {"mod": [{"ref": name}, 2]}
+            exact = ({"eq": [expr, remainder]}, {"eq": [remainder, expr]},
+                     {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
+            covered = any(predicate in exact and mf.covers(spans, *whole) for predicate, spans in mf.constraints)
+            atoms.append({"kind": "parity", "text": parity[0], "mapped_by": "constraint" if covered else None})
     return atoms
 
 
@@ -615,6 +626,8 @@ def repair_hint(atom, has_edges):
         return "cite this inequality for the field's min/max (or the repeat count)"
     if kind == "aggregate":
         return "only a constraint with sum over one input body; a total over all test cases cannot be expressed"
+    if kind == "parity":
+        return "quote this clause and declare mod(field, 2) equal to 1 for odd or 0 for even"
     if kind in ("tree", "connected", "acyclic", "directed", "simple"):
         return "set %s: true on the edge list and cite this sentence" % kind
     if kind in ("unique", "permutation"):

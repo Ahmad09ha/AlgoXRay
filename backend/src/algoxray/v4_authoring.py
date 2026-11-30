@@ -37,10 +37,14 @@ class Parser(HTMLParser):
         if tag=="span" and "tag-box" in classes and not self.inside():self.tag_parts=[]
         if tag=="pre" and self.inside():
             mode=next((x for x in ("input","output") if self.active(x)),None)
-            if mode:self.current=(mode,[])
+            if mode:self.current=[mode,[],[],False]
         if tag=="sup" and self.inside() and not self.current:self.parts.append("^(")
         if tag in BLOCK and self.inside():self.parts.append("\n")
         if self.current and tag in ("div","br"):self.current[1].append("\n")
+        if self.current and tag=="div" and "test-example-line" in classes:
+            self.current[2].append([])
+        if self.current and tag=="br" and self.current[2] and self.active("test-example-line"):
+            self.current[2][-1].append("\n")
         if tag not in VOID:self.stack.append((tag,classes))
     def handle_endtag(self,tag):
         if tag=="span" and self.tag_parts is not None and self.stack and "tag-box" in self.stack[-1][1]:
@@ -49,14 +53,22 @@ class Parser(HTMLParser):
         if self.inside() and tag in BLOCK:self.parts.append("\n")
         if self.current and tag=="div":self.current[1].append("\n")
         if tag=="pre" and self.current:
-            mode,parts=self.current;self.samples[mode].append("".join(parts).strip("\n"));self.current=None
+            mode,parts,rows,has_unwrapped_text=self.current
+            sample="\n".join("".join(row) for row in rows) if rows and not has_unwrapped_text else "".join(parts).strip("\n")
+            self.samples[mode].append(sample)
+            self.current=None
         for i in range(len(self.stack)-1,-1,-1):
             if self.stack[i][0]==tag:self.stack=self.stack[:i];break
     def handle_data(self,data):
         if self.tag_parts is not None and not any(t in ("script","style") for t,_ in self.stack):self.tag_parts.append(data)
         if self.inside():
             self.parts.append(data)
-            if self.current:self.current[1].append(data)
+            if self.current:
+                self.current[1].append(data)
+                if self.current[2] and self.active("test-example-line"):
+                    self.current[2][-1].append(data)
+                elif data.strip():
+                    self.current[3]=True
 def parse_problem(html,url):
     p=Parser();p.feed(html)
     statement="\n".join(x.strip() for x in "".join(p.parts).splitlines() if x.strip())
