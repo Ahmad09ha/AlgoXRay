@@ -410,16 +410,24 @@ MODEL_LOCK = threading.Lock()
 
 
 class SerialModel:
-    """One model for the whole run; cloud models only with the owner's explicit consent flag."""
+    """A serialised model; cloud models only with the owner's explicit consent flag.
+
+    `model` serves every stage unless `understanding_model` is set: then only
+    understanding (statement and samples) goes to that model, and preparation
+    and hints (which see reference and student code) stay on `model`."""
     model = "qwen2.5-coder:7b"
     consent = False
     min_interval = 0.0
+    understanding_model = None
+    understanding_interval = 0.0
     _last = 0.0
 
-    def __init__(self):
+    def __init__(self, model=None, consent=None, min_interval=None):
         self.calls = []
+        self.name = model or self.model
+        self.min_interval = self.min_interval if min_interval is None else min_interval
         from algoxray.v4_gemini import provider_for
-        self.provider = provider_for(self.model, cloud_consent=self.consent)
+        self.provider = provider_for(self.name, cloud_consent=self.consent if consent is None else consent)
         # The engine reads call_seconds; pacing happens inside a call, so it is added.
         if hasattr(self.provider, "call_seconds"):
             self.call_seconds = self.provider.call_seconds + self.min_interval
@@ -467,6 +475,9 @@ def run_case(pid, out, cache, image, stop_after):
     spec = ALL_CASES[pid]; start = time.monotonic()
     r = {"id": pid, "url": spec["url"], "stage": "import", "status": "running", **({"family": spec["family"]} if "family" in spec else {})}
     model = SerialModel()
+    reader = (SerialModel(SerialModel.understanding_model, True, SerialModel.understanding_interval)
+              if SerialModel.understanding_model else model)
+    r["understanding_model"] = reader.name
 
     def step(name, **kw):
         r.update(stage=name, **kw); save(out, pid, r)
@@ -480,7 +491,7 @@ def run_case(pid, out, cache, image, stop_after):
         assert spec["legal"](spec["witness"]) and not any(_safe_legal(spec, raw) for raw in spec["invalid"])
         step("authoring", samples=len(d["samples"]))
         try:
-            draft = understand(d["statement"], intake, model, attempts=3, wall_seconds=170)
+            draft = understand(d["statement"], intake, reader, attempts=3, wall_seconds=170)
         except CompileError as exc:
             r.update(status="authoring_failed", error=exc.code + ": " + str(exc)); return r
         m = draft["manifest"]
@@ -577,7 +588,9 @@ def run_case(pid, out, cache, image, stop_after):
         r.update(status="failed", error=type(exc).__name__ + ": " + str(exc)[:400])
     finally:
         r["seconds"] = round(time.monotonic() - start, 2)
-        r["model_calls"] = model.calls
+        r["model_calls"] = model.calls if reader is model else reader.calls + model.calls
+        if reader is not model:
+            r["understanding_calls"] = len(reader.calls)
         save(out, pid, r)
     return r
 
@@ -602,17 +615,27 @@ def main():
     p.add_argument("--cloud-consent", action="store_true",
                    help="Owner consent to send the statement and samples to a cloud model (required for cloud models)")
     p.add_argument("--min-interval", type=float, default=0.0, help="Seconds between model calls (provider rate limits)")
+    p.add_argument("--understanding-model", help="Cloud model for understanding only (statement and samples); "
+                   "preparation and hints stay on --model. Requires --cloud-consent")
+    p.add_argument("--understanding-interval", type=float, default=0.0, help="Seconds between understanding-model calls")
+    p.add_argument("--statement-source", type=Path, help="Re-imported statements (e.g. with operator formula text); default --cache")
     args = p.parse_args(); os.environ["ALGOXRAY_V4_IMAGE"] = args.image
-    SerialModel.model, SerialModel.consent, SerialModel.min_interval = args.model, args.cloud_consent, args.min_interval
-    if args.cloud_consent and args.stop_after != "authoring":
+    SerialModel.model, SerialModel.min_interval = args.model, args.min_interval
+    SerialModel.consent = args.cloud_consent and not args.understanding_model
+    SerialModel.understanding_model, SerialModel.understanding_interval = args.understanding_model, args.understanding_interval
+    if args.understanding_model and not args.cloud_consent:
+        p.error("--understanding-model sends the statement and samples to a cloud model: add --cloud-consent")
+    if args.cloud_consent and not args.understanding_model and args.stop_after != "authoring":
         p.error("Cloud consent covers understanding only (statement and samples): use --stop-after authoring")
     args.output.mkdir(parents=True, exist_ok=True)
     ids = args.only or list(SETS[args.set])
+    cache = args.statement_source or args.cache
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
-        for f in as_completed([pool.submit(run_case, pid, args.output, args.cache, args.image, args.stop_after) for pid in ids]):
+        for f in as_completed([pool.submit(run_case, pid, args.output, cache, args.image, args.stop_after) for pid in ids]):
             f.result()
     rows = [json.loads((args.output / (pid + ".json")).read_text(encoding="utf-8")) for pid in ids]
     (args.output / "report.json").write_text(json.dumps({"scope": "held-out development journeys; not publication", "model": args.model,
+                                                         "understanding_model": args.understanding_model or args.model,
                                                          "cloud_consent": args.cloud_consent, "stop_after": args.stop_after, "rows": rows},
                                                         ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     print("FINAL", [(x["id"], x["status"], x["stage"]) for x in rows], flush=True)
