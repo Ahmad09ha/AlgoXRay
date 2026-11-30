@@ -19,9 +19,34 @@ window.CatalogDiagrams = (() => {
     return element;
   }
 
+  // Keep the displayed arithmetic tied to the route evidence and exact
+  // integer edge weights. Never invent a breakdown for an unobserved route.
+  function exactInteger(value) {
+    if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
+    if (typeof value === "string" && /^-?[0-9]+$/.test(value)) return BigInt(value);
+    return null;
+  }
+  function effectiveCost(model, route, index) {
+    const raw = exactInteger(model.weights ? model.weights[index] : 1);
+    const factor = exactInteger(route?.multiplier ?? 1);
+    return raw === null || factor === null ? null : raw * factor;
+  }
+  function costBreakdown(model, route) {
+    if (!route?.vertices?.length || !Array.isArray(route.edge_indices) ||
+        !["optimal", "suboptimal", "cost_mismatch", "valid_path"].includes(route.status)) return null;
+    const total = exactInteger(route.cost ?? route.reported_cost);
+    const seed = exactInteger(route.seed_cost ?? 0);
+    const terms = route.edge_indices.map(i => effectiveCost(model, route, i));
+    if (total === null || seed === null || terms.some(t => t === null) ||
+        seed + terms.reduce((a, b) => a + b, 0n) !== total ||
+        (route.reported_cost !== undefined && exactInteger(route.reported_cost) !== total)) return null;
+    const parts = route.seed_cost !== undefined ? [seed, ...terms] : terms.length ? terms : [0n];
+    return {text: parts.map(String).join(" + ") + " = " + String(total), seed, terms, total};
+  }
+
   function buildGraph(target = graph, model = structure, route = null, transition = null, prefix = "catalog", tone = "neutral", comparison = null) {
     target.replaceChildren(svg("defs", {}));
-    for (const style of ["neutral", "correct", "wrong", "transition"]) {
+    for (const style of ["neutral", "correct", "wrong", "transition", "shared"]) {
       const marker = svg("marker", {id: prefix + "-" + style, viewBox: "0 0 10 10", refX: 9, refY: 5,
         markerWidth: 6, markerHeight: 6, orient: "auto"});
       marker.append(svg("path", {d: "M0 0L10 5L0 10Z", class: "graph-arrow " + style}));
@@ -33,16 +58,19 @@ window.CatalogDiagrams = (() => {
     const correctNodes = new Set(comparison?.reference?.vertices ?? []);
     const actualNodes = new Set(comparison?.student?.vertices ?? []);
     const wrong = comparison?.student?.status !== "optimal";
+    const wide = Boolean(comparison);
+    const cx = wide ? 320 : 240, cy = wide ? 180 : 145;
     const count = model.vertices.length;
     const points = new Map(model.vertices.map((id, i) => {
       const angle = 2 * Math.PI * i / count - Math.PI / 2;
-      return [id, count === 1 ? [240, 145] : count === 2 ? [115 + i * 250, 145] :
-        [240 + 170 * Math.cos(angle), 145 + 96 * Math.sin(angle)]];
+      return [id, count === 1 ? [cx, cy] : count === 2 ? [cx - 125 + i * 250, cy] :
+        [cx + (wide ? 225 : 170) * Math.cos(angle), cy + (wide ? 125 : 96) * Math.sin(angle)]];
     }));
     // Adjacency-matrix graphs are directed; edge-list graphs state it.
     const directed = model.directed !== false;
     const reverse = new Set(model.edges.map(([a, b]) => b + ":" + a));
     const repeats = new Map();
+    const pendingLabels = [];
     for (const [index, [a, b]] of model.edges.entries()) {
       const [x, y] = points.get(a);
       const [tx, ty] = points.get(b);
@@ -62,24 +90,68 @@ window.CatalogDiagrams = (() => {
         d = `M${x + dx * 13} ${y + dy * 13} Q${(x + tx) / 2 - dy * offset} ${(y + ty) / 2 + dx * offset} ${tx - dx * 16} ${ty - dy * 16}`;
         mx -= dy * offset / 2; my += dx * offset / 2;
       }
-      const style = comparison ? correctEdges.has(index) ? "correct" : actualEdges.has(index) ? (wrong ? "wrong" : "correct") : "neutral" :
+      const inCorrect = correctEdges.has(index), inActual = actualEdges.has(index);
+      const isEvidence = transition?.edge_index === index;
+      const style = comparison ? inCorrect && inActual ? "shared" : inCorrect ? "correct" : inActual ? (wrong ? "wrong" : "correct") : "neutral" :
         transition?.edge_index === index ? "transition" : active.has(index) ? tone : "neutral";
-      if (comparison && transition?.edge_index === index) {
-        target.append(svg("path", {d, fill: "none", class: "graph-edge evidence-halo"}));
-      }
       const attrs = {d, fill: "none", class: "graph-edge " + style, "data-edge-index": index};
+      if (comparison && isEvidence) attrs["data-evidence-edge"] = "true";
       if (directed) attrs["marker-end"] = "url(#" + prefix + "-" + style + ")";
       target.append(svg("path", attrs));
-      if (comparison && correctEdges.has(index) && actualEdges.has(index) && wrong) {
-        target.append(svg("path", {d, fill: "none", class: "graph-edge shared-wrong", "data-shared-edge": index}));
-      }
-      if (Array.isArray(model.weights) && model.weights[index] !== undefined) {
+      if (comparison) {
+        const raw = exactInteger(model.weights ? model.weights[index] : 1);
+        const ref = inCorrect ? effectiveCost(model, comparison.reference, index) : null;
+        const actual = inActual ? effectiveCost(model, comparison.student, index) : null;
+        const rows = [];
+        if (ref !== null) rows.push({label: "✓ " + ref, style: "correct"});
+        if (actual !== null) rows.push({label: (wrong ? "× " : "✓ ") + actual, style: wrong ? "wrong" : "correct"});
+        if (!rows.length && raw !== null) rows.push({label: "w " + raw, style: "neutral"});
+        if (isEvidence && !rows.length) rows.push({label: "!", style: "neutral"});
+        if (rows.length) pendingLabels.push({index, mx, my, x, y, tx, ty, rows, isEvidence, active: inCorrect || inActual});
+      } else if (Array.isArray(model.weights) && model.weights[index] !== undefined) {
         target.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(model.weights[index])));
+      }
+    }
+    if (comparison) {
+      // One edge, one stroke. Cost badges sit off the edge; reserve the node
+      // area (including its two output values) and previous label rectangles.
+      const occupied = [...points.values()].map(([x, y]) =>
+        ({left:x-30, right:x+30, top:y-27, bottom:y+(comparison.targets ? 62 : 34)}));
+      pendingLabels.sort((a,b) => Number(b.active) - Number(a.active) || Number(b.isEvidence) - Number(a.isEvidence));
+      const overlaps = (a,b) => a.left < b.right+4 && a.right+4 > b.left && a.top < b.bottom+4 && a.bottom+4 > b.top;
+      for (const item of pendingLabels) {
+        const {index, mx, my, x, y, tx, ty, rows, isEvidence} = item;
+        const w = Math.max(34, ...rows.map(r => r.label.length*7+14)) + (isEvidence ? 10 : 0);
+        const h = rows.length*16+8;
+        const dx = tx-x, dy = ty-y, length = Math.hypot(dx,dy) || 1;
+        const nx = dx === 0 && dy === 0 ? 0 : -dy/length;
+        const ny = dx === 0 && dy === 0 ? -1 : dx/length;
+        let box;
+        for (const along of [0, -.16, .16, -.29, .29]) {
+          for (const distance of [25, -25, 43, -43, 62, -62, 82, -82]) {
+            const bx = mx + along*dx + distance*nx, by = my + along*dy + distance*ny;
+            const candidate = {left:bx-w/2,right:bx+w/2,top:by-h/2,bottom:by+h/2};
+            if (candidate.left >= 8 && candidate.right <= 632 && candidate.top >= 8 &&
+                candidate.bottom <= 402 && !occupied.some(o => overlaps(candidate,o))) { box=candidate; break; }
+          }
+          if (box) break;
+        }
+        // Dense graphs keep the full topology and edge table. Never place
+        // unreadable, overlapping badges just to fill the canvas.
+        if (!box) continue;
+        occupied.push(box);
+        const group = svg("g", {class:"edge-cost-badge"+(isEvidence?" evidence":""), "data-cost-edge":index, transform:`translate(${box.left} ${box.top})`});
+        group.append(svg("rect",{width:w,height:h,rx:5}));
+        for (const [i,row] of rows.entries()) {
+          group.append(svg("text",{x:w/2,y:16+i*16,"text-anchor":"middle",class:"edge-cost "+row.style},row.label));
+        }
+        if (isEvidence) group.append(svg("text",{x:w-7,y:10,"text-anchor":"middle",class:"edge-evidence-mark"},"!"));
+        target.append(group);
       }
     }
     return new Map(model.vertices.map(id => {
       const [x, y] = points.get(id);
-      const nodeTone = comparison ? correctNodes.has(id) && actualNodes.has(id) && wrong ? "shared" :
+      const nodeTone = comparison ? correctNodes.has(id) && actualNodes.has(id) ? "shared" :
         correctNodes.has(id) ? "correct" : actualNodes.has(id) ? (wrong ? "wrong" : "correct") : "" :
         activeNodes.has(id) ? tone : "";
       const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node " + nodeTone, "data-vertex": id});
@@ -91,9 +163,11 @@ window.CatalogDiagrams = (() => {
           svg("text", {"text-anchor": "middle", y: 40, class: row.matches ? "graph-reference-cost" : "graph-student-cost"}, (row.matches ? "= " : "× ") + row.student.reported_cost));
       }
       const endpoints = comparison || model.path_evidence;
-      if (endpoints?.status === "verified" && (endpoints.source === id || endpoints.target === id)) {
-        node.append(svg("text", {"text-anchor": "middle", y: -19, class: "graph-endpoint"},
-          endpoints.source === id && endpoints.target === id ? "S/T" : endpoints.source === id ? "S" : "T"));
+      if (endpoints?.status === "verified") {
+        const refStart = (endpoints.reference?.vertices?.[0] ?? endpoints.source) === id;
+        const studentStart = endpoints.student?.vertices?.[0] === id;
+        const names = [refStart && studentStart ? "S" : refStart ? "S✓" : studentStart ? "S×" : "", endpoints.target === id ? "T" : ""].filter(Boolean);
+        if (names.length) node.append(svg("text", {"text-anchor": "middle", y: -19, class: "graph-endpoint"}, names.join("/")));
       }
       target.append(node);
       return [id, node];
@@ -135,6 +209,14 @@ window.CatalogDiagrams = (() => {
       const value = route.reported_cost ?? route.cost;
       if (value !== undefined && value !== null) pathText(card, "strong", "الكلفة: " + value, "path-cost");
       if (route.vertices?.length) pathText(card, "p", route.vertices.join(" → "), "path-route").dir = "ltr";
+      const calculation = costBreakdown(model, route);
+      if (calculation) {
+        const formula = pathText(card, "p", calculation.text, "path-cost-formula");
+        formula.dir = "ltr";
+        formula.setAttribute("aria-label", "تفصيل حساب الكلفة");
+      } else if (route.vertices?.length && value !== undefined && value !== null) {
+        pathText(card, "p", "لا يمكن التحقق من تفصيل جمع هذه الكلفة من الحواف المتاحة.", "path-cost-unverified");
+      }
       if (side === "student" && route.vertices?.length) pathText(card, "p", "المسار النهائي أو المسار المدعوم بالأدلة.");
       if (route.printed_vertices) pathText(card, "p", "الخرج: " + route.printed_vertices.join(" → "));
       if (route.reason) pathText(card, "p", pathReasons[route.reason] ?? route.reason);
@@ -144,12 +226,48 @@ window.CatalogDiagrams = (() => {
       if (route.basis === "student_stdout" && route.vertices?.length) pathText(card, "p", "مستخرج من الخرج الفعلي.");
       if (route.basis === "observed_heap_push_route") pathText(card, "p", "مسار متوافق مع الخرج ومدعوم بلقطات الإضافة للطابور.");
       if (route.basis === "output_consistent_seeded_route") pathText(card, "p", "مسار متوافق مع الخرج؛ لم يثبت أنه المسار الذي اختاره الكود.");
-      if (route.multiplier !== undefined) pathText(card, "p", "كلفة البداية: " + route.seed_cost + " · معامل الحافة: ×" + route.multiplier);
+      if (route.multiplier !== undefined) pathText(card, "p", "كلفة البداية: " + route.seed_cost + " · الوزن المستخدم = الوزن الخام × " + route.multiplier);
     }
     host.append(card);
   }
   function hasPathComparison() {
     return reducedModel?.kind === "graph" && Boolean(reducedModel.path_evidence || originalModel?.path_evidence);
+  }
+  function pathEdgeTable(host, model, evidence) {
+    const ref = evidence.reference, actual = evidence.student;
+    const refEdges = new Set(ref?.edge_indices ?? []), actualEdges = new Set(actual?.edge_indices ?? []);
+    const indices = [...new Set([...refEdges, ...actualEdges])];
+    if (!indices.length) return;
+    const section = document.createElement("section");
+    section.className = "path-edge-breakdown";
+    pathText(section, "h4", "تفصيل كلفة الحواف على المسار");
+    const wrap = document.createElement("div");
+    wrap.className = "path-edge-scroll";
+    const table = document.createElement("table");
+    table.className = "path-edge-table";
+    const header = table.createTHead().insertRow();
+    for (const name of ["الحافة", "الوزن الخام", "الصحيح", "الفعلي"]) {
+      const cell = document.createElement("th");
+      cell.scope = "col"; cell.textContent = name; header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const i of indices) {
+      const edge = model.edges[i];
+      if (!edge) continue;
+      const row = body.insertRow();
+      const isEvidence = evidence.transition?.edge_index === i;
+      if (isEvidence) row.className = "path-evidence-row";
+      const raw = model.weights ? model.weights[i] : 1;
+      const correct = refEdges.has(i) ? effectiveCost(model, ref, i) : null;
+      const student = actualEdges.has(i) ? effectiveCost(model, actual, i) : null;
+      const values = [edge.join(model.directed === false ? " — " : " → ") + (isEvidence ? " !" : ""), String(raw ?? "—"), correct === null ? "—" : String(correct), student === null ? "—" : String(student)];
+      values.forEach((value,j) => {
+        const cell = row.insertCell(); cell.textContent=value; cell.dir="ltr";
+        if (j === 2 && correct !== null) cell.className = "correct";
+        if (j === 3 && student !== null) cell.className = actual?.status === "optimal" ? "correct" : "wrong";
+      });
+    }
+    wrap.append(table); section.append(wrap); host.append(section);
   }
   function paintPathComparison() {
     const model = showOriginal ? originalModel : reducedModel;
@@ -188,14 +306,20 @@ window.CatalogDiagrams = (() => {
       pathText(detail, "p", "البداية: " + evidence.source + " · النهاية: " + evidence.target);
       pathCard(host, model, evidence.reference, "reference", evidence);
       pathCard(host, model, evidence.student, "student", evidence);
-      const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "غراف واحد يقارن المسار الصحيح والفعلي", class: "path-graph combined-path-graph"});
+      const refPath = evidence.reference?.vertices, actualPath = evidence.student?.vertices;
+      if (refPath?.length && actualPath?.length && refPath.join(",") === actualPath.join(",") &&
+          String(evidence.reference.cost) !== String(evidence.student.reported_cost ?? evidence.student.cost)) {
+        pathText(host, "p", "تسلسل العقد نفسه؛ الاختلاف في حساب الكلفة. لكل حافة مشتركة خط واحد ورقمان يبيّنان الكلفة الصحيحة والفعلية.", "path-same-route");
+      }
+      const picture = svg("svg", {viewBox: "0 0 640 410", role: "img", "aria-label": "غراف واحد يقارن المسار الصحيح والفعلي", class: "path-graph combined-path-graph"});
       pathStudentNodes = buildGraph(picture, model, null, evidence.transition, "combined-path", "neutral", evidence);
       host.append(picture);
       const legend = pathText(host, "p", "", "path-legend");
-      for (const [label, tone] of [["الصحيح", "correct"], ["الخاطئ / الفعلي المختلف", "wrong"], ["حافة مشتركة مع خطأ في الكلفة", "shared"], ["موضع الدليل", "transition"]]) {
+      for (const [label, tone] of [["الصحيح ✓", "correct"], ["الفعلي المخالف ×", "wrong"], ["حافة مشتركة", "shared"], ["وزن خام w", "neutral"], ["موضع الدليل !", "transition"]]) {
         pathText(legend, "span", label, tone);
       }
       pathReplayCaption = pathText(host, "p", "", "path-replay-caption");
+      pathEdgeTable(host, model, evidence);
       const t = evidence.transition;
       if (t) {
         pathText(detail, "h4", t.basis === "inferred_vector" ? "انتقال محتمل للمراجعة وفق تفسير القيم" : "انتقال يحتاج إلى المراجعة");
@@ -233,10 +357,13 @@ window.CatalogDiagrams = (() => {
     const binding = reducedModel?.path_evidence?.replay_binding;
     const active = events[position];
     const currentEvidence = reducedModel?.path_evidence;
-    const row = currentEvidence?.targets?.find(r => r.target === selectedTarget) ?? currentEvidence;
+    const row = currentEvidence?.targets?.find(r => r.target === (selectedTarget ?? currentEvidence.target)) ?? currentEvidence;
     const activeEdge = row?.student?.trace_edges?.find(e => e.event_id === active?.event_id)?.edge_index;
     for (const edge of by("path-graphs").querySelectorAll("[data-edge-index]")) {
       edge.classList.toggle("path-active-edge", activeEdge !== undefined && Number(edge.dataset.edgeIndex) === activeEdge);
+    }
+    for (const badge of by("path-graphs").querySelectorAll("[data-cost-edge]")) {
+      badge.classList.toggle("path-active-cost", activeEdge !== undefined && Number(badge.dataset.costEdge) === activeEdge);
     }
     if (!binding) return;
     const ids = reducedModel.vertices;

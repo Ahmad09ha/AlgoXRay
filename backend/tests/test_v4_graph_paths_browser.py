@@ -63,7 +63,11 @@ def test_graph_comparison_browser():
             assert not page.locator("#diagram-graph").is_visible()
             assert panel.locator(".graph-edge.correct").count() == 2
             assert panel.locator(".graph-edge.wrong").count() == 1
-            assert panel.locator(".graph-edge.evidence-halo").count() == 1
+            assert panel.locator(".graph-edge[data-evidence-edge=true]").count() == 1
+            assert panel.locator(".graph-edge").count() == len(report["diagram"]["edges"])
+            assert panel.locator(".edge-cost-badge.evidence").count() == 1
+            assert panel.locator(".path-card.correct .path-cost-formula").inner_text() == "1 + 1 = 2"
+            assert panel.locator(".path-card.wrong .path-cost-formula").inner_text() == "10 = 10"
             assert "الكلفة: 2" in panel.inner_text()
             assert "الكلفة: 10" in panel.inner_text() or report["diagram"]["path_evidence"]["student"]["reported_cost"] in panel.inner_text()
             panel.get_by_role("button", name="اذهب إلى خطوة الدليل").click()
@@ -87,11 +91,19 @@ def test_graph_comparison_browser():
             browser.close()
 
 
-def test_seeded_cost_vector_comparison_uses_one_graph_and_target_picker():
+@pytest.mark.parametrize("stdin,ref_formula,student_formula,shared,correct,wrong,next_formulas", [
+    (None, "1 + 4 + 4 + 4 = 13", "1 + 2 + 2 + 2 = 7", 3, 0, 0, ("1 + 4 = 5", "1 + 2 = 3")),
+    ("4 4\n1 2 1\n2 3 2\n3 4 2\n1 4 7\n1 10 20 30\n",
+     "1 + 2 + 4 + 4 = 11", "1 + 1 + 2 + 2 = 6", 3, 0, 0, ("1 + 2 = 3", "1 + 1 = 2")),
+    ("4 4\n1 4 5\n2 3 1\n3 4 1\n1 2 20\n1 5 30 50\n",
+     "5 + 2 + 2 = 9", "1 + 5 = 6", 0, 2, 1, None),
+])
+def test_seeded_cost_vector_comparison_uses_one_graph_and_target_picker(
+        stdin, ref_formula, student_formula, shared, correct, wrong, next_formulas):
     from test_v4_graph_vector_paths import package as vector_package, DEFECT as VECTOR_DEFECT, INPUT
     playwright = pytest.importorskip("playwright.sync_api")
     p = vector_package()
-    raw = analyze_package(p, VECTOR_DEFECT, case=parse_stdin(p["manifest"], INPUT), reduce_calls=0,
+    raw = analyze_package(p, VECTOR_DEFECT, case=parse_stdin(p["manifest"], stdin or INPUT), reduce_calls=0,
                           run=local_guest, generator="catalog")
     report = student_analysis(p, raw)
     with playwright.sync_playwright() as pw:
@@ -122,18 +134,35 @@ def test_seeded_cost_vector_comparison_uses_one_graph_and_target_picker():
             assert panel.locator("svg.path-graph").count() == 1
             assert not page.locator("#diagram-graph").is_visible()
             assert panel.locator(".graph-node").count() == 4
-            assert panel.locator(".graph-edge.correct").count() == 3
-            assert panel.locator(".graph-edge.shared-wrong").count() == 3
-            assert panel.locator(".graph-reference-cost").count() == 5
-            assert panel.locator(".graph-student-cost").count() == 3
-            assert "الكلفة: 13" in panel.inner_text() and "الكلفة: 7" in panel.inner_text()
+            assert panel.locator(".graph-edge.shared").count() == shared
+            assert panel.locator(".graph-edge.correct").count() == correct
+            assert panel.locator(".graph-edge.wrong").count() == wrong
+            assert panel.locator(".graph-edge").count() == len(report["diagram"]["edges"])
+            assert panel.locator(".graph-edge[data-evidence-edge=true]").count() == 1
+            assert panel.locator(".edge-cost-badge.evidence").count() == 1
+            assert panel.locator(".edge-cost-badge .edge-cost.correct").count() == shared + correct
+            assert panel.locator(".edge-cost-badge .edge-cost.wrong").count() == shared + wrong
+            assert panel.locator(".path-card.correct .path-cost-formula").inner_text() == ref_formula
+            assert panel.locator(".path-card.wrong .path-cost-formula").inner_text() == student_formula
+            assert panel.locator(".path-edge-table tbody tr").count() == 3
+            assert panel.locator(".path-same-route").is_visible() == bool(shared)
+            assert panel.locator(".graph-reference-cost").count() + panel.locator(".graph-student-cost").count() == 8
+            assert panel.locator(".edge-cost-badge").count() == 4
+            boxes = panel.locator(".edge-cost-badge rect").evaluate_all(
+                "(els)=>els.map(e=>{let b=e.getBoundingClientRect();return [b.x,b.y,b.right,b.bottom]})")
+            for i, a in enumerate(boxes):
+                for b in boxes[i+1:]:
+                    assert not (a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1])
             picker = panel.get_by_role("combobox", name="العقدة المطلوب فحصها")
             assert picker.input_value() == "4"
-            picker.select_option("2")
-            assert "الكلفة: 5" in panel.inner_text() and "الكلفة: 3" in panel.inner_text()
-            assert panel.locator(".graph-edge.shared-wrong").count() == 1
+            if next_formulas:
+                picker.select_option("2")
+                assert panel.locator(".graph-edge.shared").count() == 1
+                assert panel.locator(".path-card.correct .path-cost-formula").inner_text() == next_formulas[0]
+                assert panel.locator(".path-card.wrong .path-cost-formula").inner_text() == next_formulas[1]
             panel.get_by_role("button", name="اذهب إلى خطوة الدليل").click()
             assert panel.locator(".graph-edge.path-active-edge").count() == 1
+            assert panel.locator(".edge-cost-badge.path-active-cost").count() == 1
             assert not errors, errors
         finally:
             browser.close()
