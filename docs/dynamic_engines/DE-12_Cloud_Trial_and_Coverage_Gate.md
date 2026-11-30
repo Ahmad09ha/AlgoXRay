@@ -144,3 +144,7 @@ always blocks.
 
 Tests: `test_clause_coverage.py` (21), 11 deliberate mutations of the module
 all caught; full suite 654 passed, 3 skipped; 537/537 fingerprints.
+
+## Final run (6988a12)
+
+Preparation now skips a generated optional case, and records it in `quality.reference_time_capacity_cases`, when the reference reaches the worker's timeout or output limit or uses more than half of the worker time limit (`TIME_HEADROOM = 0.5`). Published, mandatory and control cases still stop with `oracle_unavailable`. This fixed 938D (Dijkstra) and 825E. Final live run: 9/18 journeys (1030A, 1335A, 486A, 492B, 520A, 601A, 825E, 862B, 938D); remaining stops are gate refusals listed in the paper (141A, 25A, 381A, 69A, 785A, 445B, 580C, 690C2, 977E).

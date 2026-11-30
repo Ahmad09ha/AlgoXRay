@@ -1,0 +1,20 @@
+[
+ {
+  "path": "fig1.jpg",
+  "type": "jpg",
+  "width": 2264,
+  "height": 1046,
+  "display": 540,
+  "title": "Judgment and first hint for 938D",
+  "caption": "Judgment view for a buggy Dijkstra solution of Codeforces 938D (interface in Arabic). The verified, shrunk witness (n = 2, one edge) is shown with the learner's output \"1 2\" and the reference output \"1 3\"; below it, the first staged hint, which cites only these two outputs."
+ },
+ {
+  "path": "fig2.jpg",
+  "type": "jpg",
+  "width": 1359,
+  "height": 1412,
+  "display": 270,
+  "title": "Trace and graph view for 938D",
+  "caption": "Trace view on the same witness: the 53 recorded events of the learner's unmodified code, the step slider, and the witness graph with the values of the learner's list d overlaid on each vertex at the final event. The list was selected by shape and change, not by name."
+ }
+]
