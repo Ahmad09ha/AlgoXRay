@@ -33,6 +33,9 @@ from algoxray.v4_observation import benchmark_source
 from algoxray.learning_hints import tutor
 from dynamic_journey_sorting import SORTING_CASES
 from dynamic_journey_binary import BINARY_CASES
+from dynamic_journey_prefix import PREFIX_CASES
+from dynamic_journey_windows import WINDOW_CASES
+from dynamic_journey_dp import DP_CASES
 
 
 def ints(raw):
@@ -404,7 +407,8 @@ def same(spec, got, want):
     return len(a) == len(b) and all(abs(float(x) - float(y)) <= 1e-6 * max(1.0, abs(float(y))) for x, y in zip(a, b))
 
 
-SETS = {"de05": CASES, "graph": GRAPH_CASES, "sorting": SORTING_CASES, "binary": BINARY_CASES}
+SETS = {"de05": CASES, "graph": GRAPH_CASES, "sorting": SORTING_CASES, "binary": BINARY_CASES,
+        "prefix": PREFIX_CASES, "windows": WINDOW_CASES, "dp": DP_CASES}
 ALL_CASES = {pid: spec for cases in SETS.values() for pid, spec in cases.items()}
 
 
