@@ -7,7 +7,8 @@ from textwrap import dedent
 
 
 def integer_rows(raw):
-    return [list(map(int, row.split())) for row in raw.strip().splitlines()]
+    # Imported samples may separate rows by blank lines; tokens are what Codeforces reads.
+    return [list(map(int, row.split())) for row in raw.strip().splitlines() if row.strip()]
 
 
 def bounded(values, count, lo, hi):

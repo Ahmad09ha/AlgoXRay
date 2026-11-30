@@ -211,10 +211,21 @@ def generate(m,seed,count,*,random_only=False):
         level="minimum" if i==0 else "maximum" if i==1 else "varied"
         yield runtime.validate(construct_domain(runtime,rng,level,edge_biased=True))
 
+# DE-17: one Hypothesis example holds a bounded number of draws; beyond it
+# the health check rejects the strategy, so seeded construction is used.
+HYPOTHESIS_DRAWS=1000
+
+def draw_volume(m):
+    """Upper bound of the scalars and list elements one example of m draws."""
+    maxima={f["name"]:f["max"] for f in m["fields"]}
+    body=sum((f["length"] if "length" in f else maxima.get(f.get("length_from"),1)) if f["kind"]=="ints" else 1 for f in m["fields"])
+    r=m.get("repeat")
+    return body*(r["max"] if type(r) is dict else 1)
+
 def strategy(m):
     from hypothesis import strategies as st
     maxima={f["name"]:f["max"] for f in m["fields"]}
-    if m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="edges" for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
+    if ("repeat" in m and draw_volume(m)>HYPOTHESIS_DRAWS) or m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="edges" for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
         return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     runtime=DomainRuntime(m)
     @st.composite

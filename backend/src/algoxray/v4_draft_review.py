@@ -117,7 +117,10 @@ def alphabet_supported(value, quote):
             (value == string.ascii_uppercase and upper and not re.search(r"lowercase|small",quote,re.I)) or
             (value == string.ascii_letters and mixed) or
             (value == string.digits and re.search(r"\b(?:only (?:of )?digits|consists? (?:only )?of digits|digits only)\b",quote,re.I) is not None
-             and not re.search(r"letters?",quote,re.I)))
+             and not re.search(r"letters?",quote,re.I)) or
+            # DE-17: "a string consisting of n decimal digits" (no narrower digit range named).
+            (value == string.digits and re.search(r"\b(?:consist(?:s|ing)? (?:only )?of|string of) (?:\w+ )?(?:decimal )?digits\b",quote,re.I) is not None
+             and not re.search(r"letters?|digits? (?:from|between|in)\b|\b[0-9] (?:to|and|-) [0-9]\b",quote,re.I)))
 
 def explicit_token_choices(quote):
     """Recognize exhaustive, explicit token lists or two-component permutations.

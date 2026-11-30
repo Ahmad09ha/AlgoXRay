@@ -461,6 +461,22 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                 def drop(m,ev,f=f,attr=attr):
                     return {**m,"fields":[{k:v for k,v in x.items() if k!=attr} if x["name"]==f["name"] else x for x in m["fields"]]},ev
                 edits.append((drop,"%s.%s %s removed: a published sample, which is a legal input, violates it"%(f["name"],attr,f[attr])))
+        # DE-17: a list of single digits that the source gives as one string of
+        # digits ("a string consisting of n decimal digits") is a word.
+        if f["kind"]=="ints" and 0<=f["min"]<=f["max"]<=9 and not any(k in f for k in ("unique","sorted","descending","min_from","max_from")):
+            told=_input_sentences(statement,r"\bstring\b[^.]*\bdigits?\b|\bdigits?\b[^.]*\bstring\b")
+            source=next((g for g in fields if g["name"]==f.get("length_from") and g["kind"]=="int"),None)
+            if told and (source is not None or "length" in f):
+                def to_digits(m,ev,f=f,told=told,source=source):
+                    word={"name":f["name"],"kind":"word","alphabet":"0123456789"[f["min"]:f["max"]+1]}
+                    if source is not None:word.update(min=source["min"],max=source["max"],length_from=source["name"])
+                    else:word.update(min=f["length"],max=f["length"])
+                    changed=[word if x["name"]==f["name"] else x for x in m["fields"]]
+                    kept=[e for e in ev if not (e.get("field")==f["name"] and e.get("attribute") in ("min","max","length"))]
+                    kept.append({"field":f["name"],"attribute":"alphabet","quote":told[0][:600]})
+                    if source is None:kept+=[{"field":f["name"],"attribute":a,"quote":e["quote"]} for e in ev if e.get("field")==f["name"] and e.get("attribute")=="length" for a in ("min","max")]
+                    return {**m,"fields":changed},kept
+                edits.append((to_digits,"list %s read as one string of digits: the source gives it as a digit string and every published sample writes it without spaces"%f["name"]))
     return edits+_edge_list_edits(manifest,evidence,statement)
 
 def uncapped(manifest):
@@ -480,6 +496,18 @@ def uncapped(manifest):
         if parent and parent.get("kind")=="int":f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
     return m
 
+def _fitted(manifest):
+    """The manifest within the worker (DE-17), so that line layouts can be tried.
+
+    Line breaks do not depend on caps; a structure whose only defect is its
+    size is laid out at the capacity the generator will use.
+    """
+    trial=uncapped(manifest)
+    try:validate_manifest(trial);return trial
+    except (ValueError,TypeError,KeyError,OverflowError):pass
+    capped=scale_to_capacity(trial)
+    return capped[0] if capped else manifest
+
 def structural_repair(manifest,intake,evidence,statement=""):
     """The unique smallest set of structural edits under which every sample parses.
 
@@ -496,7 +524,7 @@ def structural_repair(manifest,intake,evidence,statement=""):
             try:
                 for apply,_ in combo:m,ev=apply(m,ev)
             except (ValueError,TypeError,KeyError):continue
-            for lines in [m["lines"]]+([infer_layout(m,intake)] if len(m["fields"])>1 else []):
+            for lines in [m["lines"]]+([infer_layout(_fitted(m),intake)] if len(m["fields"])>1 else []):
                 if lines is None:continue
                 trial=uncapped({**m,"lines":lines})
                 from .v4_auto_cite import repeat_total
