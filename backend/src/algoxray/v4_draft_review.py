@@ -353,6 +353,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
               set(re.findall(r"[\"'\u00ab\u201c]([!-~])[\"'\u00bb\u201d]",quote))==set(value) and len(set(value))==len(value)):
             # "consisting of letters 'a' and 'b' only": the quoted characters are the alphabet.
             literal=True
+        elif (attr=="alphabet" and found and type(value) is str and 1<len(value)<=10 and len(set(value))==len(value)
+              and (listed:=re.search(r"\b(?:only\s+)?(?:characters?|symbols?)\s+([!-~](?:\s*,\s*[!-~])*\s*,?\s+(?:and|or)\s+[!-~])(?![A-Za-z0-9])",notation(quote),re.I))
+              and set(re.findall(r"(?<![!-~])[!-~](?![!-~])",re.sub(r"\b(?:and|or)\b"," ",listed.group(1))))-{","}==set(value)):
+            # DE-19: "consisting of only characters 0 and 1": unquoted single characters listed by name.
+            literal=True
         elif attr=="choices":
             parsed=explicit_token_choices(quote)
             literal=found and parsed is not None and sorted(value)==parsed

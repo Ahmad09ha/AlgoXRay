@@ -151,7 +151,8 @@ def mean_oracle(raw):
     for a in mean_cases(raw):
         s, n = sum(a), len(a)
         # Appending k non-negative integers with total c keeps mean 1 iff s + c == n + k.
-        out.append(next(k for k in range(0, 10**6) if (k == 0 and s == n) or (k > 0 and n + k - s >= 0)))
+        # The fewest appended values: try 0, then 1, then exactly the excess s - n.
+        out.append(min(k for k in {0, 1, max(0, s - n)} if (k == 0 and s == n) or (k > 0 and n + k - s >= 0)))
     return lines(out)
 
 
@@ -186,7 +187,16 @@ def pair_sums(raw):
         raise ValueError("Total n exceeded")
     return out
 def pair_oracle(raw):
-    return lines(sum(1 for x, y in combinations(a, 2) if l <= x + y <= r) for l, r, a in pair_sums(raw))
+    # Two pointers over the sorted array: pairs with sum <= r minus pairs with sum <= l - 1.
+    def at_most(a, bound):
+        i, j, count = 0, len(a) - 1, 0
+        while i < j:
+            if a[i] + a[j] <= bound:
+                count, i = count + j - i, i + 1
+            else:
+                j -= 1
+        return count
+    return lines(at_most(sorted(a), r) - at_most(sorted(a), l - 1) for l, r, a in pair_sums(raw))
 
 
 # 1324D Pair of Topics
@@ -197,7 +207,15 @@ def topics(raw):
     return a, b
 def topic_oracle(raw):
     a, b = topics(raw)
-    return str(sum(1 for i, j in combinations(range(len(a)), 2) if a[i] + a[j] > b[i] + b[j]))
+    c = sorted(x - y for x, y in zip(a, b))
+    # Two pointers: for each right end, every left element with c[i] + c[j] > 0 pairs with it.
+    i, j, count = 0, len(c) - 1, 0
+    while i < j:
+        if c[i] + c[j] > 0:
+            count, j = count + j - i, j - 1
+        else:
+            i += 1
+    return str(count)
 
 
 # 1690D Black and White Stripe
@@ -215,7 +233,13 @@ def stripe(raw):
         raise ValueError("Total n exceeded")
     return out
 def stripe_oracle(raw):
-    return lines(min(s[i:i + k].count("W") for i in range(len(s) - k + 1)) for k, s in stripe(raw))
+    out = []
+    for k, s in stripe(raw):
+        prefix = [0]
+        for ch in s:
+            prefix.append(prefix[-1] + (ch == "W"))
+        out.append(min(prefix[i + k] - prefix[i] for i in range(len(s) - k + 1)))
+    return lines(out)
 
 
 # 455A Boredom
@@ -226,11 +250,11 @@ def boredom(raw):
     return a
 def boredom_oracle(raw):
     count = Counter(boredom(raw))
-    best = {}
-    for v in sorted(count):
-        keep = v * count[v] + max((p for u, p in best.items() if u < v - 1), default=0)
-        best[v] = max(keep, best.get(v - 1, 0))
-    return str(max(best.values()))
+    # best[v]: the most points using values <= v (a different order of states than the reference).
+    best = [0] * (max(count) + 1)
+    for v in range(1, len(best)):
+        best[v] = max(best[v - 1], (best[v - 2] if v >= 2 else 0) + v * count.get(v, 0))
+    return str(best[-1])
 
 
 # 1676E Eating Queries
@@ -258,11 +282,13 @@ def eating_oracle(raw):
     out = []
     for a, queries in eating(raw):
         a = sorted(a, reverse=True)
-        for x in queries:
-            s, k = 0, 0
+        # Offline: queries in increasing order share one growing prefix.
+        answer, s, k = {}, 0, 0
+        for x in sorted(set(queries)):
             while k < len(a) and s < x:
                 s, k = s + a[k], k + 1
-            out.append(k if s >= x else -1)
+            answer[x] = k if s >= x else -1
+        out.extend(answer[x] for x in queries)
     return lines(out)
 
 
@@ -305,9 +331,18 @@ def strings(raw):
     return rest
 def strings_oracle(raw):
     out = []
+    from math import isqrt
     for n, k in strings(raw):
-        words = sorted("".join("b" if i in (p, q) else "a" for i in range(n)) for p, q in combinations(range(n), 2))
-        out.append(words[k - 1])
+        # Strings come in groups by the first b: the m-th group has m strings.
+        m = (isqrt(8 * k) + 1) // 2
+        while m * (m + 1) // 2 < k:
+            m += 1
+        while m > 1 and (m - 1) * m // 2 >= k:
+            m -= 1
+        j = k - m * (m - 1) // 2
+        word = ["a"] * n
+        word[n - 1 - m] = word[n - j] = "b"
+        out.append("".join(word))
     return lines(out)
 
 
