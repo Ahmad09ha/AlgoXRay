@@ -15,9 +15,9 @@ branch: "feature/understanding-quality"
 | graph | 6/8 |
 | prefix | 4/6 |
 | windows | 4/6 |
-| binary | 3/6 |
+| binary | 2/6 |
 | dp | 2/6 |
-| **المجموع** | **33/48** |
+| **المجموع** | **32/48** |
 
 صفر مدخلات غير قانونية، وصفر مدخلات خاطئة انقبلت.
 
