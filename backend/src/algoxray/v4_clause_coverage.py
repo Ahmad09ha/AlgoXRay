@@ -96,7 +96,7 @@ _CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)\s+(odd|even)\s*[.)]*\s*", re.I)
 _AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
-_ACROSS_CASES = re.compile(r"\b(?:all|every|each of the) (?:test ?cases|cases|tests|queries|sets of input data)\b|\bin one (?:input|test)\b", re.I)
+_ACROSS_CASES = re.compile(r"\b(?:all|every|each of the|overall) (?:test ?cases|cases|tests|queries|sets of input data)\b|\bin one (?:input|test)\b", re.I)
 _OUTPUT_TERMS = re.compile(r"\b(?:output|print|prints|printed|answers?|checker|special judge|any of them|interactive)\b", re.I)
 # A note that only says the statement gives no (further) constraint: the class
 # of notes DE-12 lets the operator read instead of blocking. Any other note,
@@ -390,6 +390,18 @@ def _relation(mf, left, op, right, start, end):
     ln, rn = _idents(left), _idents(right)
     lf, rf = mf.named(ln), mf.named(rn)
     lb, rb = {_base(x) for x in ln}, {_base(x) for x in rn}
+    # DE-18: a written-out order "a_1 <= a_2 <= ... <= a_n": consecutive literal
+    # subscripts, or an ellipsis on one side, over one list.
+    ellipsis = lambda names: len(names) == 1 and names[0] in ("ldots", "dots", "cdots")
+    index = lambda x: re.fullmatch(r"[A-Za-z]_?\{?(\d+)\}?", x)
+    pair = (len(ln) == len(rn) == 1 and lb == rb and index(ln[0]) and index(rn[0])
+            and int(index(rn[0]).group(1)) == int(index(ln[0]).group(1)) + 1)
+    if (pair and lf) or (ellipsis(ln) and rf) or (ellipsis(rn) and lf):
+        f = mf.fields[next(iter(lf or rf))]
+        if f.get("kind") == "ints":
+            descending = op in "\u2265>"
+            if (f.get("descending") if descending else f.get("sorted")) and (op not in "<>" or f.get("unique")):
+                return "%s.%s" % (f["name"], "descending" if descending else "sorted")
     # Order between neighbouring elements: a_i >= a_{i+1}.
     if re.search(r"[+-]\s*1\b", left + " " + right) and lb == rb and len(lb) == 1 and lf:
         f = mf.fields[next(iter(lf))]
@@ -704,7 +716,8 @@ def note_blocks(note, coverage):
         # DE-16: a note that is a verbatim source sentence already mapped by the
         # manifest (the model repeating a represented guarantee) does not block.
         q = norm(note.replace("*", "\u00b7")).strip(" .")
-        hits = [m for m in re.finditer(re.escape(q), flat)] if len(q) >= 20 else []
+        # DE-19: a restated sentence may start with a capital ("The sum of n ..." inside "... that the sum of n ...").
+        hits = [m for m in re.finditer(re.escape(q), flat, re.I)] if len(q) >= 20 else []
         if hits and all(any(a <= m.start() + 1 and m.end() - 1 <= b for a, b in _merge(mapped)) for m in hits):
             return False
         return True

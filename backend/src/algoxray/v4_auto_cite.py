@@ -1,4 +1,4 @@
-﻿"""Deterministic source citation and grounded correction of model drafts (DE-15).
+"""Deterministic source citation and grounded correction of model drafts (DE-15).
 
 The local model often states a correct value with a missing or wrong
 quotation, or a value that the source contradicts. Before a draft is sent
@@ -22,7 +22,7 @@ that the source does not state. No problem ID, title or algorithm name is used.
 import re
 
 from .v4_draft_review import notation, quote_in_source, review_draft
-from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP,
+from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
                                  WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
@@ -260,6 +260,10 @@ def chain_fields(text, fields, lists=()):
 
 _DESCR = re.compile(r"\s[\u2014\u2013]\s|\s--?\s")
 _LEN_OF = re.compile(r"^(?:the |its )?(?:length|size) of (?:the |this |given |each |a )?([A-Za-z]{3,})", re.I)
+_ELLIPSIS = r"(?:\\?l?dots|\\cdots|\u2026|\.\.\.)"
+_WRITTEN_ORDER = re.compile(r"\b([A-Za-z])_?\{?1\}?\s*([\u2264<\u2265>])\s*\1_?\{?2\}?\s*([\u2264<\u2265>])\s*" + _ELLIPSIS
+                            + r"\s*([\u2264<\u2265>])\s*\1_?\{?[A-Za-z]\w*\}?(?![\w{])")
+_OF_LENGTH = re.compile(r"\b(string|word|password|name)\b(?:\s+[A-Za-z]\w{0,3})?,?\s+of\s+length\s+(?:exactly\s+)?([A-Za-z]\w{0,3})\b", re.I)
 _CONSISTING = re.compile(r"\b(string|word|password|name)\b(?:\s+[A-Za-z]\w{0,3})?,?\s+(?:that\s+)?(?:consisting|consists|composed|made up)\s+of\s+(?:exactly\s+)?"
                          r"([A-Za-z]\w{0,3})\s+(?:[\w'-]+\s+){0,4}?(?:letters|characters|symbols|digits)\b", re.I)
 _WORD_NOUNS = {"string", "word", "name", "password", "text", "message"}
@@ -296,7 +300,7 @@ def described_lengths(sentences, manifest):
     for s in sentences:
         if not s["inside"]:
             continue
-        for m in _CONSISTING.finditer(s["text"]):
+        for m in list(_CONSISTING.finditer(s["text"])) + list(_OF_LENGTH.finditer(s["text"])):
             g = [f for f in sorted(_names(m.group(2), ints))]
             if len(g) == 1 and (g[0], m.group(1).lower(), s["text"]) not in out:
                 out.append((g[0], m.group(1).lower(), s["text"]))
@@ -358,9 +362,14 @@ def _list_size(field, fields):
     return parent.get("declared_max", parent.get("max")) if type(parent.get("max")) is int else None
 
 
-_TOTAL = re.compile(r"\bsum of (?:the )?(?:values? of |lengths? of )?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?\b(?:over|for|in|among|across) (?:all|every|each of the) "
+_TOTAL = re.compile(r"\bsum of (?:the )?(?:values? (?:of )?|lengths? of )?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?\b(?:(?:over|for|in|among|across) (?:all|every|each of the)|overall) "
                     r"(?:test ?cases|sets of input data|testcases|cases|tests|queries)\b[^.;]*?"
                     r"(?:does not exceed|doesn't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
+
+
+_SCALAR_TOTAL = re.compile(r"\bsum of (?:the )?(?:values? (?:of )?)?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?"
+                           r"(?:does not exceed|doesn't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
+_ONE_CASE = re.compile(r"\b(?:in|within|of) (?:one|a single|each|every) (?:test ?case|case|query)\b", re.I)
 
 
 def repeat_total(statement, manifest):
@@ -370,11 +379,20 @@ def repeat_total(statement, manifest):
         return []
     fields = [f["name"] for f in manifest["fields"]]
     found = set()
+    scalars = {f["name"] for f in manifest["fields"] if f.get("kind") == "int"}
     for s in source_sentences(statement):
-        for m in _TOTAL.finditer(norm(s["text"])):
+        text = norm(s["text"])
+        for m in _TOTAL.finditer(text):
             named = _names(m.group(1), fields)
             value = _value(m.group(2))
             if len(named) == 1 and type(value) is int and value >= 1:
+                found.add((next(iter(named)), value))
+        # DE-19: in a multi-test input, the sum of a per-case integer (one value per
+        # case) can only run over the cases: "the sum of values n does not exceed X".
+        for m in _SCALAR_TOTAL.finditer(text):
+            named = _names(m.group(1), fields) & scalars
+            value = _value(m.group(2))
+            if len(named) == 1 and type(value) is int and value >= 1 and not _ONE_CASE.search(text):
                 found.add((next(iter(named)), value))
     if len(found) != 1:
         return []
@@ -405,6 +423,25 @@ def correct(statement, manifest):
             f.clear()
             f.update(name=name, kind="int", min=low, max=high)
             notes.append("%s read as an integer %d..%d: the source calls it an integer and bounds its value" % (name, low, high))
+    # DE-18: a written-out order "a_1 <= a_2 <= ... <= a_n" is the list's order flag.
+    for s in sentences:
+        if not s["inside"]:
+            continue
+        for m in _WRITTEN_ORDER.finditer(norm(s["text"])):
+            f = fields.get(m.group(1))
+            ops = {m.group(2), m.group(3), m.group(4)}
+            if not f or f.get("kind") != "ints" or len(ops) != 1:
+                continue
+            op = ops.pop()
+            flag = "sorted" if op in ("\u2264", "<") else "descending"
+            if f.get("sorted" if flag == "descending" else "descending"):
+                continue
+            if not f.get(flag):
+                f[flag] = True
+                notes.append("%s.%s set: the source writes the order %s" % (m.group(1), flag, m.group(0)))
+            if op in ("<", ">") and not f.get("unique"):
+                f["unique"] = True
+                notes.append("%s.unique set: the written order is strict" % m.group(1))
     for (name, attr), values in sorted(chains.items()):
         f = fields[name]
         if (len(values) != 1 or f.get("kind") not in ("int", "ints", "word") or "decimal_min" in f
