@@ -275,6 +275,7 @@ window.CatalogDiagrams = (() => {
     walkHost.replaceChildren();
     walkHost.hidden = true;
     pathPanel.hidden = !hasPathComparison();
+    by("path-summary").hidden = true;
     if (pathPanel.hidden) return;
     by("path-case-switch").hidden = !originalModel;
     by("path-reduced").setAttribute("aria-pressed", String(!showOriginal));
@@ -318,7 +319,7 @@ window.CatalogDiagrams = (() => {
       pathStudentNodes = buildGraph(picture, model, null, evidence.transition, "combined-path", "neutral", evidence);
       host.append(picture);
       const legend = pathText(host, "p", "", "path-legend");
-      for (const [label, tone] of [["الصحيح ✓", "correct"], ["الفعلي المخالف ×", "wrong"], ["حافة مشتركة", "shared"], ["وزن خام w", "neutral"], ["موضع الدليل !", "transition"]]) {
+      for (const [label, tone] of [["المسار الصحيح ✓", "correct"], ["مسار كودك ×", "wrong"], ["حافة بالمسارين", "shared"], ["وزن الحافة", "neutral"], ["وين بلّش الغلط !", "transition"]]) {
         pathText(legend, "span", label, tone);
       }
       pathReplayCaption = pathText(host, "p", "", "path-replay-caption");
@@ -337,12 +338,35 @@ window.CatalogDiagrams = (() => {
         if (index >= 0) {
           const button = pathText(detail, "button", "اذهب إلى خطوة الدليل");
           button.type = "button";
-          button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); by("execution-map").scrollIntoView({block: "nearest"}); });
+          button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); (by("code-story")?.hidden === false ? by("code-story") : by("execution-map")).scrollIntoView({block: "nearest"}); });
         }
       } else if (evidence.student.status === "suboptimal") {
         pathText(detail, "p", "كلفة المسار المطبوع أكبر من الكلفة المثلى. لا يمكن تحديد سطر الخطأ من الخرج وحده.");
       }
       pathText(detail, "p", "المقارنة لا تغيّر حكم الاختبارات. المسار المتوافق مع الخرج ليس بالضرورة المسار الوحيد الذي اختاره الكود.");
+      // DE-20: one plain sentence first; edge tables and evidence notes stay one click away.
+      const ref = evidence.reference, mine = evidence.student, sentence = by("path-summary");
+      const mineCost = mine?.reported_cost ?? mine?.cost;
+      const route = vertices => { const b = document.createElement("bdi"); b.dir = "ltr"; b.textContent = vertices.join(" → "); return b; };
+      if (ref?.vertices?.length) {
+        sentence.replaceChildren();
+        if (mine?.vertices?.length) {
+          sentence.append("كودك مشي بالمسار ", route(mine.vertices),
+            mineCost !== undefined && mineCost !== null ? " وكلفته " + mineCost + "، " : "، ");
+        }
+        sentence.append("بس المسار الصحيح هو ", route(ref.vertices), " وكلفته " + ref.cost + ".");
+        sentence.hidden = false;
+      }
+      const more = document.createElement("details");
+      more.className = "path-more";
+      const moreTitle = document.createElement("summary");
+      moreTitle.textContent = "تفاصيل الحواف والأدلة (للمراجعة)";
+      more.append(moreTitle);
+      const breakdown = host.querySelector(".path-edge-breakdown");
+      if (breakdown) more.append(breakdown);
+      // The target picker and the jump to the evidence step stay visible.
+      for (const node of [...detail.childNodes]) if (node.tagName !== "LABEL" && node.tagName !== "BUTTON") more.append(node);
+      detail.append(more);
       if (model.walkthrough?.status === "verified") {
         paintWalkthrough(walkHost, model, model.walkthrough);
         walkHost.hidden = false;
@@ -370,7 +394,7 @@ window.CatalogDiagrams = (() => {
     if (index < 0) return null;
     const button = pathText(parent, "button", label);
     button.type = "button";
-    button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); by("execution-map").scrollIntoView({block: "nearest"}); });
+    button.addEventListener("click", () => { by("step").value = String(index + 1); by("step").dispatchEvent(new Event("input")); (by("code-story")?.hidden === false ? by("code-story") : by("execution-map")).scrollIntoView({block: "nearest"}); });
     return button;
   }
   function stepCaption(step, multiplied) {

@@ -271,6 +271,11 @@ def student_analysis(package, result):
         indices = array_index_observations(result.get("student_source", ""), events)
         if indices:
             public["array_indices"] = indices
+        # DE-20: the student's own run told as code with values, structure, recursion and tables.
+        from .v4_code_story import code_story
+        story = code_story(result.get("student_source", ""), events)
+        if story:
+            public["code_story"] = story
     if result.get("original_witness"):
         public["original_witness"] = _witness(result["original_witness"])
     if result.get("partial_observation", {}).get("witness"):

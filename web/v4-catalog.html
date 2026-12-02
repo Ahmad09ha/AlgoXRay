@@ -6,11 +6,13 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=9">
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=10">
   <script src="/static/v4-catalog-plot.js" defer></script>
-  <script src="/static/v4-catalog-diagrams.js?rev=5" defer></script>
+  <script src="/static/v4-catalog-diagrams.js?rev=6" defer></script>
+  <link rel="stylesheet" href="/static/v4-code-story.css?rev=2">
   <script src="/static/v4-catalog-performance.js" defer></script>
-  <script src="/static/v4-catalog.js?rev=12" defer></script>
+  <script src="/static/v4-code-story.js?rev=2" defer></script>
+  <script src="/static/v4-catalog.js?rev=13" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -155,6 +157,7 @@
       </section>
     </div>
     <div id="trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
+      <section id="code-story" class="catalog-figure code-story" hidden></section>
       <section id="graph-path-comparison" class="catalog-figure path-comparison" hidden>
         <div class="catalog-figure-heading">
           <h3>مقارنة المسارات</h3>
@@ -164,11 +167,14 @@
           </div>
         </div>
         <p id="path-case-caption"></p>
+        <p id="path-summary" class="path-summary" hidden></p>
         <div id="path-graphs"></div>
         <div id="path-evidence-detail"></div>
       </section>
       <section id="graph-walkthrough" class="catalog-figure" hidden></section>
       <div class="trace-meta"><p id="trace-summary"></p><p id="trace-time"></p></div>
+      <details id="raw-trace" class="raw-trace">
+        <summary>تفاصيل التتبّع الخام: حدث بحدث (للمراجعة)</summary>
       <section class="catalog-figure" id="execution-map" hidden>
         <div class="catalog-figure-heading">
           <h3>مسار التنفيذ المرصود</h3>
@@ -225,6 +231,7 @@
         <svg id="variable-plot" viewBox="0 0 480 152" role="img" aria-label="قيم المتغيّر حسب أحداث التتبّع" aria-describedby="variable-caption"></svg>
         <figcaption id="variable-caption"></figcaption>
       </figure>
+      </details>
       <aside class="catalog-figure" id="trace-ai" hidden>
         <h3>مساعدة الموديل في قراءة التتبّع</h3>
         <p id="trace-ai-status" role="status"></p>

@@ -242,6 +242,7 @@ function render(data, mode) {
     "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
   window.CatalogVariableChart.reset();
   window.CatalogDiagrams.setInput(data.diagram, events, data.trace_tables, data.vertex_overlays, data.original_diagram);
+  window.CodeStory?.show(data.code_story, data.student_source);
   showEvent();
   window.CatalogPerformance.showAnalysis(data, witness, focusTrace);
   showEvidenceLinks(data);
@@ -258,6 +259,7 @@ function showEvent() {
   const events = selectedWitness?.trace?.events ?? [];
   const position = Number(by("step").value) - 1;
   const event = events[position];
+  window.CodeStory?.syncEvent(event?.event_id);
   const labels = { before_line: "قبل تنفيذ السطر", call: "دخول الدالة", return: "رجوع الدالة", exception: "استثناء" };
   const timing = event?.snapshot_meta;
   const limits = timing ? " · حتى " + timing.max_collection_items + " عنصرًا في لقطة المجموعة" +

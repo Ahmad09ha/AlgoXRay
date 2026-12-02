@@ -1,0 +1,77 @@
+/* DE-20: "your solution step by step" (v4-code-story.js) */
+.code-story .story-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.code-story .story-controls button { padding: 4px 10px; border: 1px solid var(--workspace-line); border-radius: 6px; background: var(--workspace-surface); cursor: pointer; }
+.code-story .story-controls button:hover { background: var(--workspace-accent-tint); }
+.code-story .story-step { width: min(280px, 40vw); }
+.code-story .story-counter { color: var(--workspace-muted); font-size: .86rem; }
+.code-story .story-muted { color: var(--workspace-muted); font-size: .85rem; margin: 4px 0; }
+.story-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .story-grid { grid-template-columns: 1fr; } }
+.story-code {
+  background: var(--workspace-code, #0f1720); color: var(--workspace-code-text, #e6edf3);
+  font: 13.5px/1.65 var(--workspace-mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  border-radius: 10px; padding: 10px 0; max-height: 520px; overflow: auto; text-align: left;
+}
+.story-line { display: flex; gap: 12px; padding: 0 12px; white-space: pre; border-inline-start: 3px solid transparent; }
+.story-line .story-ln { width: 2.2em; flex: none; text-align: right; color: #6b7785; user-select: none; }
+.story-line .story-src { flex: none; }
+.story-line:not(.visited) .story-src { opacity: .55; }
+.story-line.current { background: rgba(56, 139, 253, .22); border-inline-start-color: #58a6ff; }
+.story-note { color: #7ee787; padding-inline-start: 1.2em; font-style: italic; }
+.story-note.fresh { color: #ffd866; font-weight: 600; }
+.story-note .story-by, .story-changes .story-by {
+  font-style: normal; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; font-size: .8rem;
+  background: rgba(255, 216, 102, .16); color: #ffd866; border-radius: 4px; padding: 0 6px; unicode-bidi: isolate;
+}
+.story-changes .story-by { background: var(--workspace-warning-tint, #fff4d6); color: #7a5600; }
+.story-side { display: grid; gap: 12px; }
+.story-where, .story-tree { border: 1px solid var(--workspace-line); border-radius: 10px; padding: 10px 12px; background: var(--workspace-surface); }
+.story-side h4, .story-recursion h4 { margin: 0 0 6px; font-size: .95rem; }
+.story-trail { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.story-crumb { padding: 4px 8px; border-radius: 6px; background: var(--workspace-accent-tint); font-size: .88rem; }
+.story-crumb + .story-crumb { margin-inline-start: 14px; }
+.story-crumb.for, .story-crumb.while { background: #e7f5ec; }
+.story-crumb.if, .story-crumb.else { background: #fff4d6; }
+.story-changes { margin: 0; padding-inline-start: 18px; font-size: .88rem; }
+.story-changes code.old { text-decoration: line-through; opacity: .7; }
+.story-changes code.new { font-weight: 700; }
+.story-tree ul { list-style: none; margin: 0; padding-inline-start: 14px; border-inline-start: 1px dashed var(--workspace-line); }
+.story-tree > ul { padding-inline-start: 0; border: 0; }
+.story-node-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; width: 100%; text-align: start;
+  border: 1px solid transparent; border-radius: 6px; background: none; padding: 3px 6px; margin: 2px 0; cursor: pointer; font: inherit;
+}
+.story-node-head:hover { border-color: var(--workspace-line); }
+.story-node.active > .story-node-head { background: var(--workspace-accent-tint); border-color: var(--workspace-accent); }
+.story-node.never > .story-node-head { opacity: .5; }
+.story-kind { font-size: .72rem; font-weight: 700; border-radius: 4px; padding: 0 6px; background: #e8edf3; }
+.story-node.for > .story-node-head .story-kind, .story-node.while > .story-node-head .story-kind { background: #d9f2e3; }
+.story-node.if > .story-node-head .story-kind, .story-node.else > .story-node-head .story-kind { background: #fde9b8; }
+.story-node.def > .story-node-head .story-kind { background: #dfe7ff; }
+.story-label { direction: ltr; unicode-bidi: isolate; font-size: .82rem; }
+.story-count { margin-inline-start: auto; color: var(--workspace-muted); font-size: .78rem; }
+.story-recursion, .story-tables { margin-top: 14px; }
+.story-rec-scroll { overflow-x: auto; border: 1px solid var(--workspace-line); border-radius: 10px; background: var(--workspace-surface); padding: 6px; }
+.story-rec-svg { display: block; height: auto; max-width: none; direction: ltr; }
+.story-rec-svg .rec-edge { stroke: #9aa5b1; stroke-width: 1.5; }
+.story-rec-svg .rec-edge.future { stroke-dasharray: 3 4; opacity: .35; }
+.story-rec-svg .rec-node { cursor: pointer; }
+.story-rec-svg .rec-node rect { fill: #fff; stroke: #9aa5b1; stroke-width: 1.5; }
+.story-rec-svg .rec-node text { font: 12px ui-monospace, Consolas, monospace; fill: #1f2933; }
+.story-rec-svg .rec-node .rec-ret { font: 11px system-ui, Tahoma, sans-serif; fill: #3e4c59; }
+.story-rec-svg .rec-node.active rect { fill: #dbeafe; stroke: #2563eb; stroke-width: 2.5; }
+.story-rec-svg .rec-node.done rect { fill: #e7f5ec; stroke: #2f855a; }
+.story-rec-svg .rec-node.future { opacity: .35; }
+.story-table { margin: 0 0 12px; }
+.story-table figcaption { font-weight: 600; margin-bottom: 6px; }
+.story-table table { border-collapse: collapse; font: 13px ui-monospace, Consolas, monospace; }
+.story-table th, .story-table td { border: 1px solid var(--workspace-line); padding: 3px 9px; text-align: center; min-width: 2.2em; }
+.story-table th { background: #eef2f6; color: var(--workspace-muted); font-weight: 600; }
+.story-table td.fresh { background: #fde68a; font-weight: 700; }
+/* DE-20: simpler graph comparison for students */
+.path-summary { font-size: 1.02rem; font-weight: 600; background: var(--workspace-accent-tint); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; }
+.path-comparison .combined-path-graph, #graph-walkthrough svg.walk-graph { max-width: 560px; max-height: 380px; margin-inline: auto; display: block; }
+.path-comparison .path-replay-caption, .path-comparison .path-status { font-size: .8rem; color: var(--workspace-muted); }
+.path-more, .raw-trace { margin-top: 10px; border: 1px dashed var(--workspace-line); border-radius: 8px; padding: 6px 10px; }
+.path-more > summary, .raw-trace > summary { cursor: pointer; color: var(--workspace-muted); font-size: .88rem; }
+.raw-trace[open] > summary { margin-bottom: 8px; }

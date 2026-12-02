@@ -99,6 +99,7 @@ def trace(f, kind, arg):
         if f.f_code.co_name!="<module>":
             ev["globals"]={k:snap(f.f_globals[k]) for k in f.f_code.co_names[:24] if k in f.f_globals and type(f.f_globals[k]) in (int,bool,str,type(None))}
         if kind == "exception": ev["exception_type"] = arg[0].__name__
+        if kind == "return": ev["return_value"] = snap(arg)
         trace_bytes+=len(json.dumps(ev,ensure_ascii=True))
         if trace_bytes>180000: truncated=True; return trace
         events.append(ev)
