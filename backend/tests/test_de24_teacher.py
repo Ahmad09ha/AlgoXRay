@@ -193,3 +193,12 @@ def test_graph_fields_and_reduced_limits_are_explained(browser):
     assert "قائمة حواف" in text and "10^12" in text and "العقد من 1 إلى n" in text
     assert "200,000" in text and "51,149" in text  # the declared limit and the generated limit are both shown
     assert not page.errors
+
+
+def test_environment_failure_is_not_blamed_on_the_reference(browser):
+    page = open_page(browser)
+    page.evaluate("""TeacherWizard.showReview({passed: false, checks: [
+        {case: {n: 5}, status: 'infrastructure_error', matches: false}]})""")
+    text = page.inner_text("#review-box")
+    assert "Docker" in text and "شكل المدخلات" not in text
+    assert not page.errors

@@ -112,3 +112,11 @@ def test_mobile_layout_stacks_steps_and_summary(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     page.set_viewport_size({"width": 1280, "height": 1000})
     assert page.errors == []
+
+
+def test_problem_list_is_open_on_first_load(page):
+    page.evaluate("""problems = [1, 2, 3].map(i => ({id: 'p' + i, code: 'P' + i, title: 'Problem ' + i, tags: [], statement: ''}));
+                     document.getElementById('problem-search').value = ''; filterProblems('', false);""")
+    select = page.locator("#problem")
+    assert select.evaluate("el => el.size") == 3
+    assert select.locator("option:not([hidden])").count() == 3

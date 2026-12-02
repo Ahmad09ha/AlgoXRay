@@ -283,11 +283,12 @@
   }));
 
   const CHECK = {ok: "أعطى خرجاً مختلفاً عن الخرج الصحيح", exception: "توقف بخطأ أثناء التشغيل", timeout: "تجاوز الوقت المسموح",
-    memory: "تجاوز الذاكرة", output_limit: "طبع خرجاً أطول من المسموح"};
+    memory: "تجاوز الذاكرة", output_limit: "طبع خرجاً أطول من المسموح",
+    infrastructure_error: "لم يُشغَّل بسبب مشكلة في بيئة التشغيل (Docker)، وليس بسبب الحل"};
   function showReview(review) {
     const checks = review?.checks || [];
     const list = $("review-list"); list.replaceChildren();
-    let crashed = false, mismatched = false;
+    let crashed = false, mismatched = false, environment = false;
     checks.forEach((check, i) => {
       const item = document.createElement("li");
       const head = document.createElement("b");
@@ -295,7 +296,8 @@
       item.dataset.tone = check.matches ? "positive" : "warning";
       item.append(head);
       if (!check.matches) {
-        crashed ||= check.status !== "ok"; mismatched ||= check.status === "ok";
+        environment ||= check.status === "infrastructure_error";
+        crashed ||= !["ok", "infrastructure_error"].includes(check.status); mismatched ||= check.status === "ok";
         const label = document.createElement("div"); label.textContent = "المدخل كما فهمه النظام:";
         const pre = document.createElement("pre"); pre.dir = "ltr";
         const text = JSON.stringify(check.case);
@@ -305,6 +307,7 @@
       list.append(item);
     });
     const hints = [];
+    if (environment) hints.push("بيئة التشغيل المعزولة (Docker) لم تعمل على الخادم، فلم يُجرَّب الحل أصلاً. تأكد أن Docker يعمل ثم أعد المحاولة؛ لا حاجة لتغيير الحل أو الاختبارات.");
     if (crashed) hints.push("إذا توقف الحل أو تجاوز الوقت على مثال المسألة نفسه، فالأرجح أن النظام فهم شكل المدخلات بشكل مختلف عن الحقيقي (مثلاً عدد الأسطر أو ترتيب القيم). قارن «المدخل كما فهمه النظام» بالمثال الأصلي، وصحّح شكل المدخلات من الواجهة المتقدمة.");
     if (mismatched) hints.push("إذا كان الخرج مختلفاً: تأكد من الخرج الصحيح الذي كتبته. وإذا كانت المسألة تقبل أكثر من جواب صحيح (مثل «اطبع أي مسار»)، فالمقارنة الحرفية لا تكفي؛ هذا النوع غير مدعوم بعد في هذه الصفحة.");
     $("review-hints").replaceChildren(...hints.map(text => { const p = document.createElement("p"); p.textContent = text; return p; }));

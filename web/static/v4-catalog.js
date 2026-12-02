@@ -79,6 +79,8 @@ function filterProblems(preferred = by("problem").value, chooseFirst = true) {
   const selected = matches.some(problem => problem.id === preferred) ? preferred :
     (chooseFirst && matches.length ? matches[0].id : "");
   select.value = selected;
+  // DE-25: show the problems as an open list from the first load, not only after a search.
+  select.size = Math.max(2, Math.min(8, matches.length));
   text("problem-count", matches.length + " \u0645\u0646 " + problems.length + " \u0645\u0633\u0623\u0644\u0629");
   if (selected !== displayedProblemId || !selected) showProblem();
   setBusy(false);
