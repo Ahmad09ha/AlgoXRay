@@ -402,6 +402,10 @@ def router_for(require_loopback,token):
                                      provider=provider, session_seconds=300 if prepared is not None else 180,
                                      run_id=body.analysis_id, **({"prepared": prepared} if prepared is not None else {}))
             public = student_analysis(package, result)
+            if prepared is not None and result["status"] == "observed_mismatch":
+                # DE-23: saved tests filter repair edits for hints; kept on the server only.
+                from .learning_repair import remember_cases, prepared_cases
+                remember_cases(body.analysis_id, prepared_cases(prepared))
             if result["status"] != "cancelled":
                 public["complexity"] = analyze_blocks(body.source, package["manifest"])
             witness = result.get("witness")

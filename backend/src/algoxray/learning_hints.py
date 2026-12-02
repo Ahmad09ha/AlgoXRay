@@ -23,6 +23,7 @@ from .v4_preparation import mutation_candidates
 from .v4_dataflow import evaluate
 from .v4_run_report import sha
 from .learning_recovery import arithmetic_candidates,rank_candidates,recover,stated_initial_value,MAX_PROBES
+from . import learning_repair
 
 CATEGORIES=("boundary","loop","index","calculation","state","condition","algorithm","exception","other")
 OPS={ast.Lt:"<",ast.LtE:"<=",ast.Gt:">",ast.GtE:">="}
@@ -292,9 +293,35 @@ def validate_plan(proposal, context, source, schema):
         raise ValueError("Fact conflicts with recorded snapshot or is not anchored")
     return h,facts
 
-def tutor(data,provider,probe):
+def with_located(result,data,events,observations):
+    """DE-23: edits fixed the failing input but not every saved test: point at the line, no fix claimed."""
+    located=(result.get("repair_search") or {}).get("located")
+    if located is not None and result.get("status")!="ok" and "recovery" not in result:
+        result["located"]=located
+        result["learning_hints"]=[o for o in observations if o.get("level",0)<3]+[learning_repair.located_hint(data,events,located,hint,short)]
+    return result
+
+def repair_exhausted(report):
+    """DE-23: every single edit was screened and none fixed all known cases: a witness-only
+    recovery would be an overfit, so the located line is reported instead."""
+    return bool(report) and report.get("status") in ("no_edit_passed_screen","no_verified_edit") \
+        and report.get("candidates",0)>0 and report.get("screened")==report.get("candidates")
+
+def tutor(data,provider,probe,screen=None,extra_cases=()):
     observations,events=evidence(data)
     result={"status":"unavailable_or_invalid","suggestions":[],"learning_hints":observations,"attempts":0,"experiments":[]}
+    if data.get("status")=="observed_mismatch" and screen is not None:
+        # DE-23: screen many small edits of the student's program together, then
+        # replay the best through the normal analysis. No model is needed.
+        fix,repair=learning_repair.search(data,events,lambda c:experiment_outcome(data,probe,c),screen,extra_cases=extra_cases)
+        result["repair_search"]=repair
+        for row in repair.get("verified",[]):
+            result["experiments"].append({**row,"selected_by":"verified_repair_search"})
+        if fix is not None:
+            result.update(status="ok",category=learning_repair.CATEGORY.get(fix["family"],"other"),
+                          recovery={"status":"witness_passed","line":fix["line"],"selected_by":"verified_repair_search"})
+            result["learning_hints"]=learning_repair.repair_hints(data,observations,events,fix,repair,hint,short)
+            return result
     if not events:return result
     source=data["student_source"];state=initialization_candidate(data,events);pool=candidate_pool(source,observations,state,events)
     state_outcome=None
@@ -303,16 +330,16 @@ def tutor(data,provider,probe):
         result["experiments"].append({"line":state["line"],"change":state["change"],"candidate_sha256":state["id"],"status":state_outcome})
         if state_outcome=="witness_passed":
             result["category"]="state"
-            review=review_verified_state(data,state,provider,result)
+            review=review_verified_state(data,state,provider,result) if provider is not None else None
             result["learning_hints"]=state_hints(observations,state,state_outcome,review)
             return result
     try:context=context_for(data,observations,events,pool);schema=schema_for(pool,context)
-    except (ValueError,TypeError,KeyError,RecursionError):return result
+    except (ValueError,TypeError,KeyError,RecursionError):return with_located(result,data,events,observations)
     if state is not None:
         context["prechecked_experiment"]={"line":state["line"],"variable":state["variable"],"initial":state["initial"],"proposed":state["proposed"],"status":state_outcome}
         context["instruction"]+=" If a prechecked experiment passed, prioritize that evidence and the initialization line. Do not diagnose an unrelated condition as the proven cause."
     feedback=[]
-    for attempt in range(2):
+    for attempt in (range(2) if provider is not None else ()):
         result["attempts"]+=1
         try:
             proposal=bounded_propose(provider,"diagnosis",{**context,"repair_feedback":feedback},schema,cancel=threading.Event(),deadline=55)
@@ -348,7 +375,8 @@ def tutor(data,provider,probe):
         break
     w=data.get("witness",{})
     if (w.get("student",{}).get("status")=="ok" and w.get("judgment",{}).get("status")=="rejected"
-        and not w.get("judgment",{}).get("reference_output_is_example")):
+        and not w.get("judgment",{}).get("reference_output_is_example")
+        and not repair_exhausted(result.get("repair_search"))):
         candidate=recover(pool,events,result["experiments"],lambda c:experiment_outcome(data,probe,c))
         if candidate is not None:
             anchor=next(e for e in events if e["line"]==candidate["line"])
@@ -365,7 +393,7 @@ def tutor(data,provider,probe):
                 hint(4,"وجد المحرك تجربة تعديل نجحت على شاهد الفشل؛ هذا لا يثبت أن الموضع هو السبب الوحيد.",event=anchor,authority="witness_verified"),
                 hint(5,"أصبح شاهد الفشل مقبولاً بعد التعديل المقترح. أعد فحص بقية الاختبارات قبل اعتماده.",event=anchor,authority="witness_verified",
                      before=short(" / ".join(removed),400),after=short(" / ".join(added),400))]
-    return result
+    return with_located(result,data,events,observations)
 
 def router_for_learning(base_router,require_loopback):
     """Reuse original analysis route instead of bypassing its shared lock."""
@@ -394,10 +422,16 @@ def router_for_learning(base_router,require_loopback):
         with lock:job=pending.pop(body.key,None)
         if job is None or job[0]<time.monotonic():raise HTTPException(404,"Catalog explanation has expired")
         _,original,report=job
+        provider_error=None
         try:provider=provider_for(original.model,original.cloud_consent)
         except ProviderError as exc:
-            return {"status":"consent_required" if str(exc)=="cloud_consent_required" else "unavailable_or_invalid","suggestions":[],"learning_hints":report["learning_hints"],"model":original.model}
+            # A cloud model without consent stays a hard stop: the student decides first.
+            if str(exc)=="cloud_consent_required":
+                return {"status":"consent_required","suggestions":[],"learning_hints":report["learning_hints"],"model":original.model}
+            provider,provider_error=None,"unavailable_or_invalid"
         def probe(source):
             return analyze(original.model_copy(update={"source":source,"mode":"trace","stdin":report["witness"]["stdin"],"use_ai":False,"defer_ai":False,"analysis_id":secrets.token_hex(16)}),request)
-        return {**tutor(report,provider,probe),"model":original.model}
+        out=tutor(report,provider,probe,screen=learning_repair.isolated_screen(),extra_cases=learning_repair.cases_for(report.get("analysis_id")))
+        if provider_error and out.get("status")!="ok":out["status"]=provider_error
+        return {**out,"model":original.model}
     return router

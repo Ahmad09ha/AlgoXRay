@@ -31,6 +31,14 @@ from algoxray.v4_catalog import student_analysis
 from algoxray.v4_engine import analyze_package
 from algoxray.v4_observation import benchmark_source
 from algoxray.learning_hints import tutor
+try:
+    from algoxray.learning_repair import isolated_screen, prepared_cases
+except ImportError:  # an older frozen source tree under ALGOXRAY_SRC
+    def isolated_screen():
+        return None
+
+    def prepared_cases(artifact):
+        return []
 from dynamic_journey_sorting import SORTING_CASES
 from dynamic_journey_binary import BINARY_CASES
 from dynamic_journey_prefix import PREFIX_CASES
@@ -588,8 +596,10 @@ def run_case(pid, out, cache, image, stop_after):
         assert same(spec, spec["oracle"](w["stdin"]), str(w.get("expected", spec["oracle"](w["stdin"])))), "Witness expected output disagrees"
         failing = parse_stdin(m, w["stdin"])
         step("hints")
-        hints = tutor(result, model, lambda cand: check(cand, case=failing))
+        hints = tutor(result, model, lambda cand: check(cand, case=failing), screen=isolated_screen(),
+                      extra_cases=prepared_cases(a))
         r["hints"] = {"status": hints["status"], "levels": len(hints["learning_hints"]),
+                      "repair": {k: v for k, v in (hints.get("repair_search") or {}).items() if k != "verified"},
                       "fault_line_reached": any(h.get("line") == fault_line for h in hints["learning_hints"]),
                       "verified_fix_at_fault": any(h.get("line") == fault_line and h.get("authority") == "witness_verified" for h in hints["learning_hints"])}
         step("student_correct")
