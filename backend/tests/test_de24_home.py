@@ -92,3 +92,11 @@ def test_home_layout_fits_the_screen(width):
             assert not errors
         finally:
             browser.close()
+
+
+def test_advanced_page_keeps_home_and_classic_links_distinct():
+    page = (WEB / "v4.html").read_text(encoding="utf-8")
+    script = (WEB / "static" / "v4-guided.js").read_text(encoding="utf-8")
+    assert 'id="home-link" href="/"' in page and 'href="/classic"' in page and 'id="teacher-link"' in page
+    # the guided layout renames the classic link only, never the home link
+    assert 'by("home-link")' in script and "querySelector('a[href=\"/classic\"]')" in script

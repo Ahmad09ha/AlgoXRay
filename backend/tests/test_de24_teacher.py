@@ -30,7 +30,9 @@ def api_reply(path, body, options):
                 "controls": [{"case": {"w": int(row["stdin"])}, "expected": row["expected"], "origin": row["origin"]}
                              for row in body["raw_controls"]]}
     if path == "/api/v4/packages/approve":
-        return {"status": "rejected", "review": {"passed": False}} if options.get("reject") else \
+        return {"status": "rejected", "review": {"passed": False, "checks": [
+            {"case": {"w": 8}, "status": "ok", "matches": True},
+            {"case": {"w": 3}, "status": "exception", "matches": False}]}} if options.get("reject") else \
             {"status": "approved_by_owner", "key": "a" * 64, "review": {"passed": True}}
     if path == "/api/v4/preparation/start":
         return {**COMPLETED, "status": "running", "phase": "adaptive_search", "tests": 3, "quality": None, "elapsed_seconds": 5}
@@ -154,6 +156,11 @@ def test_blockers_and_rejected_reference_are_reported(browser):
     page.click("#prepare-button")
     page.wait_for_selector("#teacher-status[data-tone='warning']")
     assert "الحل المرجعي" in page.inner_text("#teacher-status")
+    assert page.locator("#review-box").is_visible()
+    items = page.locator("#review-list li")
+    assert items.count() == 2 and items.nth(0).get_attribute("data-tone") == "positive"
+    assert "توقف بخطأ" in items.nth(1).inner_text() and '{"w":3}' in items.nth(1).inner_text()
+    assert "شكل المدخلات" in page.inner_text("#review-hints")
     assert not calls(page, "/api/v4/preparation/start")
     assert not page.errors
 
@@ -173,4 +180,16 @@ def test_teacher_page_fits_a_phone(browser):
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
     reach_step_three(page)
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert not page.errors
+
+
+def test_graph_fields_and_reduced_limits_are_explained(browser):
+    page = open_page(browser)
+    page.evaluate("""TeacherWizard.showDraft({manifest: {id: 'g', fields: [
+        {name: 'n', kind: 'int', min: 2, max: 51149, declared_max: 200000},
+        {name: 'edges', kind: 'edges', min: 1, max: 51149, vertices_from: 'n', count_from: 'm', simple: true,
+         weights: {min: 1, max: 1000000000000}}]}, provenance: {unresolved: []}, compiler: {blockers: []}})""")
+    text = page.inner_text("#field-rows")
+    assert "قائمة حواف" in text and "10^12" in text and "العقد من 1 إلى n" in text
+    assert "200,000" in text and "51,149" in text  # the declared limit and the generated limit are both shown
     assert not page.errors

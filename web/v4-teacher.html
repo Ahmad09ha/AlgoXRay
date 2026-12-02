@@ -6,8 +6,8 @@
   <title>إضافة مسألة | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
   <link rel="stylesheet" href="/static/v4-home.css?rev=1">
-  <link rel="stylesheet" href="/static/v4-teacher.css?rev=1">
-  <script src="/static/v4-teacher.js?rev=1" defer></script>
+  <link rel="stylesheet" href="/static/v4-teacher.css?rev=2">
+  <script src="/static/v4-teacher.js?rev=3" defer></script>
 </head>
 <body class="home-page teacher-page">
 <header class="home-header">
@@ -130,6 +130,12 @@
     <div class="teacher-actions">
       <button type="button" data-back="3">رجوع</button>
       <button type="button" class="teacher-primary" id="prepare-button" disabled>اعتمد وجهّز الاختبارات</button>
+    </div>
+
+    <div id="review-box" class="teacher-warn-box" hidden>
+      <p><b>نتيجة تشغيل الحل المرجعي على الاختبارات</b></p>
+      <ul id="review-list" class="teacher-quality"></ul>
+      <div id="review-hints"></div>
     </div>
 
     <div id="prep-box" class="teacher-preview" hidden>

@@ -16,10 +16,10 @@
  const disclosure=(title,id,items,open=false)=>{const d=node("details","ux-disclosure");d.id=id;d.open=open;const c=node("div","ux-disclosure-content");append(d,node("summary","",title),c);append(c,...items);return d};
  const link=node("a","",expert?"الواجهة المبسطة":"وضع الخبير");
  link.href=expert?"/v4":"/v4?view=expert";link.target="_blank";link.rel="noopener";link.title="فتح في تبويب جديد، مع إبقاء عملك الحالي";
- const headerActions=node("div","ux-header-actions");append(headerActions,header.querySelector("a"),by("student-catalog"),link);header.append(headerActions);
+ const headerActions=node("div","ux-header-actions");append(headerActions,by("home-link"),header.querySelector("a"),by("student-catalog"),by("teacher-link"),link);header.append(headerActions);
  if(expert)return;
  document.body.classList.add("guided-workspace");
- const classic=headerActions.querySelector("a");classic.textContent="النسخة السابقة";classic.target="_blank";classic.rel="noopener";
+ const classic=headerActions.querySelector('a[href="/classic"]');classic.textContent="النسخة السابقة";classic.target="_blank";classic.rel="noopener";
  const problem=by("demo").closest(".panel"),codePanel=by("source").closest(".panel"),settings=by("health").closest(".status");
  const intro=append(node("div","ux-intro"),node("h2","","فحص حل Python"));
  const modes=node("div","ux-modes");modes.setAttribute("role","group");modes.setAttribute("aria-label","هدف التحليل");

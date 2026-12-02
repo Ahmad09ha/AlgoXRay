@@ -109,10 +109,17 @@
   $("to-step-2").addEventListener("click", () => { status(""); show(2); });
 
   // ---------- Step 2: what the system understood ----------
-  const KIND = {int: "عدد صحيح", ints: "قائمة أعداد صحيحة", word: "كلمة / نص", matrix: "مصفوفة أعداد", float: "عدد عشري"};
+  const KIND = {int: "عدد صحيح", ints: "قائمة أعداد صحيحة", word: "كلمة / نص", matrix: "مصفوفة أعداد", float: "عدد عشري",
+    edges: "قائمة حواف (رسم بياني)"};
+  function num(value) {
+    if (typeof value !== "number") return String(value);
+    const power = Math.log10(Math.abs(value));
+    if (Math.abs(value) >= 1e5 && Number.isInteger(power)) return (value < 0 ? "-" : "") + "10^" + power;
+    return value.toLocaleString("en");
+  }
   function bounds(field) {
     const parts = [];
-    const range = (a, b) => (a === b ? String(a) : a + " … " + b);
+    const range = (a, b) => (a === b ? num(a) : num(a) + " … " + num(b));
     if (field.kind === "int") parts.push("القيمة " + range(field.min, field.max));
     else if (field.kind === "ints") {
       parts.push("كل عنصر " + range(field.min_from || field.min, field.max_from || field.max));
@@ -127,9 +134,18 @@
     } else if (field.kind === "matrix") {
       parts.push("القيم " + range(field.min, field.max));
       parts.push("الصفوف " + (field.rows_from || field.rows) + " × الأعمدة " + (field.cols_from || field.cols));
+    } else if (field.kind === "edges") {
+      parts.push("عدد الحواف " + (field.count_from ? "= " + field.count_from : range(field.min, field.max)));
+      if (field.vertices_from) parts.push("العقد من 1 إلى " + field.vertices_from);
+      if (field.weights) parts.push("الأوزان " + range(field.weights.min, field.weights.max));
+      if (field.simple) parts.push("بلا حواف مكررة أو حلقات");
+      if (field.directed) parts.push("موجّهة");
+      if (field.connected) parts.push("متصل");
     } else {
       for (const [key, value] of Object.entries(field)) if (!["name", "kind"].includes(key)) parts.push(key + "=" + JSON.stringify(value));
     }
+    if (Number.isFinite(field.declared_max) && field.declared_max !== field.max)
+      parts.push("(في المسألة حتى " + num(field.declared_max) + "؛ الاختبارات المولّدة حتى " + num(field.max) + " لتبقى ضمن زمن التشغيل)");
     return parts.join(" · ");
   }
   function showDraft(d) {
@@ -256,11 +272,44 @@
   $("prepare-button").addEventListener("click", () => guarded($("prepare-button"), async () => {
     status("نتحقق من الحل المرجعي على الاختبارات داخل بيئة معزولة...", "neutral");
     const approved = await api("/api/v4/packages/approve", {package: catalogPackage(), owner_reviewed: true});
-    if (!approved.key) throw Error("الحل المرجعي لم يعطِ الخرج الصحيح على كل الاختبارات. راجع الحل أو نتائج الاختبارات في الخطوة 3.");
+    if (!approved.key) {
+      showReview(approved.review);
+      throw Error("الحل المرجعي لم يعطِ الخرج الصحيح على كل الاختبارات. التفاصيل تحت.");
+    }
+    $("review-box").hidden = true;
     const job = await api("/api/v4/preparation/start", {package_key: approved.key, seed: 2026});
     status("");
     track(job);
   }));
+
+  const CHECK = {ok: "أعطى خرجاً مختلفاً عن الخرج الصحيح", exception: "توقف بخطأ أثناء التشغيل", timeout: "تجاوز الوقت المسموح",
+    memory: "تجاوز الذاكرة", output_limit: "طبع خرجاً أطول من المسموح"};
+  function showReview(review) {
+    const checks = review?.checks || [];
+    const list = $("review-list"); list.replaceChildren();
+    let crashed = false, mismatched = false;
+    checks.forEach((check, i) => {
+      const item = document.createElement("li");
+      const head = document.createElement("b");
+      head.textContent = "اختبار " + (i + 1) + ": " + (check.matches ? "نجح" : "فشل، الحل " + (CHECK[check.status] || check.status));
+      item.dataset.tone = check.matches ? "positive" : "warning";
+      item.append(head);
+      if (!check.matches) {
+        crashed ||= check.status !== "ok"; mismatched ||= check.status === "ok";
+        const label = document.createElement("div"); label.textContent = "المدخل كما فهمه النظام:";
+        const pre = document.createElement("pre"); pre.dir = "ltr";
+        const text = JSON.stringify(check.case);
+        pre.textContent = text.length > 400 ? text.slice(0, 400) + " …" : text;
+        item.append(label, pre);
+      }
+      list.append(item);
+    });
+    const hints = [];
+    if (crashed) hints.push("إذا توقف الحل أو تجاوز الوقت على مثال المسألة نفسه، فالأرجح أن النظام فهم شكل المدخلات بشكل مختلف عن الحقيقي (مثلاً عدد الأسطر أو ترتيب القيم). قارن «المدخل كما فهمه النظام» بالمثال الأصلي، وصحّح شكل المدخلات من الواجهة المتقدمة.");
+    if (mismatched) hints.push("إذا كان الخرج مختلفاً: تأكد من الخرج الصحيح الذي كتبته. وإذا كانت المسألة تقبل أكثر من جواب صحيح (مثل «اطبع أي مسار»)، فالمقارنة الحرفية لا تكفي؛ هذا النوع غير مدعوم بعد في هذه الصفحة.");
+    $("review-hints").replaceChildren(...hints.map(text => { const p = document.createElement("p"); p.textContent = text; return p; }));
+    $("review-box").hidden = !checks.length;
+  }
 
   const PHASES = {oracle_and_boundaries: "المرجع والحالات الحدّية", structure_and_relations: "بنية المدخل",
     adaptive_search: "البحث عن حالات صعبة", quality_refinement: "تحسين الاختبارات", mutation_matrix: "تجربة نسخ خاطئة من الحل"};
@@ -346,5 +395,5 @@
       }
     } catch (_) { try { sessionStorage.removeItem(JOB_KEY); } catch (__) {} }
   })();
-  window.TeacherWizard = {state, show, showDraft, showProblem, addTest, rawTests, catalogPackage, renderJob};
+  window.TeacherWizard = {state, show, showDraft, showProblem, addTest, rawTests, catalogPackage, renderJob, showReview};
 })();
