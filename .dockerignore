@@ -16,5 +16,7 @@ results/**
 docs/**
 !docs/poster.html
 benchmarks
-tools
+tools/**
+!tools/start_dokploy_private.py
+!tools/revalidate_published_suites.py
 backend/tests

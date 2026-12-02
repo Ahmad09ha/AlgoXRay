@@ -1,0 +1,19 @@
+﻿# Trusted private demonstration only; never publish this service.
+FROM docker:28-cli AS docker_cli
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 HOME=/tmp XDG_CACHE_HOME=/tmp
+WORKDIR /app
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+COPY requirements.lock.txt ./
+COPY backend/ backend/
+RUN pip install -c requirements.lock.txt -e './backend[symbolic]' && groupadd --gid 10001 app && useradd --uid 10001 --gid 10001 --no-create-home app
+COPY fixtures/ fixtures/
+COPY contracts/ contracts/
+COPY web/ web/
+COPY docs/poster.html docs/poster.html
+COPY results/core-release/summary.json results/core-release/summary.json
+COPY tools/start_dokploy_private.py tools/revalidate_published_suites.py tools/
+RUN mkdir -p results/runs && chown -R app:app results && chmod -R a+rX /app
+USER app
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8014/api/health',timeout=3)"]
+CMD ["python","tools/start_dokploy_private.py"]

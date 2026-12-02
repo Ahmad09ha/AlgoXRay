@@ -156,6 +156,10 @@ py -3.12 -m venv .venv
 
 ## Docker deployment (Linux containers)
 
+For the V4 trusted private demonstration on a dedicated Dokploy VPS, see
+[the SSH-only deployment candidate](docs/DOKPLOY_PRIVATE_DEMO.md).
+It is a separate configuration, not a public student service.
+
 Run from the repository root:
 
 ```bash

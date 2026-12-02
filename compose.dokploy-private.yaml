@@ -1,0 +1,38 @@
+﻿# Dedicated demonstration VPS only. No Domains, Traefik or published ports.
+# Access exclusively through SSH local forwarding by trusted reviewers.
+services:
+  algoxray:
+    build:
+      context: .
+      dockerfile: Dockerfile.dokploy-private
+    network_mode: host
+    environment:
+      ALGOXRAY_CUSTOM_CODE: "1"
+      ALGOXRAY_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      ALGOXRAY_V4_IMAGE: "${ALGOXRAY_V4_IMAGE:?Set the rootless worker image ID}"
+      DOCKER_HOST: "unix:///run/algoxray-worker.sock"
+    group_add:
+      - "${ALGOXRAY_WORKER_GID:?Set the dedicated rootless user group ID}"
+    volumes:
+      - algoxray-private-results:/app/results
+      - type: bind
+        source: /run/user/${ALGOXRAY_WORKER_UID:?Set the dedicated rootless user ID}/docker.sock
+        target: /run/algoxray-worker.sock
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    init: true
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    labels:
+      traefik.enable: "false"
+volumes:
+  algoxray-private-results:
