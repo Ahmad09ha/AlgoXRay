@@ -145,9 +145,9 @@ class DomainRuntime:
             raise ValueError("Invalid repeated case count")
         for item in c["cases"]:self.validate_body(item)
         total=self.repeat.get("total")
-        if total:
-            of=total["of"]
-            if sum(x[of] if type(x[of]) is int else len(x[of]) for x in c["cases"])>total["max"]:
+        for item in (total if type(total) is list else [total] if total else []):
+            of=item["of"]
+            if sum(x[of] if type(x[of]) is int else len(x[of]) for x in c["cases"])>item["max"]:
                 raise ValueError("Repeated total exceeds its bound")
         if self.flow:flow_peak(self._manifest,c["cases"])
         return c

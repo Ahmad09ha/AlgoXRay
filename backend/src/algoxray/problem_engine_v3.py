@@ -507,7 +507,8 @@ def widen_integers(manifest,notes,evidence):
     """
     refs={r.get(k) for r in manifest.get("relations",[]) if type(r) is dict for k in ("left","right")}
     refs|={f.get(k) for f in manifest["fields"] for k in ("length_from","count_from","vertices_from","rows_from","cols_from","min_from","max_from","positive_steps_from")}
-    refs|={(manifest.get("repeat") or {}).get("total",{}).get("of")} if type((manifest.get("repeat") or {}).get("total")) is dict else set()
+    _total=(manifest.get("repeat") or {}).get("total")
+    refs|={x.get("of") for x in (_total if type(_total) is list else [_total]) if type(x) is dict}
     widened=set()
     for i,f in enumerate(manifest["fields"]):
         if (f.get("kind")=="int" and set(f)=={"name","kind","min","max"} and type(f["min"]) is int and type(f["max"]) is int
@@ -598,7 +599,7 @@ def structural_repair(manifest,intake,evidence,statement=""):
                 trial=uncapped({**m,"lines":lines})
                 from .v4_auto_cite import repeat_total
                 total_note=repeat_total(statement,trial)
-                if total_note:combo=combo+((None,total_note[0]),)
+                if total_note:combo=combo+((None,"; ".join(total_note)),)
                 try:validate_manifest(trial)
                 except (ValueError,TypeError,KeyError,OverflowError) as exc:
                     # Owner policy: a structure that only exceeds the worker is generated within it.
@@ -613,6 +614,9 @@ def structural_repair(manifest,intake,evidence,statement=""):
 
 SIZE_KEYS=("length_from","count_from","vertices_from","rows_from","cols_from")
 _SCALE=10**6
+
+DUPLICATE_GUIDANCE=("Your proposal is identical to an earlier one that failed for the reasons above. "
+    "Write a different contract that fixes each listed reason; do not repeat the earlier fields, bounds or quotes unchanged.")
 
 def scale_to_capacity(manifest):
     """The largest proportional cap of the size fields under which the manifest fits the worker.
@@ -1021,9 +1025,10 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             validate_intake(intake,statement)
     gap=explicit_unsupported(statement)
     if gap:raise CompileError("unsupported_structure",gap)
-    known=source_candidate(statement);seen=set();feedback=[];best=None;last=None;previous=None
+    known=source_candidate(statement);seen=set();feedback=[];best=None;last=None;previous=None;failed={}
     review_shape=obj({"output":schema()["properties"]["output"],"unresolved":schema()["properties"]["unresolved"]})
     for attempt in range(attempts):
+        identity=None
         try:
             if known:
                 word_semantics=[]
@@ -1078,14 +1083,23 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             if best is None or len(compiled["compiler"]["blockers"])<len(best["compiler"]["blockers"]):best=compiled
             if not compiled["compiler"]["blockers"]:break
             feedback=compiled["compiler"]["blockers"][:6]
+            failed[identity]=list(feedback)
             # DE-15: a note of the model that blocks is not an input guarantee
             # gap the compiler found; say what the unresolved list is for.
             if any(b in (ir.get("unresolved") or []) for b in compiled["compiler"]["blockers"]):
                 feedback.append(NOTE_GUIDANCE)
         except (ProviderError,CompileError,ValueError,TypeError,KeyError) as exc:
-            last=exc;code=getattr(exc,"code","provider_or_contract_error")
+            code=getattr(exc,"code","provider_or_contract_error")
             history.append({"stage":"compile","attempt":attempt+1,"status":"rejected","code":code,"reason":str(exc)[:220]})
+            if code=="duplicate_proposal":
+                # DE-26: the same contract again. Its first reason is the real one.
+                if last is None:last=exc
+                feedback=failed.get(identity,feedback)+[DUPLICATE_GUIDANCE]
+                previous=None
+                continue
+            last=exc
             feedback=[code+": "+str(exc)[:700]]
+            if identity is not None:failed[identity]=list(feedback)
             if "Element bounds require an earlier integer field" in str(exc):
                 feedback.append("Remove min_from/max_from from scalar fields; use relations. For n then k with k<=n: left=n,right=k,op=ge. List element bounds must use actual element limits from the source.")
             if "List must be non-increasing" in str(exc) or "non-decreasing" in str(exc):

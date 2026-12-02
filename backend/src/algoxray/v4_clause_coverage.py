@@ -343,8 +343,9 @@ def _number_atom(mf, value, start, end, names, aggregate, across, context=()):
         # A total over all cases is the repeat total (DE-16); within one body, a constraint.
         if across or mf.repeat:
             total = (mf.repeat or {}).get("total")
-            if type(total) is dict and total.get("max") == value and total.get("of") in mf.named(list(names) + list(context)):
-                return "repeat.total"
+            for item in (total if type(total) is list else [total]):
+                if type(item) is dict and item.get("max") == value and item.get("of") in mf.named(list(names) + list(context)):
+                    return "repeat.total"
             return None
         for predicate, spans in mf.constraints:
             if mf.covers(spans, start, end) and "sum" in json.dumps(predicate):
@@ -718,7 +719,7 @@ def note_blocks(note, coverage):
         q = norm(note.replace("*", "\u00b7")).strip(" .")
         # DE-19: a restated sentence may start with a capital ("The sum of n ..." inside "... that the sum of n ...").
         hits = [m for m in re.finditer(re.escape(q), flat, re.I)] if len(q) >= 20 else []
-        if hits and all(any(a <= m.start() + 1 and m.end() - 1 <= b for a, b in _merge(mapped)) for m in hits):
+        if hits and all(any(a <= m.start() + 1 and m.end() - 1 <= b for a, b in _merge(mapped, flat)) for m in hits):
             return False
         return True
     if _OUTPUT_TERMS.search(note):
@@ -736,11 +737,15 @@ def note_blocks(note, coverage):
     return False
 
 
-def _merge(spans):
-    """Adjacent or overlapping mapped clause spans as one interval."""
+_JOINED = re.compile(r"[\s,;]*(?:and|or)?[\s,;]*", re.I)
+
+
+def _merge(spans, flat=None):
+    """Adjacent or overlapping mapped clause spans as one interval. DE-26: two mapped
+    clauses joined only by punctuation and "and"/"or" are one span too."""
     out = []
     for a, b in sorted(spans):
-        if out and a <= out[-1][1] + 3:
+        if out and (a <= out[-1][1] + 3 or (flat is not None and _JOINED.fullmatch(flat[out[-1][1]:a]))):
             out[-1] = (out[-1][0], max(out[-1][1], b))
         else:
             out.append((a, b))

@@ -394,11 +394,12 @@ def repeat_total(statement, manifest):
             value = _value(m.group(2))
             if len(named) == 1 and type(value) is int and value >= 1 and not _ONE_CASE.search(text):
                 found.add((next(iter(named)), value))
-    if len(found) != 1:
-        return []
-    of, value = found.pop()
-    repeat["total"] = {"of": of, "max": value}
-    return ["repeat.total set: the sum of %s over all test cases is at most %d (source guarantee)" % (of, value)]
+    if not found or len({of for of, _ in found}) != len(found) or len(found) > 4:
+        return []  # nothing, or two different bounds for one field: leave it to review
+    order = [f for f in fields if any(of == f for of, _ in found)]
+    items = [{"of": of, "max": next(v for o, v in found if o == of)} for of in order]
+    repeat["total"] = items[0] if len(items) == 1 else items
+    return ["repeat.total set: the sum of %s over all test cases is at most %d (source guarantee)" % (x["of"], x["max"]) for x in items]
 
 
 def correct(statement, manifest):

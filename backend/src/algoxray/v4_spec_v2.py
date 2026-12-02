@@ -126,14 +126,19 @@ def validate_manifest(m):
         total=repeat.get("total")
         if total is not None:
             body={f["name"]:f for f in m["fields"]}
-            of=body.get(total.get("of")) if type(total) is dict else None
-            if (type(total) is not dict or set(total)!={"of","max"} or type(total["max"]) is not int or not 1<=total["max"]<=10**15
-                    or of is None or of["kind"] not in ("int","ints","word")):
+            # DE-26: several fields can each be bounded over all cases (sum of n, sum of q).
+            items=total if type(total) is list else [total]
+            if type(total) is list and (not 2<=len(total)<=4 or len({x.get("of") for x in total if type(x) is dict})!=len(total)):
                 raise ValueError("Invalid repeated total")
-            peak=(of["max"] if of["kind"] in ("int","word") else of["length"] if "length" in of
-                  else body.get(of.get("length_from"),{}).get("max",total["max"]+1))
-            if peak*repeat["max"]>total["max"]:
-                raise ValueError("Repeated total exceeds the generation budget: %d cases of up to %d over %d"%(repeat["max"],peak,total["max"]))
+            for item in items:
+                of=body.get(item.get("of")) if type(item) is dict else None
+                if (type(item) is not dict or set(item)!={"of","max"} or type(item["max"]) is not int or not 1<=item["max"]<=10**15
+                        or of is None or of["kind"] not in ("int","ints","word")):
+                    raise ValueError("Invalid repeated total")
+                peak=(of["max"] if of["kind"] in ("int","word") else of["length"] if "length" in of
+                      else body.get(of.get("length_from"),{}).get("max",item["max"]+1))
+                if peak*repeat["max"]>item["max"]:
+                    raise ValueError("Repeated total exceeds the generation budget: %d cases of up to %d over %d"%(repeat["max"],peak,item["max"]))
         # Unordered tokens can hide answers swapped between cases.
         if m["output"]=="unordered_tokens":
             raise ValueError("Repeated cases require order-preserving output policy")
