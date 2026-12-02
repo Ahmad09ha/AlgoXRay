@@ -190,14 +190,15 @@ class Session:
     def remaining(self):
         return self.limits.wall_seconds - (time.monotonic() - self.started)
 
-    def execute(self, source, stdin, trace_limit=0):
+    def execute(self, source, stdin, trace_limit=0, seconds=None):
         self.check(worker=True)
         started = time.monotonic()
         row = {"source_sha256": sha(source), "input_sha256": sha(stdin)}
         self.calls.append(row)
         try:
             result = self.run(source, stdin, trace_limit=0, mode="benchmark_uninstrumented",
-                              seconds=self.limits.worker_seconds, image=self.image, cancel=self.cancel)
+                              seconds=self.limits.worker_seconds if seconds is None else seconds,
+                              image=self.image, cancel=self.cancel)
             row.update(status=result.get("status"), image_id=result.get("image_id"),
                        cleanup_confirmed=result.get("cleanup_confirmed"),
                        output_sha256=sha(result["stdout"]) if isinstance(result.get("stdout"), str) else None)
@@ -470,6 +471,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                  if native else copy.deepcopy(knowledge_context if knowledge_context is not None else knowledge_context_for(package)))
     matrix_stop = "not_requested"
     matrix_extra_calls = 0
+    context_info = {"status": "not_run"}
     phase = "oracle_and_boundaries"
     if resume is not None:
         _validate_artifact_core(package, resume, session.image, allow_partial=True,native=native)
@@ -539,6 +541,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                         "resolved_pairs": selection["resolved_pairs"], "possible_pairs": selection["possible_pairs"],
                         "known_mutants_preserved": selection["covered_confirmed_mutants"],
                         "knowledge_records": len(knowledge["reviewed_observations"]),
+                        "context_selection": context_info,
                         "reference_performance": _reference_performance(rows),
                         "publication": "not_evaluated"},
         }
@@ -632,6 +635,62 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                 probe(row, mutant)
         save_checkpoint()
         return "accepted"
+
+    def context_selection():
+        """DE-21: statement answers, dense values and reference steps choose a few more inputs.
+        One isolated batch observation ranks candidates; every pick still passes add()."""
+        nonlocal context_info
+        from . import v4_context_tests as ctx
+        if native:
+            context_info = {"status": "not_applicable"}
+            return
+        reserve = 1 if (provider is not None or policy == "fixed") else 0
+        slots = min(ctx.CONTEXT_PICKS, limits.cases - len(rows) - reserve)
+        if slots <= 0:
+            context_info = {"status": "no_case_slots"}
+            return
+        per_case = 2 * (1 + int("reference_alt" in package)) + sum(m["status"] == "UNRESOLVED" for m in candidates)
+        if limits.worker_calls - len(session.calls) < 1 + per_case:
+            context_info = {"status": "no_worker_capacity"}
+            return
+        literals = ctx.statement_literals(manifest.get("statement", "") if isinstance(manifest, dict) else "")
+        known = [r["stdin"] for r in sorted(rows, key=lambda r: len(r["stdin"]))
+                 if len(r["stdin"].encode("utf-8")) <= ctx.MAX_CANDIDATE_BYTES]
+        offered = [c for c in ctx.candidate_cases(manifest, ctx.candidate_seed(seed)) if sha(c["stdin"]) not in seen]
+        batch, size = [], 0
+        for text in known + [c["stdin"] for c in offered]:
+            if size + len(text.encode("utf-8")) > ctx.MAX_BATCH_BYTES:
+                break
+            batch.append(text)
+            size += len(text.encode("utf-8"))
+        if not offered or not batch:
+            context_info = {"status": "no_candidates", "statement_answers": literals}
+            return
+        try:
+            result = session.execute(ctx.PROBE_SOURCE, ctx.probe_request(reference, batch, ctx.PROBE_SECONDS),
+                                     seconds=ctx.PROBE_SECONDS)
+        except StopPreparation as exc:
+            if str(exc) in ("cancelled", "wall_budget"):
+                raise
+            context_info = {"status": "probe_unavailable", "detail": str(exc), "statement_answers": literals}
+            return
+        observed = ctx.read_probe(result, len(batch))
+        if observed is None:
+            context_info = {"status": "probe_unavailable", "detail": str(result.get("status")), "statement_answers": literals}
+            return
+        by_text = dict(zip(batch, observed))
+        baseline = [by_text[text] for text in known if text in by_text]
+        pool = [{**c, "probe": by_text[c["stdin"]]} for c in offered if c["stdin"] in by_text]
+        picks, report = ctx.choose(reference, literals, baseline, pool, slots)
+        added = []
+        for pick in picks:
+            outcome = add(pick["case"], "reference_derived", "varied", "context_" + pick["reason"], seed)
+            added.append({"reason": pick["reason"], "kind": pick["kind"], "new_steps": pick["new_steps"],
+                          "input_sha256": sha(pick["stdin"]), "outcome": outcome})
+        context_info = {"status": "completed", "probed_inputs": len(observed), "candidates": len(offered),
+                        "baseline_probed": len(baseline), **report, "picks": added,
+                        "scope": "Selection only: each pick is judged by the reviewed oracle like any other test."}
+        save_checkpoint()
 
     matrix_attempted=set()
     def complete_matrix():
@@ -746,6 +805,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                 if len(added)>=max_new:break
             return added
         phase="quality_refinement"
+        context_selection()
         # Preserve existing line-wise relation warmup; aggregate cases get
         # a bounded set of different hypotheses, not an unbounded scan.
         if not native and "repeat" in manifest:

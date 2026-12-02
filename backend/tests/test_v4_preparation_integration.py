@@ -478,7 +478,10 @@ def test_research_policies_keep_oracle_and_core_scope(package, monkeypatch):
     assert blind["status"] == "completed"
     assert all(d["new_kills"] == 0 for d in blind["decisions"])
     assert blind["observations"]
-    assert all(o["source_sha256"] in {sha(package["reference"]), *(m["id"] for m in blind["mutants"])}
+    # Workers run the reference, its mutants, or the fixed DE-21 context probe
+    # (a constant program that receives the reference as data).
+    from algoxray.v4_context_tests import PROBE_SOURCE
+    assert all(o["source_sha256"] in {sha(package["reference"]), sha(PROBE_SOURCE), *(m["id"] for m in blind["mutants"])}
                for o in blind["workers"])
     start = len(calls)
     result = analyze_package(package, "independent-correct", generator="catalog", prepared=blind,

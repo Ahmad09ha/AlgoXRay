@@ -541,7 +541,8 @@ def run_case(pid, out, cache, image, stop_after):
         step("grammar_validated")
         if stop_after == "authoring":
             r["status"] = "authoring_passed"; return r
-        limits = PreparationLimits(wall_seconds=200, worker_calls=40, cases=10, mutants=2, model_steps=2, matrix_calls=30)
+        # DE-21: four more case slots (and their worker calls) for context-selected inputs.
+        limits = PreparationLimits(wall_seconds=200, worker_calls=60, cases=14, mutants=2, model_steps=2, matrix_calls=30)
         step("preparing")
         a = prepare(pkg, limits=limits, image=image, provider=model)
         validate_artifact(pkg, a, image, allow_partial=True)
@@ -552,7 +553,14 @@ def run_case(pid, out, cache, image, stop_after):
         r["preparation"] = {"status": a["status"], "stop": a["stop_reason"], "tests": len(a["tests"]), "levels": q["coverage_levels"],
                             "invalid": q["invalid"], "duplicates": q["duplicate"], "model_successes": q["model_successes"],
                             "model_errors": q["model_errors"], "mutants": q["confirmed_wrong_answer_mutants"],
-                            "matrix_resolved": q["resolved_pairs"], "matrix_possible": q["possible_pairs"]}
+                            "matrix_resolved": q["resolved_pairs"], "matrix_possible": q["possible_pairs"],
+                            "context": {k: v for k, v in q.get("context_selection", {}).items()
+                                        if k in ("status", "statement_answers", "answers_reached_before", "answers_reached",
+                                                 "answers_unreached", "steps_before", "steps_after", "picks", "detail")}
+                                       | ({"both_ways_before": q["context_selection"]["branches_before"]["both_ways"],
+                                           "both_ways_after": q["context_selection"]["branches"]["both_ways"],
+                                           "decisions": q["context_selection"]["branches"]["decisions"]}
+                                          if "branches" in q.get("context_selection", {}) else {})}
         step("prepared")
         if a["status"] != "completed":
             r.update(status="preparation_incomplete", error=a["stop_reason"]); return r
