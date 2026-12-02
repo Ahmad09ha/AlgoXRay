@@ -12,7 +12,9 @@
   <link rel="stylesheet" href="/static/v4-code-story.css?rev=4">
   <script src="/static/v4-catalog-performance.js" defer></script>
   <script src="/static/v4-code-story.js?rev=2" defer></script>
-  <script src="/static/v4-catalog.js?rev=13" defer></script>
+  <link rel="stylesheet" href="/static/v4-student-ux.css?rev=1">
+  <script src="/static/v4-student-ux.js?rev=1" defer></script>
+  <script src="/static/v4-catalog.js?rev=14" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -69,7 +71,9 @@
                     placeholder="# Paste your Python solution here"></textarea>
         </div>
       </div>
-      <div class="catalog-model">
+      <details class="catalog-settings">
+        <summary>إعدادات التلميحات (اختياري)</summary>
+        <div class="catalog-model">
         <label for="hint-model">موديل التلميحات</label>
         <select id="hint-model" dir="auto" aria-describedby="hint-model-help">
           <option value="qwen2.5-coder:7b">Qwen Coder 7B (محلي)</option>
@@ -83,6 +87,7 @@
         <small id="hint-model-help">بعد ظهور نتيجة الاختبار، يساعد الموديل بشرح التتبّع والتلميحات.</small>
         <label id="hint-cloud-label" hidden><input id="hint-cloud-consent" type="checkbox"> أوافق على إرسال نص المسألة ومقتطفات الكود والأدلة اللازمة للمزود المختار.</label>
       </div>
+      </details>
       <details id="specific-input">
         <summary>تتبّع مدخل محدد</summary>
         <label for="manual-input">المدخل بصيغة المسألة</label>

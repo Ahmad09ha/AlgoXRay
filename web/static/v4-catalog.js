@@ -253,6 +253,7 @@ function render(data, mode) {
   by("candidate").value = data.student_source || "";
   by("results").hidden = false;
   selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large) ? "trace" : "judgment");
+  window.StudentUX?.summary(data, witness);
 }
 
 function showEvent() {

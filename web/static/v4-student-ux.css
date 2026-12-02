@@ -1,0 +1,38 @@
+/* DE-22: steps, result summary and trace jump bar for students. */
+.ux-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 0; padding: 0; }
+.ux-steps li { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--workspace-line); border-radius: 10px; background: var(--workspace-surface); }
+.ux-step-number { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--workspace-line); color: var(--workspace-ink); }
+.ux-step-body { display: grid; gap: 2px; min-width: 0; }
+.ux-step-body small { color: var(--workspace-muted); }
+.ux-steps li[data-state="current"] { border-color: var(--workspace-accent); box-shadow: 0 0 0 2px var(--workspace-accent-tint); }
+.ux-steps li[data-state="current"] .ux-step-number { background: var(--workspace-accent); color: #fff; }
+.ux-steps li[data-state="done"] .ux-step-number { background: var(--workspace-accent-tint); color: var(--workspace-accent-strong); }
+.ux-steps li[data-state="done"] .ux-step-number::after { content: "✓"; }
+.ux-steps li[data-state="done"] .ux-step-number { font-size: 0; }
+.ux-steps li[data-state="done"] .ux-step-number::after { font-size: 15px; }
+
+.ux-summary { border: 1px solid var(--workspace-line); border-inline-start: 5px solid var(--workspace-muted); border-radius: 10px; padding: 14px 16px; margin: 4px 0 14px; background: var(--workspace-surface); }
+.ux-summary[data-tone="warning"] { border-inline-start-color: var(--workspace-warning); background: var(--workspace-warning-tint); }
+.ux-summary[data-tone="positive"] { border-inline-start-color: var(--workspace-accent); background: var(--workspace-accent-tint); }
+.ux-summary-title { margin: 0 0 4px; font-size: 1.2rem; }
+.ux-summary-detail { margin: 0 0 10px; color: var(--workspace-muted); }
+.ux-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.ux-summary-box { background: var(--workspace-surface); border: 1px solid var(--workspace-line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.ux-summary-box[data-tone="actual"] { border-color: var(--workspace-warning); }
+.ux-summary-box[data-tone="expected"] { border-color: var(--workspace-accent); }
+.ux-summary-label { display: block; font-size: .85rem; color: var(--workspace-muted); margin-bottom: 4px; }
+.ux-summary-box pre { margin: 0; font-family: var(--workspace-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; }
+.ux-summary-next { margin: 0 0 10px; }
+.ux-summary-actions, .ux-jump { display: flex; flex-wrap: wrap; gap: 8px; }
+.ux-jump { position: sticky; top: 0; z-index: 2; background: var(--workspace-bg); padding: 8px 0; margin-bottom: 8px; border-bottom: 1px solid var(--workspace-line); }
+.ux-jump button { font-size: .9rem; padding: 4px 10px; }
+
+.catalog-settings { margin: 8px 0; }
+.catalog-settings > summary { cursor: pointer; color: var(--workspace-muted); }
+.catalog-settings[open] > summary { margin-bottom: 8px; }
+
+@media (max-width: 740px) {
+  .ux-steps { grid-template-columns: minmax(0, 1fr); }
+  .ux-summary-grid { grid-template-columns: minmax(0, 1fr); }
+  .ux-summary-actions button { flex: 1 1 100%; }
+}
