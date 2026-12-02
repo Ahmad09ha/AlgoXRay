@@ -221,8 +221,16 @@ def evidence(data):
                            hint(3,"راجع حدود الحلقة "+short(row.get("range_source"))+"، وهل المطلوب معالجة الفهارس غير المرصودة؟",event=e,authority="candidate")])
             return result,events
     ranked=loc.get("ranked",[])
-    e=next((by_id[x] for row in ranked for x in row.get("event_ids",[]) if x in by_id),None)
-    if e is None and events:e=events[-1]
+    # DE-27: a print line only shows a value; point at the line that computed it.
+    outputs=learning_repair.output_lines(source)
+    pure={line for line,only in outputs.items() if only}
+    e=next((by_id[x] for row in ranked for x in row.get("event_ids",[]) if x in by_id and by_id[x]["line"] not in pure),None)
+    if e is None and events:
+        e=events[-1]
+        if e["line"] in pure:
+            origin=learning_repair.value_source(source,events,e["line"])
+            e=next((x for x in reversed(events) if x["line"]==origin),None) if origin else None
+            if e is None:e=next((x for x in reversed(events) if x["line"] not in outputs),None)
     if e:
         vals=[f"{k} = {short(v,55)}" for k,v in e["locals"].items() if type(v) in (int,str,bool,list)][:4]
         lines=source.splitlines()
@@ -241,6 +249,8 @@ def candidate_pool(source, observations, state=None, events=()):
                     any(isinstance(t,ast.Name) and t.id in updated for t in n.targets)}
         items=[m for m in items if m["family"]!="initialization" and
                not (m["family"]=="literal" and m["line"] in init_lines)]
+        pure={line for line,only in learning_repair.output_lines(source).items() if only}
+        items=[m for m in items if m["line"] not in pure]
         if state is not None:items=[state]+[m for m in items if m["id"]!=state["id"]]
         return {f"edit{i+1}":m for i,m in enumerate(items[:12])}
     except (ValueError,SyntaxError,RecursionError,TypeError):return {}
@@ -288,6 +298,8 @@ def validate_plan(proposal, context, source, schema):
     by_id={e["event_id"]:e for e in events}
     if any(i not in by_id for i in h["event_ids"]) or not any(by_id[i]["line"]==h["line"] for i in h["event_ids"]):
         raise ValueError("Unknown or mismatched hypothesis anchors")
+    if learning_repair.output_lines(source).get(h["line"]):
+        raise ValueError("Line %d only prints a value; anchor the hypothesis at the line that computes it"%h["line"])
     facts=check_facts(proposal,events)
     if not all(f["status"]=="matches_recorded_snapshot" for f in facts) or not any(f["event_id"] in h["event_ids"] for f in facts):
         raise ValueError("Fact conflicts with recorded snapshot or is not anchored")

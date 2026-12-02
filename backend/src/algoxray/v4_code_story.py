@@ -183,7 +183,10 @@ def code_story(source, events):
                 del loop_iter[key]
         item = {"event_id": e.get("event_id"), "line": line, "function": e.get("function"),
                 "frame_id": frame, "changes": changes[:8], "path": active}
-        if nxt is not None and events[nxt].get("kind") == "return" and "return_value" in events[nxt]:
+        # DE-27: only a function returns a value; the main program just ends (its "return None"
+        # on the last line, often a print, reads as a fault there).
+        if (nxt is not None and events[nxt].get("kind") == "return" and "return_value" in events[nxt]
+                and e.get("function") != "<module>"):
             item["returns"] = show(events[nxt]["return_value"])
         steps.append(item)
     calls = {}

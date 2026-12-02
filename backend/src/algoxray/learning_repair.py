@@ -101,6 +101,91 @@ def _sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_OUTPUT_METHODS = ("write", "writelines")
+_FORMAT_CALLS = ("str", "repr", "format", "join", "map", "list", "tuple", "int", "float")
+
+
+def _is_output(stmt):
+    """A statement that only writes output: print(...) or sys.stdout.write(...)."""
+    if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+        return False
+    func = stmt.value.func
+    return (isinstance(func, ast.Name) and func.id == "print") or (isinstance(func, ast.Attribute) and func.attr in _OUTPUT_METHODS)
+
+
+def output_lines(source):
+    """DE-27: {line: pure} for one-line output statements. A pure one computes nothing
+    itself (it prints names, constants, formatting or a call result), so a wrong value
+    there was computed on another line."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, TypeError):
+        return {}
+    own = {f.name for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    out = {}
+    for stmt in ast.walk(tree):
+        if _is_output(stmt) and getattr(stmt, "end_lineno", stmt.lineno) == stmt.lineno:
+            computes = any(isinstance(n, (ast.BinOp, ast.Compare, ast.BoolOp, ast.IfExp, ast.UnaryOp)) for n in ast.walk(stmt))
+            # A call computes unless it only formats (str, join, map ...) or is the program's own
+            # function (its value is computed inside it): print(len(a)) computes, print(ans) does not.
+            for n in ast.walk(stmt):
+                if isinstance(n, ast.Call) and n is not stmt.value:
+                    name = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else None
+                    computes = computes or not (name in _FORMAT_CALLS or name in own)
+            out[stmt.lineno] = not computes
+    return out
+
+
+def value_source(source, events, line):
+    """DE-27: the line that last gave a value printed on `line`: an assignment of a printed
+    name, or a return of a function the print calls. The executed one closest before the
+    print wins. None when nothing in the program gives that value."""
+    import builtins
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, TypeError):
+        return None
+    stmt = next((s for s in ast.walk(tree) if _is_output(s) and s.lineno == line), None)
+    if stmt is None:
+        return None
+    funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    called = {n.func.id for n in ast.walk(stmt) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in funcs}
+    names = {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)} - set(funcs) - set(dir(builtins))
+    lines = set()
+    for s in ast.walk(tree):
+        if isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor)):
+            targets = s.targets if isinstance(s, ast.Assign) else [s.target]
+            if any(isinstance(n, ast.Name) and n.id in names for t in targets for n in ast.walk(t)):
+                lines.add(s.lineno)
+    for name in called:
+        lines |= {r.lineno for r in ast.walk(funcs[name]) if isinstance(r, ast.Return) and r.value is not None}
+    lines.discard(line)
+    if not lines:
+        return None
+    executed = [e.get("line") for e in events or () if type(e) is dict]
+    last_print = max((i for i, x in enumerate(executed) if x == line), default=len(executed))
+    for x in reversed(executed[:last_print]):
+        if x in lines:
+            return x
+    before = [x for x in lines if x < line]
+    return max(before) if before else None
+
+
+def _compensates(candidate, outputs):
+    """An edit of a line that only prints (print(x) -> print(x + 1)) changes the shown value,
+    not how it was computed. Swapping the printed variable is a real edit of that line."""
+    return bool(outputs.get(candidate.get("line"))) and candidate.get("family") != "name_swap"
+
+
+def _value_located(source, events, compensating):
+    printed = compensating[0]["line"]
+    line = value_source(source, events, printed)
+    if line is None:
+        return None
+    return {"line": line, "family": "value_source", "printed_line": printed, "support": len(compensating),
+            "of": len(compensating), "witness_fixes": len(compensating), "compensation": compensating[0]["change"]}
+
+
 def _in_parent(nodes, parents, node, replacement, family, label, out):
     parent = parents.get(id(node))
     if parent is None:
@@ -432,12 +517,17 @@ def search(data, events, probe, screen, verify=VERIFY, extra_cases=()):
     report.update(screened=observed["screened"], screen_calls=observed["calls"],
                   screen_passed=len(observed["passed"]), witness_passed=len(observed.get("witness", ())))
     passing = [candidates[i] for i in sorted(set(observed["passed"]))]
+    # DE-27: an edit of a line that only prints is tried after every edit of a line that
+    # computes. It stays a valid fix when nothing else passes every known case (a 1-based
+    # answer printed 0-based), but it is never preferred over the computation.
+    source = data.get("student_source", "")
+    outputs = output_lines(source)
     # Several different edits on one line that all pass is stronger evidence than one
     # edit elsewhere: try the best-supported line first (rank order within a line).
     support = {}
     for c in passing:
         support[c["line"]] = support.get(c["line"], 0) + 1
-    passing.sort(key=lambda c: -support[c["line"]])
+    passing.sort(key=lambda c: (_compensates(c, outputs), -support[c["line"]]))
     for candidate in passing[:verify]:
         outcome = probe(candidate)
         report["verified"].append({"line": candidate["line"], "change": candidate["change"],
@@ -452,6 +542,14 @@ def search(data, events, probe, screen, verify=VERIFY, extra_cases=()):
     # localise the fault: report the line most of the best-ranked ones touch.
     # This is a located line (authority "candidate"), never a verified fix.
     partial = [candidates[i] for i in sorted(set(observed.get("witness", ())) - set(observed["passed"]))]
+    # A print tweak that fixes the failing input alone proves nothing (any one wrong answer
+    # can be printed right): it points at the line that computed the value instead.
+    shown = [c for c in partial if _compensates(c, outputs)]
+    partial = [c for c in partial if not _compensates(c, outputs)]
+    if shown and not partial:
+        located = _value_located(source, events, shown[:LOCATE])
+        if located is not None:
+            report["located"] = located
     if partial:
         top = partial[:LOCATE]
         lines = {}
@@ -486,13 +584,16 @@ EXPLAIN = {
     "wrap_abs": "راجع الإشارة هنا: هل المطلوب الفرق المطلق؟",
     "call_swap": "الدالة المستعملة هنا قريبة من المطلوبة لكنها ليست هي (مثل bisect_left وbisect_right).",
     "name_swap": "المتغير المستعمل في هذا السطر ليس المتغير المقصود.",
+    "value_source": "القيمة تُحسب هنا بشكل خاطئ قبل أن تصل إلى الطباعة.",
 }
+COMPENSATION = {"expression_plus_one": "زيادة 1", "expression_minus_one": "إنقاص 1", "expression_times_two": "الضرب في 2",
+                "expression_half": "القسمة على 2", "expression_squared": "التربيع"}
 CATEGORY = {"comparison": "boundary", "comparison_any": "condition", "loop_bound": "loop", "index": "index",
             "offset": "index", "literal": "calculation", "literal_set": "calculation", "arithmetic": "calculation",
             "arithmetic_any": "calculation", "aggregation": "calculation", "aggregation_omission": "calculation",
             "boolean": "condition", "condition": "condition", "not_toggle": "condition",
             "membership_position": "condition", "delete_statement": "state", "insert_operation": "calculation",
-            "swap_operands": "calculation", "wrap_abs": "calculation", "call_swap": "algorithm", "name_swap": "state"}
+            "swap_operands": "calculation", "wrap_abs": "calculation", "call_swap": "algorithm", "name_swap": "state", "value_source": "calculation"}
 
 
 def repair_hints(data, observations, events, fix, report, hint, short):
@@ -528,6 +629,13 @@ def located_hint(data, events, located, hint, short):
     line = located["line"]
     anchor = next((e for e in events if e.get("line") == line), None)
     code = lines[line - 1].strip() if 1 <= line <= len(lines) else ""
+    if located.get("family") == "value_source":
+        printed = located.get("printed_line")
+        change = COMPENSATION.get(located.get("compensation"), "تعديل صغير")
+        return hint(3, "راجع السطر " + str(line) + ": " + short(code, 120) + " — هنا تُحسب القيمة التي يطبعها السطر "
+                    + str(printed) + ". سطر الطباعة نفسه لا يغيّر أي قيمة، لكن تعديل القيمة المطبوعة (" + change
+                    + ") يصلح مدخل الفشل: إذن القيمة خاطئة قبل أن تصل إلى الطباعة. تتبّع كيف تتغير من هذا السطر حتى الطباعة.",
+                    event=anchor, line=line, authority="candidate")
     return hint(3, "راجع السطر " + str(line) + ": " + short(code, 120) + " — تعديلات صغيرة على هذا السطر تصلح مدخل الفشل، "
                 "لكن لا يوجد تعديل واحد صغير يصلح كل الاختبارات المحفوظة: المشكلة غالباً هنا، والإصلاح قد يحتاج أكثر من تغيير. "
                 + EXPLAIN.get(located["family"], ""), event=anchor, line=line, authority="candidate")
