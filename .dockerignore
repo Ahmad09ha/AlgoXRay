@@ -11,8 +11,6 @@
 .env.*
 *.log
 results/**
-!results/core-release/
-!results/core-release/summary.json
 docs/**
 !docs/poster.html
 benchmarks

@@ -1,4 +1,4 @@
-"""DE-24: one home page with a student door and a teacher door; the legacy page moves to /classic."""
+"""DE-24: one home page with a student door and a teacher door; the classic page is retired (release/final)."""
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
@@ -30,13 +30,15 @@ def client():
     return TestClient(app)
 
 
-def test_home_has_two_doors_and_classic_moved(client):
+def test_home_has_two_doors_and_no_retired_links(client):
     home = client.get("/")
     assert home.status_code == 200 and 'id="door-student"' in home.text and 'id="door-teacher"' in home.text
     found = links(home.text)
-    assert "/v4/catalog" in found and "/v4/teacher" in found and "/classic" in found
-    classic = client.get("/classic")
-    assert classic.status_code == 200 and classic.text == (WEB / "index.html").read_text(encoding="utf-8")
+    assert "/v4/catalog" in found and "/v4/teacher" in found and "/classic" not in found and "/docs" not in found
+    assert client.get("/classic").status_code == 404 and client.get("/docs").status_code == 404
+    for href in found:
+        if href and href.startswith("/") and not href.startswith("/static"):
+            assert client.get(href).status_code == 200, href
 
 
 def test_teacher_door_never_dead_ends(client):
@@ -94,9 +96,8 @@ def test_home_layout_fits_the_screen(width):
             browser.close()
 
 
-def test_advanced_page_keeps_home_and_classic_links_distinct():
+def test_advanced_page_links_home_student_and_teacher_only():
     page = (WEB / "v4.html").read_text(encoding="utf-8")
     script = (WEB / "static" / "v4-guided.js").read_text(encoding="utf-8")
-    assert 'id="home-link" href="/"' in page and 'href="/classic"' in page and 'id="teacher-link"' in page
-    # the guided layout renames the classic link only, never the home link
-    assert 'by("home-link")' in script and "querySelector('a[href=\"/classic\"]')" in script
+    assert 'id="home-link" href="/"' in page and 'id="teacher-link"' in page and 'href="/classic"' not in page
+    assert 'by("home-link")' in script and "/classic" not in script

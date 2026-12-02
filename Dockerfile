@@ -5,10 +5,8 @@ COPY requirements.lock.txt ./
 COPY backend/ backend/
 RUN pip install -c requirements.lock.txt -e ./backend && groupadd --gid 10001 app && useradd --uid 10001 --gid 10001 --no-create-home app
 COPY fixtures/ fixtures/
-COPY contracts/ contracts/
 COPY web/ web/
 COPY docs/poster.html docs/poster.html
-COPY results/core-release/summary.json results/core-release/summary.json
 RUN mkdir -p results/runs && chown -R app:app results && chmod -R a+rX /app
 USER app
 EXPOSE 8000
