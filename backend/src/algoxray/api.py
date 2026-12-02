@@ -11,7 +11,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -233,6 +233,12 @@ def evidence_contract():
 
 @app.get("/")
 def index():
+    """DE-24: home page with two doors (student, teacher)."""
+    return FileResponse(WEB / "home.html")
+
+
+@app.get("/classic", include_in_schema=False)
+def classic():
     return FileResponse(WEB / "index.html")
 
 
@@ -260,6 +266,14 @@ app.include_router(router_for_problem_engine(require_loopback,custom_code_token)
 @app.get("/v4",include_in_schema=False)
 def v4_page():
     return FileResponse(WEB / "v4.html")
+
+@app.get("/v4/teacher", include_in_schema=False)
+def v4_teacher_page():
+    """DE-24: the teacher door. Until the guided page exists, the operator page."""
+    page = WEB / "v4-teacher.html"
+    if page.is_file():
+        return FileResponse(page)
+    return RedirectResponse("/v4", status_code=307)
 
 @app.get("/v4/catalog", include_in_schema=False)
 def v4_catalog_page(request: Request):

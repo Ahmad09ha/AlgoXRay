@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AlgoXRay — شاهد كيف يعمل حلّك</title>
+  <link rel="stylesheet" href="/static/v4-workspace-theme.css">
+  <link rel="stylesheet" href="/static/v4-home.css?rev=1">
+</head>
+<body class="home-page">
+<header class="home-header">
+  <div class="home-header-inner">
+    <a class="home-brand" href="/" aria-label="AlgoXRay، الصفحة الرئيسية"><i aria-hidden="true"></i><bdi>AlgoXRay</bdi></a>
+    <nav aria-label="الأقسام">
+      <a href="/" aria-current="page">الرئيسية</a>
+      <a href="/v4/catalog">للطالب</a>
+      <a href="/v4/teacher" data-door-link="teacher">للأستاذ</a>
+    </nav>
+  </div>
+</header>
+
+<main class="home">
+  <section class="home-hero" aria-labelledby="home-title">
+    <h1 id="home-title">شاهد كيف يعمل حلّك، سطراً بسطر</h1>
+    <p>AlgoXRay يشغّل حلّك على مسائل البرمجة التنافسية، يجد الحالة التي يفشل فيها، ويريك ما حدث داخل البرنامج بالرسوم، ثم يعطيك تلميحاً متدرّجاً بدل الحل الجاهز.</p>
+  </section>
+
+  <section class="home-doors" aria-label="اختر طريقك">
+    <article class="home-door" id="door-student">
+      <span class="home-door-icon" aria-hidden="true">✎</span>
+      <h2>أنا طالب</h2>
+      <p>اختر مسألة، اكتب حلّك بلغة Python، وشاهد تنفيذه خطوة بخطوة.</p>
+      <ol class="home-steps">
+        <li><b>اختر مسألة</b> من القائمة أو ابحث باسمها أو رقمها.</li>
+        <li><b>اكتب حلّك وشغّله</b> على الأمثلة أو على اختبارات المسألة.</li>
+        <li><b>افهم النتيجة</b>: أين فشل، ماذا حدث في كل سطر، وتلميح يقودك إلى السطر المسؤول.</li>
+      </ol>
+      <a class="home-door-action" href="/v4/catalog">ابدأ حلّ مسألة</a>
+    </article>
+
+    <article class="home-door" id="door-teacher">
+      <span class="home-door-icon" aria-hidden="true">⊕</span>
+      <h2>أنا أستاذ</h2>
+      <p>أضف مسألة من Codeforces وجهّزها لطلابك، مع اختبارات يولّدها النظام وتراجعها أنت.</p>
+      <ol class="home-steps">
+        <li><b>الصق رابط المسألة</b> ليقرأ النظام نصّها وأمثلتها.</li>
+        <li><b>راجع ما فهمه النظام</b>: شكل المدخلات والقيود والحل المرجعي.</li>
+        <li><b>ولّد الاختبارات وانشر</b>، فتظهر المسألة في قائمة الطلاب.</li>
+      </ol>
+      <a class="home-door-action" href="/v4/teacher" data-door-link="teacher">أضف مسألة</a>
+    </article>
+  </section>
+
+  <section class="home-trust" aria-labelledby="trust-title">
+    <h2 id="trust-title">ما الذي يمكنك الاعتماد عليه</h2>
+    <ul>
+      <li><b>النتيجة من التشغيل الفعلي</b>: الحكم على الحل يأتي من تشغيله في بيئة معزولة ومقارنته بحل مرجعي راجعه الأستاذ.</li>
+      <li><b>التلميح يقول درجة ثقته</b>: «تعديل متحقَّق منه» يعني أن التعديل جُرّب فعلاً ونجح؛ «مرشّح» يعني أن المشكلة على الأرجح في هذا السطر دون ادعاء إصلاح.</li>
+      <li><b>نجاح الاختبارات لا يثبت الصحة دائماً</b>: النظام يبحث عن حالة فاشلة، وعدم إيجادها لا يعني أنها غير موجودة.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="home-footer">
+  <a href="/classic">النسخة الكلاسيكية</a>
+  <a href="/v4">واجهة المشغّل المتقدمة</a>
+  <a href="/docs">التوثيق</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,85 @@
+/* DE-24: guided teacher page. Builds on v4-home.css. */
+.teacher { max-width: 900px; margin: 0 auto; padding: 1.6rem 1.2rem 3rem; }
+.teacher-intro h1 { margin: 0 0 .3rem; color: var(--workspace-accent-strong); font-size: 1.7rem; }
+.teacher-intro p { margin: 0 0 1.2rem; color: var(--workspace-muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.teacher-steps { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+.teacher-steps li {
+  display: flex; align-items: center; gap: .45rem; padding: .55rem .7rem; border-radius: .7rem;
+  background: var(--workspace-surface); border: 1px solid var(--workspace-line); color: var(--workspace-muted); font-size: .95rem;
+}
+.teacher-steps span {
+  width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--workspace-line); color: var(--workspace-ink); font-weight: 700; font-size: .85rem;
+}
+.teacher-steps li[data-state="current"] { border-color: var(--workspace-accent); color: var(--workspace-accent-strong); font-weight: 600; }
+.teacher-steps li[data-state="current"] span { background: var(--workspace-accent); color: #fff; }
+.teacher-steps li[data-state="done"] span { background: var(--workspace-accent-tint); color: var(--workspace-accent-strong); }
+
+.teacher-status { margin: 0 0 1rem; padding: .7rem 1rem; border-radius: .7rem; background: var(--workspace-surface); border: 1px solid var(--workspace-line); }
+.teacher-status[data-tone="warning"] { background: var(--workspace-warning-tint); border-color: #f0c9b6; color: var(--workspace-warning); }
+.teacher-status[data-tone="positive"] { background: var(--workspace-accent-tint); border-color: #bfe0d1; color: var(--workspace-accent-strong); }
+
+.teacher-card { background: var(--workspace-surface); border: 1px solid var(--workspace-line); border-radius: 1rem; padding: 1.3rem 1.4rem; }
+.teacher-card h2 { margin: 0 0 .3rem; font-size: 1.3rem; }
+.teacher-card h2:focus { outline: none; }
+.teacher-card h3 { margin: 1.2rem 0 .4rem; font-size: 1.05rem; }
+.teacher-help { color: var(--workspace-muted); margin: .2rem 0 .8rem; }
+.teacher-warn { color: var(--workspace-warning); }
+.teacher-warn-box { margin-top: .8rem; padding: .7rem 1rem; border-radius: .7rem; background: var(--workspace-warning-tint); color: var(--workspace-warning); }
+.teacher-warn-box ul { margin: .3rem 0; }
+
+.teacher-card label { display: block; font-weight: 600; margin: .6rem 0 .25rem; }
+.teacher-card input[type="url"], .teacher-card input:not([type]), .teacher-card textarea, .teacher-card select {
+  width: 100%; font: inherit; padding: .55rem .7rem; border: 1px solid var(--workspace-line); border-radius: .55rem; background: #fff; color: var(--workspace-ink);
+}
+.teacher-card label > input, .teacher-card label > textarea { margin-top: .25rem; font-weight: 400; }
+.teacher-code { font-family: var(--workspace-mono); font-size: .9rem; }
+.teacher-row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.teacher-row input, .teacher-row select { flex: 1 1 18rem; }
+.teacher-row label { margin: 0; }
+.teacher-check { display: flex !important; gap: .5rem; align-items: flex-start; font-weight: 400 !important; }
+.teacher-check input { margin-top: .35rem; }
+.teacher-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+
+.teacher-card button, .teacher-primary-link {
+  font: inherit; padding: .55rem 1.1rem; border-radius: .55rem; border: 1px solid var(--workspace-line);
+  background: var(--workspace-surface); color: var(--workspace-ink); cursor: pointer;
+}
+.teacher-card button.teacher-primary, .teacher-primary-link { background: var(--workspace-accent); border-color: var(--workspace-accent); color: #fff; font-weight: 600; text-decoration: none; display: inline-block; }
+.teacher-card button.teacher-primary:hover:not(:disabled) { background: var(--workspace-accent-strong); }
+.teacher-card button:disabled { opacity: .55; cursor: not-allowed; }
+.teacher-card button:focus-visible, .teacher-card input:focus-visible, .teacher-card textarea:focus-visible, .teacher-card select:focus-visible, .teacher-card summary:focus-visible {
+  outline: 3px solid var(--workspace-focus); outline-offset: 2px;
+}
+.teacher-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; justify-content: flex-end; }
+
+.teacher-more { margin-top: .9rem; }
+.teacher-more summary, .teacher-preview summary { cursor: pointer; color: var(--workspace-accent-strong); }
+.teacher-preview { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--workspace-line); }
+.teacher-preview h3 { margin-top: 0; }
+.teacher-preview pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; background: var(--workspace-bg); padding: .8rem; border-radius: .6rem; }
+
+.teacher-table-wrap { overflow-x: auto; }
+.teacher-table { width: 100%; border-collapse: collapse; }
+.teacher-table th, .teacher-table td { text-align: start; padding: .5rem .6rem; border-bottom: 1px solid var(--workspace-line); vertical-align: top; }
+.teacher-table th { color: var(--workspace-muted); font-weight: 600; font-size: .9rem; }
+
+.teacher-test { border: 1px solid var(--workspace-line); border-radius: .7rem; padding: .4rem .9rem .8rem; margin: 0 0 .8rem; display: grid; grid-template-columns: 1fr 1fr auto; gap: .2rem .8rem; align-items: end; }
+.teacher-test legend { padding: 0 .3rem; color: var(--workspace-muted); }
+.teacher-test label { margin: 0; }
+
+.teacher-progress { height: .55rem; background: var(--workspace-line); border-radius: 1rem; overflow: hidden; }
+.teacher-progress div { height: 100%; width: 0; background: var(--workspace-accent); transition: width .6s ease; }
+.teacher-quality { padding-inline-start: 1.2rem; }
+.teacher-quality li[data-tone="warning"] { color: var(--workspace-warning); font-weight: 600; }
+.teacher-done { margin-top: 1rem; padding: 1rem; border-radius: .7rem; background: var(--workspace-accent-tint); display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; }
+.teacher-done p { flex: 1 1 100%; margin: 0; color: var(--workspace-accent-strong); font-weight: 600; }
+
+@media (max-width: 740px) {
+  .teacher-steps { grid-template-columns: 1fr 1fr; }
+  .teacher-grid, .teacher-test { grid-template-columns: 1fr; }
+  .teacher-actions { justify-content: stretch; }
+  .teacher-actions button { flex: 1 1 auto; }
+}
