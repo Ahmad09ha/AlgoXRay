@@ -9,6 +9,7 @@ from algoxray.paths import WEB
 STATEMENT = "Watermelon\nInput\nThe first line contains w (1 ≤ w ≤ 100).\nOutput\nPrint YES or NO."
 MANIFEST = {"id": "cf_4a", "title": "Watermelon", "statement": STATEMENT, "schema_version": 2,
             "fields": [{"name": "w", "kind": "int", "min": 1, "max": 100}], "lines": [["w"]], "output": "tokens"}
+MULTI = {**MANIFEST, "repeat": {"min": 1, "max": 100}}
 COMPLETED = {"job_id": "b" * 32, "status": "completed", "tests": 14, "core": 6, "elapsed_seconds": 42,
              "package_key": "a" * 64, "artifact_key": "c" * 64,
              "quality": {"confirmed_wrong_answer_mutants": 4, "context_selection": {"status": "completed", "picks": [{}, {}]}},
@@ -16,11 +17,20 @@ COMPLETED = {"job_id": "b" * 32, "status": "completed", "tests": 14, "core": 6, 
 
 
 def api_reply(path, body, options):
+    if path == "/api/v4/packages/intake" and options.get("multi"):
+        return {"statement": STATEMENT, "samples": [{"stdin": "2\n8\n3\n", "stdout": "YES\nNO"}], "tags": [],
+                "intake": {"kind": "codeforces"}, "formula_count": 0, "warning": ""}
     if path == "/api/session":
         return {"custom_code_token": "tok", "max_source_bytes": 32768}
     if path == "/api/v4/packages/intake":
         return {"statement": STATEMENT, "samples": [{"stdin": "8\n", "stdout": "YES"}], "tags": ["math", "brute force"],
                 "intake": {"kind": "codeforces"}, "formula_count": 0, "warning": ""}
+    if path == "/api/v4/problem-engine/draft" and options.get("multi"):
+        return {"manifest": MULTI, "provenance": {"unresolved": []}, "compiler": {"blockers": []}}
+    if path == "/api/v4/packages/draft/preflight" and options.get("multi"):
+        return {"status": "draft_structure", "sample_issues": [],
+                "controls": [{"case": {"cases": [{"w": int(x)} for x in row["stdin"].split()[1:]]}, "expected": row["expected"],
+                              "origin": row["origin"]} for row in body["raw_controls"]]}
     if path == "/api/v4/problem-engine/draft":
         return {"manifest": MANIFEST, "provenance": {"unresolved": []}, "compiler": {"blockers": options.get("blockers", [])}}
     if path == "/api/v4/catalog":
@@ -172,7 +182,20 @@ def test_one_test_is_not_enough(browser):
     page.click("#to-step-4")
     page.wait_for_selector("#teacher-status[data-tone='warning']")
     assert page.locator("#step-3").is_visible()
-    assert not calls(page, "/api/v4/packages/draft/preflight")
+    # AX-002: one single-case input is checked by the server and still refused.
+    assert "حالتين أو أكثر" in page.inner_text("#teacher-status")
+
+
+def test_one_multi_case_example_is_enough(browser):
+    page = open_page(browser, multi=True)
+    reach_step_three(page)
+    assert page.locator(".teacher-test").count() == 1
+    page.fill("#reference", "for _ in range(int(input())):\n    w=int(input())\n    print('YES' if w>2 and w%2==0 else 'NO')\n")
+    page.click("#to-step-4")
+    page.wait_for_selector("#step-4:not([hidden])")
+    raw = calls(page, "/api/v4/packages/draft/preflight")[0]["raw_controls"]
+    assert len(raw) == 1 and raw[0]["stdin"] == "2\n8\n3\n"
+    assert not page.errors
 
 
 def test_teacher_page_fits_a_phone(browser):

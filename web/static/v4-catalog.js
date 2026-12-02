@@ -81,6 +81,8 @@ function filterProblems(preferred = by("problem").value, chooseFirst = true) {
   select.value = selected;
   // DE-25: show the problems as an open list from the first load, not only after a search.
   select.size = Math.max(2, Math.min(8, matches.length));
+  // AX-004: the visible list (v4-problem-picker.js) shows code, title and origin.
+  window.ProblemPicker?.render(matches, problems.length);
   text("problem-count", matches.length + " \u0645\u0646 " + problems.length + " \u0645\u0633\u0623\u0644\u0629");
   if (selected !== displayedProblemId || !selected) showProblem();
   setBusy(false);
@@ -133,7 +135,11 @@ function setBusy(busy) {
     "performance-measure", "performance-compare", "performance-size-field", "performance-sizes", "performance-candidate"]) {
     by(id).disabled = busy;
   }
-  for (const id of ["problem", "analyze", "trace-run"]) by(id).disabled = busy || !by("problem").value;
+  // AX-008: the problem list is never locked because nothing is chosen yet; only a run locks it.
+  by("problem").disabled = busy;
+  for (const id of ["analyze", "trace-run"]) by(id).disabled = busy || !by("problem").value;
+  by("analyze").title = by("problem").value ? "" : "\u0627\u062e\u062a\u0631 \u0645\u0633\u0623\u0644\u0629 \u0623\u0648\u0644\u0627\u064b";
+  window.ProblemPicker?.mark();
   by("cancel").hidden = !busy;
   by("cancel").disabled = false;
 }
@@ -647,16 +653,8 @@ async function start(mode, rechecking = false) {
         ? " " + (result.checks?.length ?? 0) + "/" + result.planned_cases + " فحصاً." : "";
       text("recheck-result", (result.status === "passed_named_tests" ? "اجتاز الحل المعدّل جميع الفحوص المحددة." :
         result.status === "cancelled" ? "أُلغيت إعادة التحقق." : "لم يجتز الحل المعدّل جميع الفحوص المحددة.") + progress);
-      by("checks").replaceChildren();
-      for (const row of result.checks ?? []) {
-        const item = document.createElement("li");
-        const label = { witness: "الشاهد المصغّر", original_witness: "الشاهد الأصلي",
-          owner_control: "اختبار معلوم", generated_regression: "اختبار مولّد", prepared_regression: "اختبار من الحزمة المنشورة" };
-        item.dataset.status = row.status;
-        item.textContent = label[row.kind] + " · " + (row.status === "match" ? "اجتاز" :
-          row.status === "oracle_unavailable" ? "تعذّر الحكم" : "خرج مختلف أو خطأ تشغيل");
-        by("checks").append(item);
-      }
+      // AX-007: counts by kind and failures first, instead of one chip per check.
+      window.RecheckSummary.render(by("checks"), result, current?.student_source);
     } else {
       const { explanation_key: key, ...analysis } = result;
       render(analysis, mode);
@@ -726,7 +724,8 @@ async function measurePerformance(comparing) {
 by("editor").addEventListener("submit", event => { event.preventDefault(); start("search"); });
 by("repair-form").addEventListener("submit", event => { event.preventDefault(); start("trace", true); });
 by("trace-run").addEventListener("click", () => start("trace"));
-by("problem").addEventListener("change", showProblem);
+// AX-008: choosing a problem also re-enables analysis (not only a search did).
+by("problem").addEventListener("change", () => { showProblem(); setBusy(Boolean(run)); });
 by("problem-search").addEventListener("input", () => filterProblems());
 by("problem-tag").addEventListener("change", () => filterProblems());
 by("hint-model").addEventListener("change", () => {

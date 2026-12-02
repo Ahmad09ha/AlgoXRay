@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
   <link rel="stylesheet" href="/static/v4-home.css?rev=1">
   <link rel="stylesheet" href="/static/v4-teacher.css?rev=2">
-  <script src="/static/v4-teacher.js?rev=4" defer></script>
+  <script src="/static/v4-teacher.js?rev=5" defer></script>
 </head>
 <body class="home-page teacher-page">
 <header class="home-header">
@@ -109,7 +109,7 @@
     <p id="reference-note" class="teacher-warn" hidden></p>
 
     <h3>اختبارات مستقلة</h3>
-    <p class="teacher-help">نحتاج اختبارين على الأقل نعرف نتيجتهما الصحيحة دون الاعتماد على الحل المرجعي. أمثلة المسألة أُضيفت تلقائياً.</p>
+    <p class="teacher-help">نحتاج حالتين على الأقل نعرف نتيجتهما الصحيحة دون الاعتماد على الحل المرجعي: اختباران مستقلان، أو اختبار واحد يحوي عدة حالات إذا كانت المسألة متعددة الحالات (t). أمثلة المسألة أُضيفت تلقائياً.</p>
     <div id="test-rows"></div>
     <div class="teacher-actions"><button type="button" id="add-test">أضف اختباراً</button></div>
     <div class="teacher-actions">
@@ -140,7 +140,7 @@
 
     <div id="prep-box" class="teacher-preview" hidden>
       <h3>تجهيز الاختبارات</h3>
-      <p class="teacher-help">نشغّل الحل المرجعي على حالات حدّية ومتنوعة، ونجرّب نسخاً خاطئة منه لنتأكد أن الاختبارات تكشف الأخطاء. قد يستغرق ذلك حتى 10 دقائق، ويمكنك ترك الصفحة والعودة.</p>
+    <p class="teacher-help">نشغّل الحل المرجعي على حالات حدّية ومتنوعة، ونجرّب نسخاً خاطئة منه لنتأكد أن الاختبارات تكشف الأخطاء. يتوقف التجهيز وحده حين تنتهي خطته، وغالباً خلال دقيقة أو دقيقتين للمسائل البسيطة؛ 10 دقائق حدٌّ أقصى للأمان فقط. يمكنك ترك الصفحة والعودة.</p>
       <div class="teacher-progress"><div id="prep-bar"></div></div>
       <p id="prep-status" role="status" aria-live="polite"></p>
       <button type="button" id="cancel-prep" hidden>إلغاء التجهيز</button>

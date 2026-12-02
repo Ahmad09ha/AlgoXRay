@@ -317,8 +317,14 @@ def validate_package(p, *, allow_pending_review=False):
         from .v4_preparation_properties import validate_contract, property_observations
         validate_contract(p)
     min_controls = 1 if catalog else 2
-    if type(p["controls"]) is not list or not min_controls <= len(p["controls"]) <= 8:
+    if type(p["controls"]) is not list or not 1 <= len(p["controls"]) <= 8:
         raise ValueError(f"Supply {min_controls}–8 independently known controls")
+    # AX-002: one input of a multi-case problem (t cases) holds t independently known checks.
+    def known_cases(control):
+        case = control.get("case") if type(control) is dict else None
+        return len(case["cases"]) if m.get("repeat") and type(case) is dict and type(case.get("cases")) is list else 1
+    if sum(known_cases(c) for c in p["controls"]) < min_controls:
+        raise ValueError(f"Supply {min_controls}–8 independently known controls, or one input holding at least {min_controls} cases")
     for c in p["controls"]:
         if type(c) is not dict or set(c) not in ({"case","expected"}, {"case","expected","origin"}) or type(c["expected"]) is not str or len(c["expected"].encode("utf-8"))>MAX_OUTPUT: raise ValueError("Invalid control")
         if "origin" in c and c["origin"] not in ("published", "independent_calculation", "owner_reviewed"):

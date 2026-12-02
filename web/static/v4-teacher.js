@@ -8,7 +8,10 @@
     manifest: null, provenance: null, version: 1, job: null, timer: null, busy: false};
 
   const ERRORS = [
-    [/Supply 2/, "أضف اختبارين مستقلين على الأقل مع نتيجتيهما."],
+    [/Supply 2/, "أضف اختبارين مستقلين على الأقل مع نتيجتيهما، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات."],
+    [/gemini_invalid_request/, "رفض Google الطلب. نص المسألة وكل ما أدخلته باقٍ كما هو: أعد المحاولة أو اختر نموذجاً آخر. السبب من Google: "],
+    [/gemini_quota_or_rate_limit/, "تجاوزنا حد الاستخدام عند Google مؤقتاً. انتظر قليلاً أو اختر نموذجاً آخر."],
+    [/gemini_server_error|gemini_timeout_or_network/, "خادم Google مشغول أو لم يرد في الوقت. أعد المحاولة بعد قليل أو اختر نموذجاً آخر."],
     [/cloud_consent_required/, "وافق على الإرسال للمزوّد السحابي، أو اختر النموذج المحلي."],
     [/local_model_unavailable|model_busy/, "النموذج المحلي غير متاح الآن. شغّل Ollama أو اختر نموذجاً آخر."],
     [/V4 busy|409/, "النظام مشغول بعملية أخرى. أعد المحاولة بعد قليل."],
@@ -16,7 +19,11 @@
   ];
   function friendly(error) {
     const text = String(error?.message || error);
-    for (const [pattern, message] of ERRORS) if (pattern.test(text)) return message;
+    for (const [pattern, message] of ERRORS) {
+      if (!pattern.test(text)) continue;
+      // AX-001: a message ending in ": " carries the provider's own reason after it.
+      return message.endsWith(": ") ? message + (text.split(/gemini_invalid_request:?\s*/)[1] || "غير مذكور") : message;
+    }
     return text;
   }
 
@@ -191,7 +198,9 @@
   }));
   $("to-step-3").addEventListener("click", () => {
     if (!$("test-rows").children.length) for (const sample of state.samples) addTest(sample.stdin, sample.stdout, "published");
-    while ($("test-rows").children.length < 2) addTest("", "", "owner_reviewed");
+    // AX-002: a multi-case problem (t test cases) needs no second box: one example holds several cases.
+    const boxes = state.manifest?.repeat ? 1 : 2;
+    while ($("test-rows").children.length < boxes) addTest("", "", "owner_reviewed");
     status(""); show(3);
   });
 
@@ -242,9 +251,12 @@
   $("to-step-4").addEventListener("click", () => guarded($("to-step-4"), async () => {
     if (!$("reference").value.trim()) throw Error("أضف الحل المرجعي أولاً.");
     const raw = rawTests();
-    if (raw.length < 2) throw Error("أضف اختبارين مستقلين على الأقل مع نتيجتيهما.");
+    if (raw.length < 1) throw Error("أضف اختباراً واحداً على الأقل مع نتيجته الصحيحة.");
     const checked = await api("/api/v4/packages/draft/preflight", {package: draftPackage(), raw_controls: raw});
     state.controls = checked.controls.map(control => ({...control, origin: control.origin || "owner_reviewed"}));
+    // AX-002: count the cases inside each input (t test cases), not only the input boxes.
+    const known = state.controls.reduce((n, c) => n + (state.manifest?.repeat && Array.isArray(c.case?.cases) ? c.case.cases.length : 1), 0);
+    if (known < 2) throw Error("أضف اختبارين مستقلين على الأقل مع نتيجتيهما، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات.");
     const issues = checked.sample_issues || [];
     if (issues.length) throw Error("الاختبارات لا تطابق شكل المدخلات: " + issues.join("؛ "));
     status("الاختبارات مطابقة لشكل المدخلات.", "positive");

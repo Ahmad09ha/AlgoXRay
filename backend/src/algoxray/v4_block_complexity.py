@@ -88,6 +88,13 @@ def analyze_blocks(source, manifest):
                 tuple_reads[node] = names
     axis_known = (axis is not None and stores[axis] == 1 and "repeat" not in manifest and
                   (stdin_int(assignments.get(axis)) or any(axis in names for names in tuple_reads.values())))
+    label = axis
+    if "repeat" in manifest:
+        # AX-005: a multi-case input is read as X = int(input()) first; X (shown as t) is the size.
+        first = next((s for s in tree.body if not isinstance(s, (ast.Import, ast.ImportFrom, ast.FunctionDef))), None)
+        if (isinstance(first, ast.Assign) and len(first.targets) == 1 and isinstance(first.targets[0], ast.Name)
+                and stdin_int(first.value) and stores[first.targets[0].id] == 1):
+            axis, label, axis_known = first.targets[0].id, "t", True
     lists = [field for field in fields if field.get("kind") == "ints" and field.get("length_from") == axis]
     list_names = {name for name, value in assignments.items() if axis_known and stdin_list(value) and
                   (any(field["name"] == name for field in lists) or len(lists) == 1)}
@@ -181,6 +188,9 @@ def analyze_blocks(source, manifest):
             return _combine((expression(node.iter), loop, *map(statement, node.orelse)))
         if isinstance(node, ast.If):
             return _combine((expression(node.test), *map(statement, node.body + node.orelse)))
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Tuple)
+                and all(isinstance(e, ast.Name) for e in node.targets[0].elts) and stdin_map(node.value)):
+            return UNIT  # AX-005: unpacking into k names reads k tokens: a constant.
         if isinstance(node, ast.Assign) and all(isinstance(target, ast.Name) for target in node.targets):
             return expression(node.value)
         if node in tuple_reads:
@@ -217,7 +227,7 @@ def analyze_blocks(source, manifest):
             if len(blocks) < 128:
                 blocks.append({"kind": kind, "line": getattr(node, "lineno", 1),
                                "end_line": getattr(node, "end_lineno", source_lines),
-                               "estimate": _format(cost, axis)})
+                               "estimate": _format(cost, label)})
     except RecursionError:
         return {"status": "unsupported", "blocks": [], "lines": [], "tips": []}
 
@@ -233,5 +243,14 @@ def analyze_blocks(source, manifest):
             tips.append({"kind": "sort_extremum", "line": node.lineno})
         if len(tips) >= 8:
             break
-    return {"status": "estimated", "size_field": axis if axis_known else None, "blocks": blocks, "tips": tips,
-            "lines": [{"line": line, "estimate": _format(cost, axis)} for line, cost in sorted(lines.items())[:384]]}
+    # AX-006: legal sizes to measure, from the size field's own bound (never above it).
+    top = None
+    if axis_known and label == "t":
+        top = (manifest.get("repeat") or {}).get("declared_max", (manifest.get("repeat") or {}).get("max"))
+    elif axis_known:
+        top = next((f.get("declared_max", f.get("max")) for f in fields if f["name"] == axis and f["kind"] == "int"), None)
+    sizes = [x for x in (10, 100, 1000) if type(top) is int and x <= top] or ([top] if type(top) is int and top >= 1 else [])
+    reason = None if axis_known else "no_size_axis"
+    return {"status": "estimated", "size_field": label if axis_known else None, "blocks": blocks, "tips": tips,
+            "suggested_sizes": sizes, "reason": reason,
+            "lines": [{"line": line, "estimate": _format(cost, label)} for line, cost in sorted(lines.items())[:384]]}

@@ -1,5 +1,6 @@
 """Opt-in Gemini adapter; fixed endpoint, local attempt budget, no automatic fallback."""
-import json,os,sqlite3,time,urllib.request,urllib.error
+import json
+import re,os,sqlite3,time,urllib.request,urllib.error
 from contextlib import closing
 import uuid
 from dataclasses import dataclass,field
@@ -49,6 +50,16 @@ class Ledger:
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise ProviderError("redirect_blocked")
 
+SCHEMA_REFUSAL=re.compile(r"schema|too many states|nesting depth|constraint",re.I)
+
+def google_reason(exc,key=""):
+    """Google's own short error message (never the key, never the request)."""
+    try:message=json.loads(exc.read(4096).decode("utf-8","replace")).get("error",{}).get("message","")
+    except (ValueError,AttributeError,OSError):message=""
+    message=" ".join(str(message).split())
+    if key:message=message.replace(key,"<key>")
+    return message[:200]
+
 @dataclass
 class GeminiProvider:
     model:str=MODELS[0]
@@ -77,12 +88,27 @@ class GeminiProvider:
             try:self.ledger.reserve(self.model)
             except sqlite3.Error:raise ProviderError("local_budget_storage_error") from None
             opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-            req=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models/"+self.model+":generateContent",data=raw,headers={"x-goog-api-key":key,"Content-Type":"application/json"})
-            try:
-                with opener.open(req,timeout=self.timeout) as response:content=response.read(MAX_RESPONSE+1)
-            except urllib.error.HTTPError as exc:
-                raise ProviderError({400:"gemini_invalid_request",401:"gemini_auth_error",403:"gemini_permission_error",404:"gemini_model_unavailable",429:"gemini_quota_or_rate_limit"}.get(exc.code,"gemini_server_error" if exc.code>=500 else "gemini_http_error")) from None
-            except (TimeoutError,urllib.error.URLError,OSError):raise ProviderError("gemini_timeout_or_network") from None
+            for attempt in (0,1):
+                req=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models/"+self.model+":generateContent",data=raw,headers={"x-goog-api-key":key,"Content-Type":"application/json"})
+                try:
+                    with opener.open(req,timeout=self.timeout) as response:content=response.read(MAX_RESPONSE+1)
+                    break
+                except urllib.error.HTTPError as exc:
+                    reason=google_reason(exc,key)
+                    # AX-001: Google refuses some large output schemas ("too many states", nesting).
+                    # Ask once more with the schema only in the prompt; the answer is still
+                    # validated against the same schema below, so nothing is loosened.
+                    if exc.code==400 and attempt==0 and SCHEMA_REFUSAL.search(reason):
+                        payload["generationConfig"].pop("responseJsonSchema",None)
+                        raw=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()
+                        self.usage["schema_fallback"]=True
+                        try:self.ledger.reserve(self.model)
+                        except sqlite3.Error:raise ProviderError("local_budget_storage_error") from None
+                        continue
+                    code={400:"gemini_invalid_request",401:"gemini_auth_error",403:"gemini_permission_error",404:"gemini_model_unavailable",429:"gemini_quota_or_rate_limit"}.get(exc.code,"gemini_server_error" if exc.code>=500 else "gemini_http_error")
+                    self.usage["error_reason"]=reason
+                    raise ProviderError(code+(": "+reason if reason else "")) from None
+                except (TimeoutError,urllib.error.URLError,OSError):raise ProviderError("gemini_timeout_or_network") from None
             if len(content)>MAX_RESPONSE:raise ProviderError("response_too_large")
             try:
                 response=json.loads(content)

@@ -10,11 +10,13 @@
   <script src="/static/v4-catalog-plot.js" defer></script>
   <script src="/static/v4-catalog-diagrams.js?rev=7" defer></script>
   <link rel="stylesheet" href="/static/v4-code-story.css?rev=4">
-  <script src="/static/v4-catalog-performance.js" defer></script>
+  <script src="/static/v4-catalog-performance.js?rev=2" defer></script>
   <script src="/static/v4-code-story.js?rev=2" defer></script>
-  <link rel="stylesheet" href="/static/v4-student-ux.css?rev=1">
+  <link rel="stylesheet" href="/static/v4-student-ux.css?rev=3">
   <script src="/static/v4-student-ux.js?rev=1" defer></script>
-  <script src="/static/v4-catalog.js?rev=15" defer></script>
+  <script src="/static/v4-problem-picker.js?rev=1" defer></script>
+<script src="/static/v4-recheck-summary.js?rev=1" defer></script>
+<script src="/static/v4-catalog.js?rev=17" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -263,19 +265,20 @@
         <h3 id="performance-block-title">زمن البلوكات والتعقيد</h3>
         <p id="performance-block-empty" hidden>ما في بلوكات قابلة للعرض في هالتشغيل.</p>
         <div class="catalog-table-scroll">
-          <table id="performance-blocks"><thead><tr><th>البلوك</th><th>المرّات المرصودة</th><th>الزمن التراكمي</th><th>التقدير لكل دخول</th></tr></thead><tbody></tbody></table>
+          <table id="performance-blocks"><thead><tr><th>البلوك</th><th>المرّات المرصودة</th><th>الزمن التراكمي</th><th>متوسط الزمن لكل دخول</th><th>التعقيد المقدّر</th></tr></thead><tbody></tbody></table>
         </div>
         <p id="performance-hotspot" hidden></p>
         <ul id="performance-tips" hidden></ul>
         <details id="performance-lines" hidden>
           <summary>الأسطر الأثقل في هالتشغيل</summary>
           <div class="catalog-table-scroll">
-            <table><thead><tr><th>السطر</th><th>المرّات المرصودة</th><th>زمن السطر داخل التتبّع</th><th>التقدير لكل تنفيذ</th></tr></thead><tbody></tbody></table>
+            <table><thead><tr><th>السطر</th><th>المرّات المرصودة</th><th>زمن السطر داخل التتبّع</th><th>تعقيد السطر المقدّر</th></tr></thead><tbody></tbody></table>
           </div>
         </details>
       </section>
       <section class="catalog-figure" aria-labelledby="performance-test-title">
         <h3 id="performance-test-title">قياس فعلي بدون تتبّع</h3>
+        <p class="performance-purpose">نشغّل حلّك بدون أدوات التتبّع (ثلاث مرات لكل مدخل) لنعرف زمنه الحقيقي، وكيف يكبر الزمن لما يكبر حجم المدخل. القياس لا يحكم على صحة الحل.</p>
         <details>
           <summary>اختياري: جرّب أحجام مدخل مختلفة</summary>
           <div class="performance-fields">
@@ -286,6 +289,7 @@
         <button id="performance-measure" type="button">قس زمن الحل الأصلي</button>
         <details>
           <summary>قارن نسخة أسرع</summary>
+          <p class="performance-purpose">إذا حسّنت الخوارزمية، الصق النسخة الجديدة: نتحقق أولاً أن خرج النسختين صحيح، ثم نقيسهما على نفس المدخلات ونحسب نسبة التسريع من القياس فقط.</p>
           <label for="performance-candidate">ألصق النسخة المعدّلة بلغة Python</label>
           <textarea id="performance-candidate" rows="6" dir="ltr" spellcheck="false"></textarea>
           <button id="performance-compare" class="primary" type="button">تحقّق وقارن الزمن</button>

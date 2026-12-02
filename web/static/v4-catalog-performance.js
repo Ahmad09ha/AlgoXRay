@@ -47,12 +47,17 @@ window.CatalogPerformance = (() => {
       blocks.set(key, {...blocks.get(key), ...measured});
     }
     text("performance-total", duration(profile?.execution_wall_ns));
-    text("performance-complexity", estimates.find(row => row.kind === "module")?.estimate ?? unavailable);
+    const moduleEstimate = estimates.find(row => row.kind === "module")?.estimate;
+    text("performance-complexity", moduleEstimate ?? unavailable);
     const axis = analysis.complexity?.size_field;
-    text("performance-scope", (profile?.status === "partial" ? "القياس مع التتبّع جزئي. " : "") +
-      "زمن البلوكات تراكمي ويشمل الاستدعاءات؛ البلوكات المتداخلة ممكن تتشارك نفس الزمن. " +
-      (axis ? "التعقيد تقدير حسب حقل الحجم " + axis + " من بنية Python المعروفة، بكلفة ثابتة للحسابات العددية. " : "") +
-      "الحالات غير المدعومة تظهر كغير محددة.");
+    // AX-005: say why the complexity is unknown instead of a bare "غير محدد".
+    const firstUnknown = (analysis.complexity?.lines ?? []).find(row => !row.estimate);
+    const why = moduleEstimate ? "" : !axis ?
+      "لم نقدّر التعقيد: ما تعرّفنا على متغير حجم المدخل في حلّك (عادةً يُقرأ مثل n = int(input())). " :
+      firstUnknown ? "لم نقدّر التعقيد الكلي: السطر " + firstUnknown.line + " يستعمل بنية ما منقدّر كلفتها بعد (مثل نص أو دالة أو قائمة غير معروفة الطول). " : "";
+    text("performance-scope", why + (profile?.status === "partial" ? "القياس مع التتبّع جزئي. " : "") +
+      "زمن البلوكات تراكمي ويشمل البلوكات الداخلة فيه، والتتبّع يبطّئ التشغيل؛ للأرقام الحقيقية استعمل القياس بدون تتبّع تحت. " +
+      (axis ? "التعقيد تقدير من بنية الكود حسب " + (axis === "t" ? "t (عدد حالات الاختبار)" : "حقل الحجم " + axis) + "، بكلفة ثابتة للعمليات الحسابية. " : ""));
     const events = witness?.trace?.events ?? [];
     function label(line, caption) {
       const index = events.findIndex(event => event.line === line);
@@ -69,7 +74,9 @@ window.CatalogPerformance = (() => {
     const body = by("performance-blocks").tBodies[0];
     body.replaceChildren();
     for (const row of rows) {
-      addRow(body, [label(row.line, labelBlock(row)), row.hits ?? "—", row.hits ? duration(row.inclusive_wall_ns) : "—", row.estimate ?? unavailable]);
+      // AX-005: the average time per entry is cumulative time / entries (no division by zero).
+      addRow(body, [label(row.line, labelBlock(row)), row.hits ?? "—", row.hits ? duration(row.inclusive_wall_ns) : "—",
+        row.hits ? duration(Math.round(row.inclusive_wall_ns / row.hits)) : "—", row.estimate ?? unavailable]);
     }
     by("performance-blocks").hidden = !rows.length;
     by("performance-block-empty").hidden = Boolean(rows.length);
@@ -100,7 +107,8 @@ window.CatalogPerformance = (() => {
     }));
     by("performance-tips").hidden = !hints.length;
     by("performance-size-field").value = axis ?? "";
-    by("performance-sizes").value = "";
+    // AX-006: legal sizes from the problem's bounds, ready to measure (still editable).
+    by("performance-sizes").value = (analysis.complexity?.suggested_sizes ?? []).join(", ");
     by("performance-candidate").value = "";
     by("performance-report").hidden = true;
     text("performance-status", "");
@@ -136,7 +144,8 @@ window.CatalogPerformance = (() => {
     by("performance-report").hidden = !body.rows.length;
     text("performance-status", comparing ? messages[result.status] ?? messages.incomplete :
       result.stop_reason !== "completed" ? messages[result.stop_reason] ?? messages.incomplete :
-      result.points.some(point => point.correctness === "recorded_mismatch") ? "انتهى القياس. حلّك خالف الخرج المتوقع في مدخل مقاس." : messages.benchmark_observation);
+      result.points.some(point => point.correctness === "recorded_mismatch") ?
+        "انتهى القياس، لكن حلّك خالف الخرج المتوقع في مدخل مقاس: هذا زمن حل خرجه خاطئ، وليس أداء حل صحيح." : messages.benchmark_observation);
     const fit = result.growth?.status === "descriptive_fit" ? " ميل النمو المرصود " + result.growth.wall_log_log_exponent + " ضمن هذه الأحجام." : "";
     const checked = comparing && result.checks?.length ? " فُحص خرج النسختين على " + result.checks.length + " مدخلات." : "";
     text("performance-measure-caption", "ثلاث تشغيلات لكل مدخل داخل العامل بدون تتبّع، وتشمل ترجمة وتشغيل Python." + checked + fit);
