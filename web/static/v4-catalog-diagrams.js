@@ -317,7 +317,7 @@ window.CatalogDiagrams = (() => {
       }
       const picture = svg("svg", {viewBox: "0 0 640 410", role: "img", "aria-label": "غراف واحد يقارن المسار الصحيح والفعلي", class: "path-graph combined-path-graph"});
       pathStudentNodes = buildGraph(picture, model, null, evidence.transition, "combined-path", "neutral", evidence);
-      host.append(picture);
+      host.append(zoomable(picture, "path"));
       const legend = pathText(host, "p", "", "path-legend");
       for (const [label, tone] of [["المسار الصحيح ✓", "correct"], ["مسار كودك ×", "wrong"], ["حافة بالمسارين", "shared"], ["وزن الحافة", "neutral"], ["وين بلّش الغلط !", "transition"]]) {
         pathText(legend, "span", label, tone);
@@ -382,6 +382,39 @@ window.CatalogDiagrams = (() => {
   }
   by("path-original").addEventListener("click", () => { showOriginal = true; selectedTarget = undefined; walkPosition = 0; revealedHints = 1; paintPathComparison(); });
   by("path-reduced").addEventListener("click", () => { showOriginal = false; selectedTarget = undefined; walkPosition = 0; revealedHints = 1; paintPathComparison(); });
+
+  // DE-20: the full drawing at its normal size, with zoom out / in for large graphs.
+  const zoomLevels = {path: 1, walk: 1};
+  function zoomable(picture, key) {
+    const box = document.createElement("div");
+    box.className = "graph-zoom";
+    const bar = document.createElement("div");
+    bar.className = "graph-zoom-bar";
+    const view = document.createElement("div");
+    view.className = "graph-zoom-view";
+    view.append(picture);
+    const label = document.createElement("span");
+    const apply = () => {
+      picture.style.width = Math.round(zoomLevels[key] * 100) + "%";
+      label.textContent = Math.round(zoomLevels[key] * 100) + "%";
+    };
+    for (const [text, name, change] of [["−", "تصغير الرسم", -0.25], ["+", "تكبير الرسم", 0.25], ["↺", "الحجم الأصلي", 0]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.title = name;
+      b.setAttribute("aria-label", name);
+      b.addEventListener("click", () => {
+        zoomLevels[key] = change === 0 ? 1 : Math.min(3, Math.max(0.5, zoomLevels[key] + change));
+        apply();
+      });
+      bar.append(b);
+    }
+    bar.append(label);
+    box.append(bar, view);
+    apply();
+    return box;
+  }
 
   // Correct walkthrough, the student's recorded writes and progressive hints.
   // All values come from the backend walkthrough; nothing is recomputed here.
@@ -536,7 +569,7 @@ window.CatalogDiagrams = (() => {
     section.append(controls);
     const picture = svg("svg", {viewBox: "0 0 480 300", role: "img", "aria-label": "الحل الصحيح على الغراف", class: "path-graph walk-graph"});
     const nodes = buildGraph(picture, model, null, null, "walk", "neutral");
-    section.append(picture);
+    section.append(zoomable(picture, "walk"));
     const caption = pathText(section, "p", "", "walk-caption");
     const warning = pathText(section, "p", "", "walk-divergence");
     if (walk.truncated) pathText(section, "p", "الخطوات مقطوعة بعد " + steps.length + " خطوة.", "walk-note");
