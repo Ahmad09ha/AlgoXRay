@@ -348,3 +348,7 @@
   #step { grid-area: 2 / 2; width: 100%; min-width: 0; }
   #next-event { grid-area: 2 / 3; }
 }
+/* Movable graph vertices (v4-graph-layout.js). */
+.graph-node.draggable { cursor: grab; }
+.graph-node.dragging { cursor: grabbing; }
+.graph-node.dragging circle { stroke-width: 3; }

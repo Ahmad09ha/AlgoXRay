@@ -46,6 +46,7 @@ window.CatalogDiagrams = (() => {
 
   function buildGraph(target = graph, model = structure, route = null, transition = null, prefix = "catalog", tone = "neutral", comparison = null) {
     target.replaceChildren(svg("defs", {}));
+    target.append(svg("title", {}, "اسحب أي رأس لتغيير مكانه، وانقر مرتين على الفراغ لإرجاع الترتيب التلقائي."));
     for (const style of ["neutral", "correct", "wrong", "transition", "shared"]) {
       const marker = svg("marker", {id: prefix + "-" + style, viewBox: "0 0 10 10", refX: 9, refY: 5,
         markerWidth: 6, markerHeight: 6, orient: "auto"});
@@ -59,30 +60,30 @@ window.CatalogDiagrams = (() => {
     const actualNodes = new Set(comparison?.student?.vertices ?? []);
     const wrong = comparison?.student?.status !== "optimal";
     const wide = Boolean(comparison);
-    const cx = wide ? 320 : 240, cy = wide ? 180 : 145;
-    const count = model.vertices.length;
-    const points = new Map(model.vertices.map((id, i) => {
-      const angle = 2 * Math.PI * i / count - Math.PI / 2;
-      return [id, count === 1 ? [cx, cy] : count === 2 ? [cx - 125 + i * 250, cy] :
-        [cx + (wide ? 225 : 170) * Math.cos(angle), cy + (wide ? 125 : 96) * Math.sin(angle)]];
-    }));
+    // Trees in levels, other graphs spread with few crossings; vertices can be dragged.
+    const layoutKey = prefix + "|" + model.vertices.join(",") + "|" + model.edges.map(edge => edge.join("-")).join(",");
+    const layoutOptions = {width: wide ? 640 : 480, height: wide ? 410 : 300, key: layoutKey,
+      margin: {x: 30, top: 32, bottom: comparison?.targets ? 64 : 38}};
+    const laid = window.GraphLayout.layout(model, layoutOptions);
+    const points = laid.points;
+    target.setAttribute("viewBox", "0 0 " + laid.width + " " + laid.height);
     // Adjacency-matrix graphs are directed; edge-list graphs state it.
     const directed = model.directed !== false;
     const reverse = new Set(model.edges.map(([a, b]) => b + ":" + a));
     const repeats = new Map();
     const pendingLabels = [];
-    for (const [index, [a, b]] of model.edges.entries()) {
+    const copies = [], drawn = [];
+    const geometry = index => {
+      const [a, b] = model.edges[index];
       const [x, y] = points.get(a);
       const [tx, ty] = points.get(b);
-      const pair = directed ? a + ":" + b : Math.min(a, b) + ":" + Math.max(a, b);
-      const copy = repeats.get(pair) || 0;
-      repeats.set(pair, copy + 1);
+      const copy = copies[index];
       let d, mx = (x + tx) / 2, my = (y + ty) / 2;
       if (a === b) {
         d = `M${x - 9} ${y - 9} C${x - 33} ${y - 44} ${x + 34} ${y - 44} ${x + 9} ${y - 9}`;
         my = y - 38;
       } else {
-        const length = Math.hypot(tx - x, ty - y);
+        const length = Math.hypot(tx - x, ty - y) || 1;
         const dx = (tx - x) / length;
         const dy = (ty - y) / length;
         // Separate opposite directed edges and repeated (parallel) edges.
@@ -90,6 +91,15 @@ window.CatalogDiagrams = (() => {
         d = `M${x + dx * 13} ${y + dy * 13} Q${(x + tx) / 2 - dy * offset} ${(y + ty) / 2 + dx * offset} ${tx - dx * 16} ${ty - dy * 16}`;
         mx -= dy * offset / 2; my += dx * offset / 2;
       }
+      return {d, mx, my, x, y, tx, ty};
+    };
+    for (const [index, [a, b]] of model.edges.entries()) {
+      const pair = directed ? a + ":" + b : Math.min(a, b) + ":" + Math.max(a, b);
+      const copy = repeats.get(pair) || 0;
+      repeats.set(pair, copy + 1);
+      copies[index] = copy;
+      drawn[index] = {};
+      const {d, mx, my, x, y, tx, ty} = geometry(index);
       const inCorrect = correctEdges.has(index), inActual = actualEdges.has(index);
       const isEvidence = transition?.edge_index === index;
       const style = comparison ? inCorrect && inActual ? "shared" : inCorrect ? "correct" : inActual ? (wrong ? "wrong" : "correct") : "neutral" :
@@ -97,7 +107,7 @@ window.CatalogDiagrams = (() => {
       const attrs = {d, fill: "none", class: "graph-edge " + style, "data-edge-index": index};
       if (comparison && isEvidence) attrs["data-evidence-edge"] = "true";
       if (directed) attrs["marker-end"] = "url(#" + prefix + "-" + style + ")";
-      target.append(svg("path", attrs));
+      drawn[index].path = target.appendChild(svg("path", attrs));
       if (comparison) {
         const raw = exactInteger(model.weights ? model.weights[index] : 1);
         const ref = inCorrect ? effectiveCost(model, comparison.reference, index) : null;
@@ -109,7 +119,7 @@ window.CatalogDiagrams = (() => {
         if (isEvidence && !rows.length) rows.push({label: "!", style: "neutral"});
         if (rows.length) pendingLabels.push({index, mx, my, x, y, tx, ty, rows, isEvidence, active: inCorrect || inActual});
       } else if (Array.isArray(model.weights) && model.weights[index] !== undefined) {
-        target.append(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(model.weights[index])));
+        drawn[index].weight = target.appendChild(svg("text", {x: mx, y: my - 4, "text-anchor": "middle", class: "graph-weight"}, String(model.weights[index])));
       }
     }
     if (comparison) {
@@ -131,8 +141,8 @@ window.CatalogDiagrams = (() => {
           for (const distance of [25, -25, 43, -43, 62, -62, 82, -82]) {
             const bx = mx + along*dx + distance*nx, by = my + along*dy + distance*ny;
             const candidate = {left:bx-w/2,right:bx+w/2,top:by-h/2,bottom:by+h/2};
-            if (candidate.left >= 8 && candidate.right <= 632 && candidate.top >= 8 &&
-                candidate.bottom <= 402 && !occupied.some(o => overlaps(candidate,o))) { box=candidate; break; }
+            if (candidate.left >= 8 && candidate.right <= laid.width - 8 && candidate.top >= 8 &&
+                candidate.bottom <= laid.height - 8 && !occupied.some(o => overlaps(candidate,o))) { box=candidate; break; }
           }
           if (box) break;
         }
@@ -147,9 +157,10 @@ window.CatalogDiagrams = (() => {
         }
         if (isEvidence) group.append(svg("text",{x:w-7,y:10,"text-anchor":"middle",class:"edge-evidence-mark"},"!"));
         target.append(group);
+        drawn[index].badge = {group, dx: box.left - mx, dy: box.top - my};
       }
     }
-    return new Map(model.vertices.map(id => {
+    const nodes = new Map(model.vertices.map(id => {
       const [x, y] = points.get(id);
       const nodeTone = comparison ? correctNodes.has(id) && actualNodes.has(id) ? "shared" :
         correctNodes.has(id) ? "correct" : actualNodes.has(id) ? (wrong ? "wrong" : "correct") : "" :
@@ -172,6 +183,21 @@ window.CatalogDiagrams = (() => {
       target.append(node);
       return [id, node];
     }));
+    const incident = new Map(model.vertices.map(id => [id, []]));
+    model.edges.forEach(([a, b], index) => { incident.get(a)?.push(index); if (b !== a) incident.get(b)?.push(index); });
+    const place = (id, x, y) => {
+      points.set(id, [x, y]);
+      nodes.get(id).setAttribute("transform", `translate(${x} ${y})`);
+      for (const index of incident.get(id) ?? []) {
+        const shape = geometry(index), item = drawn[index];
+        item.path?.setAttribute("d", shape.d);
+        if (item.weight) { item.weight.setAttribute("x", shape.mx); item.weight.setAttribute("y", shape.my - 4); }
+        if (item.badge) item.badge.group.setAttribute("transform", `translate(${shape.mx + item.badge.dx} ${shape.my + item.badge.dy})`);
+      }
+    };
+    window.GraphLayout.makeDraggable(target, nodes, {width: laid.width, height: laid.height, radius: 15, key: layoutKey, move: place,
+      reset: () => window.GraphLayout.layout(model, {...layoutOptions, fresh: true}).points.forEach(([x, y], id) => place(id, x, y))});
+    return nodes;
   }
 
   const pathPanel = by("graph-path-comparison");

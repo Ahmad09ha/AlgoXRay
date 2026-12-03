@@ -157,20 +157,39 @@
         kids.get(c.parent).push(c);
       } else roots.push(c);
     }
-    const pos = new Map();
-    let leaf = 0, depthMax = 0;
-    function place(c, depth) {
-      depthMax = Math.max(depthMax, depth);
-      const ch = kids.get(c.id) || [];
-      if (!ch.length) pos.set(c.id, { x: leaf++, y: depth });
-      else {
-        ch.forEach(k => place(k, depth + 1));
-        const xs = ch.map(k => pos.get(k.id).x);
-        pos.set(c.id, { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: depth });
-      }
+    // Each box is as wide as its text; a subtree gets at least the width of its
+    // children side by side, so boxes and edges never overlap.
+    const label = c => c.function + "(" + c.args.replace(/^\w+=/, "").replace(/, \w+=/g, ", ") + ")";
+    const boxWidth = c => Math.max(78, Math.ceil(label(c).length * 7.3) + 22);
+    const GAP = 14, H = 64, PAD = 10;
+    const span = new Map();
+    const order = [];
+    const visit = [...roots].reverse();
+    while (visit.length) { const c = visit.pop(); order.push(c); (kids.get(c.id) || []).slice().reverse().forEach(k => visit.push(k)); }
+    for (let i = order.length - 1; i >= 0; i--) {
+      const c = order[i], ch = kids.get(c.id) || [];
+      const inner = ch.reduce((sum, k) => sum + span.get(k.id), 0) + GAP * Math.max(0, ch.length - 1);
+      span.set(c.id, Math.max(boxWidth(c), inner));
     }
-    roots.forEach(r => place(r, 0));
-    const W = 118, H = 64, width = Math.max(1, leaf) * W + 20, height = (depthMax + 1) * H + 20;
+    const base = new Map();
+    let depthMax = 0, left = PAD;
+    const stack = roots.map(r => [r, 0, null]).reverse();
+    const lefts = new Map();
+    for (const r of roots) { lefts.set(r.id, left); left += span.get(r.id) + GAP; }
+    while (stack.length) {
+      const [c, depth] = stack.pop();
+      depthMax = Math.max(depthMax, depth);
+      const from = lefts.get(c.id), width = span.get(c.id);
+      base.set(c.id, [from + width / 2, PAD + depth * H + 18]);
+      const ch = kids.get(c.id) || [];
+      const inner = ch.reduce((sum, k) => sum + span.get(k.id), 0) + GAP * Math.max(0, ch.length - 1);
+      let x = from + (width - inner) / 2;
+      for (const k of ch) { lefts.set(k.id, x); x += span.get(k.id) + GAP; }
+      for (let i = ch.length - 1; i >= 0; i--) stack.push([ch[i], depth + 1]);
+    }
+    const width = Math.max(120, left - GAP + PAD), height = (depthMax + 1) * H + 20;
+    const moved = story._recursionMoved || (story._recursionMoved = new Map());
+    const at = id => moved.get(id) || base.get(id);
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
@@ -178,35 +197,82 @@
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", "شجرة استدعاءات العودية");
     svg.style.width = Math.min(width, 1100) + "px";
-    const at = (id) => { const p = pos.get(id); return [10 + p.x * W + W / 2, 10 + p.y * H + 18]; };
+    const lines = [];
+    const setLine = item => {
+      const [x1, y1] = at(item.parent), [x2, y2] = at(item.child);
+      item.line.setAttribute("x1", x1); item.line.setAttribute("y1", y1 + 16);
+      item.line.setAttribute("x2", x2); item.line.setAttribute("y2", y2 - 16);
+    };
     for (const c of calls) {
-      if (!c.parent || !pos.has(c.parent)) continue;
-      const [x1, y1] = at(c.parent), [x2, y2] = at(c.id);
+      if (!c.parent || !base.has(c.parent)) continue;
       const line = document.createElementNS(ns, "line");
-      line.setAttribute("x1", x1); line.setAttribute("y1", y1 + 14); line.setAttribute("x2", x2); line.setAttribute("y2", y2 - 14);
       line.setAttribute("class", "rec-edge" + (c.call_step > step ? " future" : ""));
+      const item = {line, parent: c.parent, child: c.id};
+      setLine(item);
+      lines.push(item);
       svg.append(line);
     }
+    const toSvg = event => {
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return null;
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      return [Math.max(20, Math.min(width - 20, point.x)), Math.max(18, Math.min(height - 18, point.y))];
+    };
     for (const c of calls) {
-      const [x, y] = at(c.id);
+      const [x, y] = at(c.id), w = boxWidth(c);
       const state = c.call_step > step ? "future" : (c.return_step !== undefined && c.return_step <= step) ? "done" : "active";
       const g = document.createElementNS(ns, "g");
       g.setAttribute("class", "rec-node " + state);
+      g.setAttribute("transform", "translate(" + x + " " + y + ")");
+      g.style.touchAction = "none";
       const rect = document.createElementNS(ns, "rect");
-      rect.setAttribute("x", x - W / 2 + 6); rect.setAttribute("y", y - 16); rect.setAttribute("width", W - 12); rect.setAttribute("height", 32); rect.setAttribute("rx", 8);
+      rect.setAttribute("x", -w / 2); rect.setAttribute("y", -16); rect.setAttribute("width", w); rect.setAttribute("height", 32); rect.setAttribute("rx", 8);
       const t1 = document.createElementNS(ns, "text");
-      t1.setAttribute("x", x); t1.setAttribute("y", y - 2); t1.setAttribute("text-anchor", "middle");
-      t1.textContent = c.function + "(" + c.args.replace(/^\w+=/, "").replace(/, \w+=/g, ", ") + ")";
+      t1.setAttribute("x", 0); t1.setAttribute("y", -2); t1.setAttribute("text-anchor", "middle");
+      t1.textContent = label(c);
       const t2 = document.createElementNS(ns, "text");
-      t2.setAttribute("x", x); t2.setAttribute("y", y + 12); t2.setAttribute("text-anchor", "middle"); t2.setAttribute("class", "rec-ret");
+      t2.setAttribute("x", 0); t2.setAttribute("y", 12); t2.setAttribute("text-anchor", "middle"); t2.setAttribute("class", "rec-ret");
       t2.textContent = state === "done" && c.returned !== undefined ? "→ " + c.returned : state === "active" ? "… عم تشتغل" : "";
       const title = document.createElementNS(ns, "title");
       title.textContent = c.function + "(" + c.args + ")" + (c.returned !== undefined ? " = " + c.returned : "");
       g.append(title, rect, t1, t2);
-      g.addEventListener("click", () => go(Math.min(c.call_step, story.steps.length - 1)));
+      let start = null, dragged = false;
+      g.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        start = [event.clientX, event.clientY]; dragged = false;
+        g.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      });
+      g.addEventListener("pointermove", event => {
+        if (!start) return;
+        if (!dragged && Math.hypot(event.clientX - start[0], event.clientY - start[1]) < 4) return;
+        dragged = true;
+        g.classList.add("dragging");
+        const p = toSvg(event);
+        if (!p) return;
+        moved.set(c.id, p);
+        g.setAttribute("transform", "translate(" + p[0] + " " + p[1] + ")");
+        for (const item of lines) if (item.parent === c.id || item.child === c.id) setLine(item);
+      });
+      const finish = event => {
+        if (!start) return;
+        start = null;
+        g.classList.remove("dragging");
+        if (g.hasPointerCapture?.(event.pointerId)) g.releasePointerCapture(event.pointerId);
+        if (!dragged && event.type === "pointerup") go(Math.min(c.call_step, story.steps.length - 1));
+      };
+      g.addEventListener("pointerup", finish);
+      g.addEventListener("pointercancel", finish);
+      g.addEventListener("keydown", event => { if (event.key === "Enter") go(Math.min(c.call_step, story.steps.length - 1)); });
+      g.setAttribute("tabindex", "0");
       svg.append(g);
     }
-    const legend = el("p", "story-muted", "أخضر: رجعت بقيمتها · أزرق: عم تشتغل هلق (على المكدّس) · باهت: لسا ما انستدعت. اضغط على أي استدعاء لتروح لخطوته.");
+    svg.addEventListener("dblclick", event => {
+      if (event.target.closest(".rec-node") || !moved.size) return;
+      moved.clear();
+      renderRecursion();
+    });
+    const legend = el("p", "story-muted", "أخضر: رجعت بقيمتها · أزرق: عم تشتغل هلق (على المكدّس) · باهت: لسا ما انستدعت. اضغط على أي استدعاء لتروح لخطوته." + " فيك تسحب أي مربّع لتغيّر مكانه، ونقرتين على الفراغ بيرجّعو متل ما كانو.");
     const scroller = el("div", "story-rec-scroll");
     scroller.append(svg);
     box.append(scroller, legend);

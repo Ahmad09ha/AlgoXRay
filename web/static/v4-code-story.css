@@ -82,3 +82,7 @@
 .path-more, .raw-trace { margin-top: 10px; border: 1px dashed var(--workspace-line); border-radius: 8px; padding: 6px 10px; }
 .path-more > summary, .raw-trace > summary { cursor: pointer; color: var(--workspace-muted); font-size: .88rem; }
 .raw-trace[open] > summary { margin-bottom: 8px; }
+/* Movable recursion boxes. */
+.story-rec-svg .rec-node { cursor: grab; }
+.story-rec-svg .rec-node.dragging { cursor: grabbing; }
+.story-rec-svg .rec-node:focus-visible rect { stroke: #075b50; stroke-width: 3; }
