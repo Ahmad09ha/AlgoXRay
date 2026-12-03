@@ -30,9 +30,11 @@ def extent_matches(manifest, case, side):
         return peak==(0 if minimum else (case["t"]//2)*cap)
     runtime=DomainRuntime(manifest)
     for body in bodies:
+        prefix={}
         for f in runtime.fields:
             name=f["name"];v=body[name];kind=f["kind"]
-            d=runtime.resolve(f,body);lo,hi=d.lo,d.hi
+            d=runtime.resolve(f,prefix);lo,hi=d.lo,d.hi
+            prefix[name]=v
             if kind=="int":
                 if v!=(lo if minimum else hi):return False
             elif kind=="word":
@@ -48,6 +50,12 @@ def extent_matches(manifest, case, side):
                 if "ones" in f:
                     if v!=matrix_binary(f,None,side):return False
                 elif any(x!=(lo if minimum else hi) for row in v for x in row):return False
+            elif kind=="edges":
+                from .v4_domain_graph import check_edges
+                try:check_edges(f,v,body)
+                except ValueError:return False
+                weights=f.get("weights")
+                if weights and any(row[2]!=weights["min" if minimum else "max"] for row in v):return False
             else:return False
     return True
 

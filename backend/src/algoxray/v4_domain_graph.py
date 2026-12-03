@@ -57,7 +57,7 @@ def validate_edges_field(f, prior):
     w = f.get("weights")
     if w is not None and (type(w) is not dict or set(w) != {"min", "max"} or not all(_int(v) for v in w.values())
                           or not -MAX_INTEGER <= w["min"] <= w["max"] <= MAX_INTEGER):
-        raise ValueError("weights must be {min,max} integers within 10^15")
+        raise ValueError("weights must be {min,max} integers within the supported integer range")
     return f
 
 
@@ -90,6 +90,34 @@ def extent_values(f, extent):
 def capacity(n, directed, simple):
     """Largest number of distinct edges without self-loops."""
     return n * (n - 1) // (1 if directed else 2) if simple else None
+
+
+def count_interval(f, n):
+    """Exact edge-count feasibility interval at this vertex count."""
+    if f.get("tree"):
+        return n-1,n-1
+    lo=n-1 if f.get("connected") else 0
+    hi=MAX_EDGES
+    if f.get("simple"):
+        hi=min(hi,n*(n-1)//(1 if f.get("directed") and not f.get("acyclic") else 2))
+    elif f.get("acyclic") and n==1:
+        hi=0
+    return lo,hi
+
+
+def vertex_interval(f, lo, hi, min_edges, max_edges):
+    """Feasible vertex range for an edge-count interval, without rejection
+    sampling or allocating an adjacency structure."""
+    if f.get("connected"):
+        hi=min(hi,max_edges+1)
+    if lo>hi or count_interval(f,hi)[1]<min_edges:
+        raise GraphInfeasible("Edge-count requirements exceed the feasible vertex domain")
+    left,right=lo,hi
+    while left<right:
+        mid=(left+right)//2
+        if count_interval(f,mid)[1]>=min_edges:right=mid
+        else:left=mid+1
+    return left,hi
 
 
 def implied_predicates(f):

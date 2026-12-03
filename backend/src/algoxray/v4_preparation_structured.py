@@ -13,7 +13,7 @@ from .v4_test_plan import construct
 def supported(package):
     m=package["manifest"]
     if type(m) is GrammarPlan:return m.has_sequences()
-    return "repeat" in m or any(f["kind"] in ("ints","matrix","word") for f in m["fields"])
+    return "repeat" in m or any(f["kind"] in ("ints","matrix","word","edges") for f in m["fields"])
 
 def competing_graph_cases(package, seed, *, max_cases=2):
     """Reviewed graph-shaped packages: competing short and long routes.
@@ -48,6 +48,48 @@ def competing_graph_cases(package, seed, *, max_cases=2):
             if len(results)>=max_cases:return results
     return results
 
+def edge_topology_cases(package,seed,*,max_cases=8):
+    """Exercise structurally different legal edge lists; expected outputs
+    always come from the independent reviewed oracle."""
+    from .v4_domain_runtime import DomainRuntime,construct as build
+    from .v4_domain_graph import check_edges,count_interval
+    m=package["manifest"]
+    if type(m) is GrammarPlan or "repeat" in m:return []
+    runtime=DomainRuntime(m);fields={f["name"]:f for f in runtime.fields}
+    rng=random.Random(seed);out=[];seen=set()
+    for f in runtime.edges:
+        vertex=f["vertices_from"];v=fields[vertex]
+        for n in dict.fromkeys([min(v["max"],max(v["min"],6)),v["min"]]):
+            if not 2<=n<=10000:continue
+            b=f.get("base",1);vertices=list(range(b,b+n))
+            path=list(zip(vertices,vertices[1:]))
+            star=[(b,i) for i in vertices[1:]]
+            shapes=[("graph_path",path),("graph_star",star)]
+            if n>=3:shapes.extend([("graph_cycle",path+[(vertices[-1],b)]),("graph_disconnected",path[:-1])])
+            shapes.append(("graph_empty",[]))
+            if n>=4:
+                shapes.append(("graph_cycle_with_tail",path+[(vertices[2],b)]))
+                shapes.append(("graph_reversed_path",[(v,u) for u,v in reversed(path)]))
+                shapes.append(("graph_branching_tree",[(vertices[0],vertices[1]),(vertices[0],vertices[2]),*zip(vertices[2:],vertices[3:])]))
+            for label,edges in shapes:
+                count=len(edges);lo,hi=count_interval(f,n)
+                if not lo<=count<=hi:continue
+                pins={vertex:n}
+                if "count_from" in f:pins[f["count_from"]]=count
+                elif "count" in f and f["count"]!=count:continue
+                try:
+                    case=build(runtime,rng,"varied",scalar_overrides=pins)
+                    weights=f.get("weights")
+                    case[f["name"]]=[list(edge)+([weights["min"] if i%2==0 else weights["max"]] if weights else []) for i,edge in enumerate(edges)]
+                    check_edges(f,case[f["name"]],case)
+                    text=serialize(m,case)
+                    if parse_stdin(m,text)!=case or text in seen:continue
+                except (ValueError,TypeError,KeyError,OverflowError):continue
+                seen.add(text);out.append({"case":case,"kind":label,"field":f["name"]})
+                if len(out)>=max_cases:return out
+    return out
+
+
 def proposals(package, seed, *, max_cases=8):
     m=package["manifest"]
     if type(m) is GrammarPlan:return list(m.structured_cases(seed,max_cases))
@@ -60,6 +102,9 @@ def proposals(package, seed, *, max_cases=8):
             if parse_stdin(m,text)!=case or text in seen:return
         except (ValueError,TypeError,KeyError,OverflowError):return
         seen.add(text);results.append({"case":case,"kind":kind,"field":field})
+    for row in edge_topology_cases(package,seed,max_cases=max_cases):
+        add(row["case"],row["kind"],row["field"])
+    if len(results)>=max_cases:return results[:max_cases]
     for row in competing_graph_cases(package,seed):
         add(row["case"],row["kind"],row["field"])
     # Use a legal template at each size. Repeat bodies are deliberately mixed

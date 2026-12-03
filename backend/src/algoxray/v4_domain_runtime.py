@@ -98,6 +98,28 @@ class DomainRuntime:
             return Extent(base,base+n-1,rows=edge_count(f,values),cols=n)
         if kind=="int":
             lo,hi=_scalar_interval(f,values,self._incoming[f["name"]])
+            # Graph size constraints must shape scalar draws before allocating
+            # edges. In particular n=1 implies m=0 for a simple graph.
+            from .v4_domain_graph import count_interval,vertex_interval,GraphInfeasible
+            for edge in self.edges:
+                if edge.get("tree"):continue
+                name=f["name"];vertex=edge["vertices_from"];count=edge.get("count_from")
+                if count==name:
+                    if vertex in values:
+                        lower,upper=count_interval(edge,values[vertex])
+                    else:
+                        parent=next(x for x in self.fields if x["name"]==vertex)
+                        lower=count_interval(edge,parent["min"])[0]
+                        upper=count_interval(edge,parent["max"])[1]
+                    lo,hi=max(lo,lower),min(hi,upper)
+                elif vertex==name:
+                    if count in values:mlo=mhi=values[count]
+                    elif count:
+                        target=next(x for x in self.fields if x["name"]==count)
+                        mlo,mhi=target["min"],target["max"]
+                    else:mlo=mhi=edge["count"]
+                    lo,hi=vertex_interval(edge,lo,hi,mlo,mhi)
+            if lo>hi:raise GraphInfeasible("No feasible graph edge count for selected vertex count")
         elif kind=="word":
             lo,hi=word_bounds(f,values)
             return Extent(lo,hi,decimal=decimal_bounds(f) if "decimal_min" in f else None)
@@ -230,10 +252,10 @@ def _list_values(n,lo,hi,level,rng,f,pattern,number,edge_biased):
         else:values=[number(start,end) for _ in range(n)]
     return _ordered(values,f,pattern)
 
-def construct(runtime,rng,level,patterns=None,*,edge_biased=False):
+def construct(runtime,rng,level,patterns=None,*,edge_biased=False,scalar_overrides=None):
     """One constructor, distinct sampling policies retaining prior seeds."""
     from .v4_contracts import word_value
-    patterns=patterns or {}
+    patterns=patterns or {};scalar_overrides=scalar_overrides or {}
     def number(lo,hi):
         if edge_biased and level=="varied":return rng.choice([lo,hi,rng.randint(lo,hi)])
         return position(lo,hi,level,rng)
@@ -242,7 +264,12 @@ def construct(runtime,rng,level,patterns=None,*,edge_biased=False):
         if kind=="edges":
             from .v4_domain_graph import build_edges,extent_values
             return build_edges(f,extent_values(f,d),level,rng)
-        if kind=="int":return number(d.lo,d.hi)
+        if kind=="int":
+            if f["name"] in scalar_overrides:
+                value=scalar_overrides[f["name"]]
+                if not d.lo<=value<=d.hi:raise ValueError("Scalar override outside legal interval")
+                return value
+            return number(d.lo,d.hi)
         if kind=="word":
             if edge_biased:
                 return str(number(*d.decimal)) if d.decimal else word_value(f,rng,number(d.lo,d.hi))

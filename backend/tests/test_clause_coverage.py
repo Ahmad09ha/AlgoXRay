@@ -27,9 +27,14 @@ def routes_ir(simple, unresolved=()):
 
 def test_a_cited_sentence_does_not_cover_its_other_clauses():
     # 938D: the sentence is cited for the weights, but "vi ≠ ui" is represented nowhere.
-    blockers = compile_ir(ROUTES, routes_ir(False))["compiler"]["blockers"]
-    assert "Not represented: «vi ≠ ui» (an edge list states it with simple: true (or tree / acyclic))" in blockers
-    assert "Not represented: «There are no multiple routes connecting the same pair of cities» (set simple: true on the edge list and cite this sentence)" in blockers
+    raw=routes_ir(False)
+    mf={"fields":[f for row in raw["rows"] for f in row],"lines":[[f["name"] for f in row] for row in raw["rows"]]}
+    missing=coverage(ROUTES,mf,raw["evidence"])["unmapped"]
+    assert any("vi" in x and "ui" in x for x in missing)
+    assert any("multiple routes" in x for x in missing)
+    repaired=compile_ir(ROUTES,raw)
+    assert repaired["manifest"]["fields"][-1]["simple"] is True
+    assert not [x for x in repaired["compiler"]["blockers"] if x.startswith("Not represented")]
     fixed = compile_ir(ROUTES, routes_ir(True))["compiler"]
     assert not [x for x in fixed["blockers"] if x.startswith("Not represented")]
     clauses = {c["text"]: c for c in fixed["clause_coverage"]["clauses"]}
@@ -52,7 +57,8 @@ def test_a_note_stating_no_constraint_becomes_an_operator_note_when_every_clause
 
 
 def test_notes_keep_blocking_while_a_clause_is_unmapped_or_when_they_concern_the_output():
-    assert NOTE in compile_ir(ROUTES, routes_ir(False, [NOTE]))["compiler"]["blockers"]
+    unresolved=ROUTES.replace("Output\n", "It is guaranteed that every route has exactly one special color.\nOutput\n")
+    assert NOTE in compile_ir(unresolved, routes_ir(False, [NOTE]))["compiler"]["blockers"]
     output = "If several answers exist, any of them may be printed."
     c = compile_ir(ROUTES, routes_ir(True, [output]))["compiler"]
     assert output in c["blockers"] and c["model_notes"] == []

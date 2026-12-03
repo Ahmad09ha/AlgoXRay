@@ -459,8 +459,9 @@ def _word_atom(mf, word, start, end, graph):
         return mf.edge_flag(word) or mf.constraint_at(start, end)
     if word in ("simple", "unique", "permutation"):
         e = next((e for e in mf.edges if e.get("simple") or (e.get("tree") and not e.get("directed"))), None)
-        if word == "simple" and e:
-            return "%s.%s" % (e["name"], "simple" if e.get("simple") else "tree")
+        if word == "simple":
+            if e:return "%s.%s" % (e["name"], "simple" if e.get("simple") else "tree")
+            return mf.constraint_at(start,end)
         f = mf.ints("unique")
         if f and (word != "permutation" or mf.fields[f].get("max_from") or mf.fields[f].get("length_from")):
             return "%s.unique" % f
@@ -670,6 +671,42 @@ def repair_hint(atom, has_edges, clause=""):
 
 
 FLAG_WORDS = {"tree": WORDS[0][1], "connected": WORDS[1][1], "acyclic": WORDS[2][1], "directed": WORDS[3][1], "simple": _SIMPLE}
+
+
+def explicit_graph_guarantees(statement):
+    """Positive source evidence for an edge list, excluding examples and
+    illustrative output descriptions. A simple graph needs BOTH restrictions.
+    The caller must bind the evidence to exactly one unambiguous edge list."""
+    lines=[line.strip() for line in statement.splitlines()]
+    try:a=lines.index("Input");b=lines.index("Output",a+1)
+    except ValueError:return {}
+    chunks=[]
+    for i,line in enumerate(lines[:b]):
+        if i==a or not line:continue
+        for sentence in _SENTENCE.split(notation(line)):
+            if a<i<b or _MARKER.search(sentence) or _GIVEN.search(sentence):
+                chunks.append(sentence.strip())
+    def match(rx):
+        return [s for s in chunks if re.search(rx,s,re.I)]
+    # Direct declarations, rather than phrases such as "connected by an edge"
+    # or a graph appearing as an output choice.
+    connected=match(r"\b(?:given |input )?(?:graph|network)\s+(?:is|will be|must be)\s+(?:always )?connected\b|\b(?:given|have got|have)\s+(?:a|an)\s+connected\s+(?:non-directed |undirected |directed )?(?:graph|network)\b")
+    directed=match(r"\b(?:given|have got|have)\s+(?:a|an)\s+directed\s+graph\b|\b(?:graph|edges|arcs)\s+(?:is|are)\s+directed\b|\bdirected acyclic graph\b")
+    acyclic=match(r"\b(?:graph|input graph)\s+(?:is|will be)\s+acyclic\b|\bdirected acyclic graph\b|\bgraph\s+(?:has|contains)\s+no cycles\b")
+    tree=match(r"\b(?:given|have got|have)\s+(?:a|an)\s+(?:rooted )?tree\b|\b(?:given )?(?:graph|set of edges)\s+(?:is|specifies|forms)\s+a\s+(?:rooted )?tree\b")
+    simple=match(r"\b(?:given|have got|have)\s+(?:a|an)\s+simple\s+(?:undirected |directed )?graph\b|\bgraph\s+is\s+simple\b")
+    no_loop=match(r"\b(?:no|without)\s+(?:any )?(?:self-?loops?|loops)\b|\bno edge connects? (?:a |the )?(?:node|vertex) (?:with|to) itself\b|\bno (?:multiple|parallel|repeated|duplicate)\s+(?:edges|routes)\s+(?:or|and)\s+(?:self-?loops?|loops)\b|\b(?:[a-zA-Z]_\{?[ij]\}?|[a-zA-Z][ij]|[uvxy])\s*(?:\u2260|\\ne(?:q)?\b|!=)\s*(?:[a-zA-Z]_\{?[ij]\}?|[a-zA-Z][ij]|[uvxy])\b")
+    # Restrict a symbolic inequality to an edge-describing sentence.
+    no_loop=[s for s in no_loop if not re.search(r"\u2260|\\ne(?:q)?\b|!=",s) or re.search(r"\b(?:edge|edges|pair|pairs|vertices|friends|route|routes)\b",s,re.I)]
+    no_parallel=match(r"\b(?:no|without)\s+(?:any )?(?:multiple|parallel|repeated|duplicate)\s+(?:edges|routes|arcs|connections)\b|\bat most one (?:edge|route|arc|connection) between (?:any )?(?:two|each pair of)\b|\b(?:each|every) (?:unordered )?pair (?:is |are )?(?:listed|given|written|specified) at most once\b")
+    forbidden=re.compile(r"\b(?:may|can|might)\s+(?:contain|have|include)\b|\b(?:not necessarily|need not be|may not be|not guaranteed)\b",re.I)
+    def clean(items):return [s for s in items if not forbidden.search(s)]
+    result={}
+    for flag,items in (("connected",connected),("directed",directed),("acyclic",acyclic),("tree",tree)):
+        if clean(items):result[flag]=clean(items)
+    if clean(simple):result["simple"]=clean(simple)
+    elif clean(no_loop) and clean(no_parallel):result["simple"]=list(dict.fromkeys(clean(no_parallel)+clean(no_loop)))
+    return result
 
 
 def stating_sentences(statement, flag):

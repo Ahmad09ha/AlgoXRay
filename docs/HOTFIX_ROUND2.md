@@ -29,3 +29,19 @@ No published package data or release/final changes are part of this hotfix.
 - Benchmark preparation against the same inputs and model, without claiming an unmeasured speedup.
 - Revalidate older prepared artifacts against the new engine revision before promotion. Keep live package stores untouched until rollout checks pass.
 - Do not merge to release/final before successful end-to-end verification.
+
+## Follow-up: graph understanding and generation
+Root defects:
+- Boundary coverage returned false for every edge-list field, regardless of actual input.
+- Scalar n/m draws could be incompatible with graph feasibility and lose the intended boundary during retries.
+- Edge-list topology proposals were absent from the preparation warm-up.
+- Graph citation could recover a missing quote, but did not recover explicit flags omitted by the model.
+
+Changes:
+- The source compiler now recovers explicit connected/simple/tree/directed/acyclic guarantees for an unambiguous single edge list. Inferring simple requires evidence of both no loops and no parallel edges (or an explicit simple-graph declaration). Unknown/ambiguous properties are not assumed.
+- Construct vertex and edge count intervals jointly; verify true conditional extrema and graph legality, including weighted and empty edge lists.
+- Add deterministic path/star/cycle/disconnected/empty/branching/reversed-path proposals where legal. All use the same parser, round-trip check and reviewed oracle.
+- Imported actual Codeforces 292B, 893C and 580C through the existing importer. With deliberately incomplete authored IR, all three compiled without blockers, all 9 official examples parsed, and all 15 boundary/strategy generation cases round-tripped and recorded the intended level. 580C and 893C retain disclosed worker capacity caps.
+- Regression batch: 133 passed, 1 skipped. Four additional focused graph-pipeline tests passed; test cases independently validate graph properties and both scalar orders.
+- Two earlier regression tests intentionally expected a missing explicit graph flag to remain a blocker. They now distinguish the raw clause audit (still detects omissions) from compiler source recovery, and retain a genuinely unmapped-clause negative case.
+- No live-model-to-publication run is represented by the authored-IR verification. Original incident package/report is not recovered, and none of the live catalog data has been modified.

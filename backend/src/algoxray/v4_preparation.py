@@ -743,6 +743,9 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                 if sha(_canonical(manifest,case)) in seen:continue
                 if add(case,"reference_derived",level,"catalog",case_seed)=="accepted":break
         phase="quality_refinement"
+        for proposal in structured.edge_topology_cases(planning_package,seed):
+            if sha(_canonical(manifest,proposal["case"])) not in seen:
+                add(proposal["case"],"reference_derived","varied",proposal["kind"],seed)
         for case in quality.finite_cases(manifest,rows):
             if quality.identity(manifest,case) not in seen:
                 add(case,"reference_derived","varied","finite_body_coverage",seed)

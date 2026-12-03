@@ -200,6 +200,18 @@ def compile_ir(statement,ir,intake=None):
             if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
                 pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
             canonical_notes.append("constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
+    # Derive explicit graph guarantees before validating the model's shape.
+    # This is safe only with a single edge list; multiple graph ownership
+    # remains a semantic-review blocker rather than binding to the wrong field.
+    from .v4_clause_coverage import explicit_graph_guarantees
+    edge_fields=[f for f in manifest["fields"] if f.get("kind")=="edges"]
+    if len(edge_fields)==1:
+        edge=edge_fields[0]
+        for flag,quotes in explicit_graph_guarantees(statement).items():
+            if flag=="tree" and ("count" in edge or "count_from" in edge):continue
+            if not edge.get(flag):
+                edge[flag]=True
+                canonical_notes.append("graph guarantee derived from source: "+edge["name"]+"."+flag)
     graph_notes,graph_evidence=canonical_graph_counts(statement,manifest,ir.get("evidence",[]))
     if graph_notes:
         canonical_notes.extend(graph_notes);ir={**ir,"evidence":graph_evidence}
@@ -346,6 +358,8 @@ def cite_graph_flags(statement,manifest,evidence):
     The flag itself always comes from the draft.
     """
     from .v4_draft_review import GRAPH_WORDS,quote_in_source
+    from .v4_clause_coverage import explicit_graph_guarantees
+    proofs=explicit_graph_guarantees(statement)
     added=[]
     for f in manifest["fields"]:
         if f.get("kind")!="edges":continue
@@ -353,7 +367,8 @@ def cite_graph_flags(statement,manifest,evidence):
             if f.get(flag) is not True:continue
             if any(type(e) is dict and e.get("field")==f["name"] and e.get("attribute")==flag and type(e.get("quote")) is str
                    and quote_in_source(e["quote"],statement) and re.search(GRAPH_WORDS[flag],e["quote"],re.I) for e in evidence):continue
-            found=[s for s in stating_sentences(statement,flag) if quote_in_source(s,statement) and re.search(GRAPH_WORDS[flag],s,re.I)]
+            found=[s for s in proofs.get(flag,[])+stating_sentences(statement,flag)
+                   if quote_in_source(s,statement) and re.search(GRAPH_WORDS[flag],s,re.I)]
             if found:added.append({"field":f["name"],"attribute":flag,"quote":found[0][:600]})
     return added
 
