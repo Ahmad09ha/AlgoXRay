@@ -241,7 +241,8 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
         except (OSError,ValueError): pass
     cleanup_ok=True
     try:
-        proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         for stream,target in zip((proc.stdout,proc.stderr),buffers):
             t=threading.Thread(target=read,args=(stream,target),daemon=True); t.start(); readers.append(t)
         threading.Thread(target=write,daemon=True).start()
@@ -284,8 +285,8 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
         # --rm normally cleans successful containers; verify no named container remains.
         if proc is not None:
             try:
-                subprocess.run(["docker","rm","-f",name],capture_output=True,timeout=5)
-                check=subprocess.run(["docker","ps","-aq","--filter","name=^/"+name+"$"],capture_output=True,timeout=5)
+                subprocess.run(["docker","rm","-f",name],capture_output=True,timeout=5,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                check=subprocess.run(["docker","ps","-aq","--filter","name=^/"+name+"$"],capture_output=True,timeout=5,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                 cleanup_ok=cleanup_ok and check.returncode==0 and not check.stdout.strip()
             except (OSError,subprocess.TimeoutExpired): cleanup_ok=False
         for t in readers: t.join(.2)
