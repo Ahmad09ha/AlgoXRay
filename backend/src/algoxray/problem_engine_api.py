@@ -4,16 +4,10 @@ from fastapi import APIRouter,Request,HTTPException
 from .v4_api import Draft
 from .v4_gemini import provider_for
 from .v4_provider import ProviderError
-from .problem_engine_v3 import understand,CompileError,REVISION
+from .problem_engine_v3 import understand,CompileError
 
 def router_for_problem_engine(require_loopback,token):
     router=APIRouter(prefix="/api/v4/problem-engine")
-    @router.get("/capabilities")
-    def capabilities(request:Request):
-        require_loopback(request)
-        return {"revision":REVISION,"experimental":True,"lowering_target":2,
-                "approval_required":True,"max_model_calls":4,"wall_seconds":180,
-                "unsupported":["nested repeats","aggregate constraints","decimal input","arbitrary predicates","general semantic checker"]}
     @router.post("/draft")
     def draft(body:Draft,request:Request):
         require_loopback(request)

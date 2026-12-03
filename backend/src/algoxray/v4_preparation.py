@@ -410,25 +410,14 @@ def prepare(package, *, limits=PreparationLimits(), seed=2026, provider=None,
     return _prepare_core(package,limits=limits,seed=seed,provider=provider,run=run,image=image,cancel=cancel,
                          resume=resume,checkpoint=checkpoint,knowledge_context=knowledge_context,policy=policy)
 
-def prepare_composed(package, *, limits=PreparationLimits(), seed=2026, provider=None,
-                     run=execute_stdio, image=None, cancel=None, resume=None, checkpoint=None, policy="model"):
-    """Internal development only. No catalog/authoring or knowledge admission."""
-    return _prepare_core(package,limits=limits,seed=seed,provider=provider,run=run,image=image,cancel=cancel,
-                         resume=resume,checkpoint=checkpoint,policy=policy,native=True)
-
 def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume, checkpoint,
-                  knowledge_context=None, policy="model", native=False):
-    if native:
-        from .v4_composed_package import validate_composed_package
-        package=copy.deepcopy(package)
-        manifest=validate_composed_package(package)
-    else:
-        validate_package(package)
-        if "catalog" not in package or "test_plan" not in package:
-            raise ValueError("Preparation requires a reviewed catalog package")
-        manifest=package["manifest"]
-    planning_package={**package,"manifest":manifest} if native else package
-    oracle_kwargs={"input_domain":manifest} if native else {}
+                  knowledge_context=None, policy="model"):
+    validate_package(package)
+    if "catalog" not in package or "test_plan" not in package:
+        raise ValueError("Preparation requires a reviewed catalog package")
+    manifest=package["manifest"]
+    planning_package=package
+    oracle_kwargs={}
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise ValueError("Invalid seed")
     if policy not in PREPARATION_POLICIES:
@@ -466,15 +455,13 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
     model_errors = 0
     model_successes = 0
     prior_workers = []
-    knowledge = ({"scope":"advisory only; native development; retrieval unavailable",
-                  "guidance":list(GUIDANCE),"shape":{"schema_version":3,"composed":True},"reviewed_observations":[]}
-                 if native else copy.deepcopy(knowledge_context if knowledge_context is not None else knowledge_context_for(package)))
+    knowledge = copy.deepcopy(knowledge_context if knowledge_context is not None else knowledge_context_for(package))
     matrix_stop = "not_requested"
     matrix_extra_calls = 0
     context_info = {"status": "not_run"}
     phase = "oracle_and_boundaries"
     if resume is not None:
-        _validate_artifact_core(package, resume, session.image, allow_partial=True,native=native)
+        _validate_artifact_core(package, resume, session.image, allow_partial=True)
         if resume["stop_reason"] in ("oracle_unavailable", "reference_not_stable", "environment_changed", "reviewed_relation_conflict"):
             raise ValueError("Resolve the oracle or environment conflict before restarting")
         if len(resume["tests"]) > limits.cases or len(resume["mutants"]) > limits.mutants:
@@ -502,7 +489,6 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         planned = model_successes > 0 or (policy == "fixed" and any(d.get("status") == "executed" for d in decisions))
         return {
             "version": VERSION, "package_sha256": digest(package), "problem_id": package["manifest"]["id"],
-            **({"development_only":True} if native else {}),
             "engine_revision": session.revision, "image_id": session.image, "seed": seed,
             "limits": asdict(limits), "model": getattr(provider, "model", None), "policy": policy,
             "tool_versions": {"hypothesis": importlib.metadata.version("hypothesis"),
@@ -641,9 +627,6 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         One isolated batch observation ranks candidates; every pick still passes add()."""
         nonlocal context_info
         from . import v4_context_tests as ctx
-        if native:
-            context_info = {"status": "not_applicable"}
-            return
         reserve = 1 if (provider is not None or policy == "fixed") else 0
         slots = min(ctx.CONTEXT_PICKS, limits.cases - len(rows) - reserve)
         if slots <= 0:
@@ -785,7 +768,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                 break
             add(proposal["case"],"reference_derived","varied","competing_graph_routes",seed)
         def probe_repeated_relations(max_new=1, preferred_target=None, selected_by_model=False):
-            if native or "repeat" not in manifest or "checker" in package or policy in ("without_relations","fixed"):return []
+            if "repeat" not in manifest or "checker" in package or policy in ("without_relations","fixed"):return []
             added=[]
             # Only one observation per hypothesis family per artifact; a
             # negative observation is evidence, not a reason to delete it.
@@ -808,7 +791,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
         context_selection()
         # Preserve existing line-wise relation warmup; aggregate cases get
         # a bounded set of different hypotheses, not an unbounded scan.
-        if not native and "repeat" in manifest:
+        if "repeat" in manifest:
             aggregate=any(r["case"]["t"]>1 and quality._integer_output(r) is not None for r in rows)
             probe_repeated_relations(3 if aggregate else 1)
         if limits.matrix_calls and mutation_feedback and policy=="model" and len(candidates)<limits.mutants-1:
@@ -840,17 +823,17 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                 available = ["targeted_case", "boundary", "hypothesis"]
                 if package["test_plan"]["patterns"]:
                     available.append("pattern")
-                if not native and (symbolic.scalar_field(package) or any(f["kind"]=="word" for f in manifest["fields"])):
+                if (symbolic.scalar_field(package) or any(f["kind"]=="word" for f in manifest["fields"])):
                     available.append("literal_boundaries")
-                if not native and policy != "without_solver" and symbolic.supports(package):
+                if policy != "without_solver" and symbolic.supports(package):
                     available.append("symbolic_predicate")
                 if structured.supported(planning_package):
                     available.append("structured_cases")
                 if mutation_feedback and policy != "fixed" and len(candidates) < limits.mutants and (not limits.matrix_calls or 2*(len(rows)+select_suite(rows,candidates,matrix,relations,LEVELS,manifest=manifest)["unknown_pairs"]) <= min(limits.worker_calls-len(session.calls),limits.matrix_calls-matrix_extra_calls)):
                     available.append("semantic_mutation")
-                if not native and alive and policy != "fixed" and manifest.get("schema_version") == 2:
+                if alive and policy != "fixed" and manifest.get("schema_version") == 2:
                     available.append("hypothesis_target")
-                if not native and policy not in ("without_relations", "fixed") and "checker" not in package and (
+                if policy not in ("without_relations", "fixed") and "checker" not in package and (
                     ("repeat" in manifest and any(quality.relation_proposals(manifest,rows,relations))) or
                     ("repeat" not in manifest and any(f["kind"] == "ints" and not (f.get("sorted") or f.get("descending")) for f in manifest["fields"]))):
                     available.append("metamorphic_probe")
@@ -899,8 +882,6 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                         record["decision"] = proposal
                         proposal = _fill_decision(provider, proposal, data, manifest, session)
                     record["decision"] = proposal
-                    if native and proposal["tool"] not in available:
-                        raise ValueError("Unavailable composed preparation operation")
                     record["outcomes"] = []
                     if proposal["tool"] == "semantic_mutation":
                         if len(candidates) >= limits.mutants:
@@ -1054,33 +1035,24 @@ def validate_artifact(package, artifact, image, *, allow_partial=False, allow_le
     """Strict by default. Legacy suites may only replay after current-oracle revalidation."""
     return _validate_artifact_core(package,artifact,image,allow_partial=allow_partial,allow_legacy_replay=allow_legacy_replay)
 
-def validate_composed_artifact(package,artifact,image,*,allow_partial=False):
-    return _validate_artifact_core(package,artifact,image,allow_partial=allow_partial,native=True)
-
-def _validate_artifact_core(package,artifact,image,*,allow_partial=False,allow_legacy_replay=False,native=False):
+def _validate_artifact_core(package,artifact,image,*,allow_partial=False,allow_legacy_replay=False):
     image_id=_image_id(image)
     legacy=artifact.get("engine_revision")!=engine_revision()
     if artifact.get("image_id")!=image_id:
         raise ValueError("Prepared artifact environment changed")
     if legacy:
-        if native or allow_partial or not allow_legacy_replay:
+        if allow_partial or not allow_legacy_replay:
             raise ValueError("Prepared artifact environment changed")
         from .v4_preparation_compatibility import require_certificate
         require_certificate(package,artifact,image_id)
-    return _validate_saved_artifact(package,artifact,allow_partial=allow_partial,legacy=legacy,native=native)
+    return _validate_saved_artifact(package,artifact,allow_partial=allow_partial,legacy=legacy)
 
 
-def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=False, native=False):
+def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=False):
     """Structural verification only. Environment authority is checked by the caller."""
-    if native:
-        from .v4_composed_package import validate_composed_package
-        domain=validate_composed_package(package)
-        if artifact.get("development_only") is not True or artifact.get("relations"):
-            raise ValueError("Invalid composed development evidence")
-    else:
-        validate_package(package)
-        domain=package["manifest"]
-        if "development_only" in artifact:raise ValueError("Private artifact cannot enter public replay")
+    validate_package(package)
+    domain=package["manifest"]
+    if "development_only" in artifact:raise ValueError("Private artifact cannot enter public replay")
     if artifact.get("version") != VERSION or artifact.get("package_sha256") != digest(package):
         raise ValueError("Prepared artifact does not match package")
     if artifact.get("policy", "model") not in PREPARATION_POLICIES:
@@ -1202,13 +1174,9 @@ def replay(package, artifact, source, *, suite="core", limits=PreparationLimits(
     """Run saved materialized tests on a new source, without invoking the reference."""
     return _replay_core(package,artifact,source,suite=suite,limits=limits,run=run,image=image,cancel=cancel)
 
-def replay_composed(package,artifact,source,*,suite="core",limits=PreparationLimits(),run=execute_stdio,image=None,cancel=None):
-    """Explicit private development replay; never a catalog/student verdict."""
-    return _replay_core(package,artifact,source,suite=suite,limits=limits,run=run,image=image,cancel=cancel,native=True)
-
-def _replay_core(package,artifact,source,*,suite,limits,run,image,cancel,native=False):
+def _replay_core(package,artifact,source,*,suite,limits,run,image,cancel):
     session = Session(limits, image, run, cancel)
-    _validate_artifact_core(package,artifact,session.image,allow_legacy_replay=not native,native=native)
+    _validate_artifact_core(package,artifact,session.image,allow_legacy_replay=True)
     if suite not in ("core", "extended"):
         raise ValueError("Unknown suite")
     if type(source) is not str or not 0 < len(source.encode("utf-8")) <= MAX_SOURCE:
@@ -1246,7 +1214,6 @@ def _replay_core(package,artifact,source,*,suite,limits,run,image,cancel,native=
               "passed_selected_suite" if stop == "suite_finished" and len(results) == len(selected) and all(x == "match" for x in outcomes)
               else "inconclusive")
     return {"status": status, "stop_reason": stop, "scope": SCOPE, "suite": suite,
-            **({"development_only":True} if native else {}),
             "planned": len(selected), "executed": len(results), "results": results,
             "first_verified_ms": first_verified_ms, "first_verified_worker_calls": first_verified_worker_calls,
             "artifact_sha256": digest(artifact), "source_sha256": sha(source), "workers": session.calls}

@@ -55,7 +55,7 @@ start.bat                                   # يفتح http://127.0.0.1:8000
 - `fixtures/v4_catalog`: كتالوج المسائل الجاهزة.
 - `benchmarks/mvp_research`: بيانات التقييم اللي بتعتمد عليها بعض الاختبارات.
 - `tools`: الأدوات المستخدمة فعلاً (تحضير العامل، البصمات، الرحلات، القياس، النشر).
-- `docs/paper`، `docs/manuscript_draft.*`، `docs/poster.*`: الورقة والملصق.
+- `docs/paper`، `docs/poster.*`: الورقة والملصق.
 - `docs/dynamic_engines`: توثيق محرّكات الفهم والتلميح (DE-xx).
 
 ## Docker

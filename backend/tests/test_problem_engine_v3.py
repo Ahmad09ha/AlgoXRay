@@ -140,7 +140,7 @@ def test_api_preserves_author_guard_and_legacy_engine(monkeypatch):
     app=FastAPI();app.include_router(problem_engine_api.router_for_problem_engine(lambda request:None,"author"))
     c=TestClient(app)
     url="/api/v4/problem-engine"
-    assert c.get(url+"/capabilities").json()["revision"]==REVISION
+    assert c.get(url+"/capabilities").status_code==404
     assert c.post(url+"/draft",json={"statement":"Input","schema_version":2}).status_code==403
     assert c.post(url+"/draft",headers={"X-AlgoXRay-Token":"author"},json={"statement":"Input","schema_version":1}).status_code==422
     monkeypatch.setattr(problem_engine_api,"provider_for",lambda *a,**k:Sequence([make_ir([[integer()]])]*4))

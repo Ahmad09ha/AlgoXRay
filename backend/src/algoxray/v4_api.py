@@ -16,7 +16,7 @@ from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
 from .v4_openrouter import status as openrouter_status
 from .v4_groq import status as groq_status
-from .v4_authoring import import_problem,draft_reference
+from .v4_authoring import draft_reference
 from .v4_contracts import serialize,equal
 from .v4_engine import oracle
 from .v4_checker import judge_output
@@ -53,9 +53,6 @@ class FormulaTranscription(BaseModel):
     statement:str=Field(min_length=1,max_length=8000)
     intake:dict
     formulas:list[str]=Field(min_length=1,max_length=256)
-class ImportProblem(BaseModel):
-    model_config=ConfigDict(extra="forbid",strict=True)
-    url:str=Field(min_length=1,max_length=250)
 class DraftReference(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     manifest:dict
@@ -509,11 +506,6 @@ def router_for(require_loopback,token):
     def clear_cache(request:Request):
         guard(request);CACHE.clear()
         return {"status":"cleared",**CACHE.status()}
-    @router.get("/capabilities")
-    def capabilities(request:Request):
-        require_loopback(request)
-        from .v4_spec_v2 import capabilities as describe
-        return describe()
     @router.get("/packages")
     def packages(request:Request):
         require_loopback(request);return store.list(exclude_catalog=True)
@@ -590,11 +582,6 @@ def router_for(require_loopback,token):
             return {"status":"draft_unreviewed","manifest":m,**({"intake":body.intake} if body.intake else {}),"provenance":constraint_review["provenance"],"constraint_review":constraint_review,"model":body.model,"usage":getattr(provider,"usage",{}),"warning":"Check against original problem; supply independently reviewed reference and controls."}
         except ProviderError as exc:raise HTTPException(422,str(exc)) from None
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(422,{"message":"Unsupported or invalid draft; review and edit manually","reason":str(exc)[:160],"draft":r if type(r) is dict else None}) from None
-    @router.post("/packages/import")
-    def problem_import(body:ImportProblem,request:Request):
-        guard(request)
-        try:return import_problem(body.url)
-        except ValueError as exc:raise HTTPException(422,str(exc)) from None
     @router.post("/packages/reference")
     def reference_draft(body:DraftReference,request:Request):
         guard(request)

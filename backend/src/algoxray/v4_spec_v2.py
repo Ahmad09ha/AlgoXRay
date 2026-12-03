@@ -310,15 +310,3 @@ def case_schema(m):
             "cases":{"type":"array","items":schema,"minItems":r["min"],"maxItems":r["max"]}},
             "required":["t","cases"],"additionalProperties":False}
 
-def capabilities():
-    return {"schema_versions":[1,2],"legacy_version":"implicit when schema_version is absent",
-            "field_kinds":["int","word","ints","matrix"],
-            "v2":{"repeat":{"min":1,"max":MAX_CASES,"max_short_token_rows":MAX_SHORT_TOKEN_ROWS,"shape":{"t":"integer","cases":"array of body cases"}},
-                  "word_choices":{"max_choices":64,"token_length":100},"word_length_from":"Exact length from an earlier integer or word; alphabet only.","word_separator":"Single-character terms separated by a single alphabet delimiter; nonempty.","matrix_ones":"Exact ones count for a fixed binary matrix.","list_flags":["sorted","descending","unique"],"list_element_bounds":["min_from","max_from"],"max_list_length":150000,"max_word_length":1000,"scalar_relation_ops":sorted(OPS),
-                  "relations":"Earlier integer compared to later integer; conservative constructible intervals.",
-                  "constraints":"Up to 16 data-only predicates per input body (v4_domain_expr): arithmetic, aggregates, counts, digit functions, comparisons, all/any/not. Bounded retry generation; explicit failure otherwise.",
-                  "generation":["boundary_random","hypothesis"],"shrinking":"Validate every candidate."},
-            "semantic_checkers":[{"kind":"two_sum_indices","version":1,"scope":"Single body, two distinct indices summing to target or explicit no-solution token; owner review required."}],
-            "unsupported":["nested repeats","cross-case aggregate constraints","arbitrary predicates",
-                           "graph/tree invariants","interactive problems","arbitrary semantic checker code"],
-            "review_required":True}

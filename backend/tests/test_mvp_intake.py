@@ -92,5 +92,5 @@ def test_v2_draft_is_unreviewed_and_retains_source(monkeypatch):
     assert data["intake"]==intake
     assert any("repeated cases" in x for x in data["provenance"]["unresolved"])
     assert any("ordering and uniqueness" in x for x in data["provenance"]["unresolved"])
-    assert c.get("/api/v4/capabilities").json()["schema_versions"]==[1,2]
+    assert c.get("/api/v4/capabilities").status_code==404
     assert c.post("/api/v4/packages/draft",headers=headers,json={"schema_version":2,"statement":STATEMENT+" changed","intake":intake}).status_code==422
