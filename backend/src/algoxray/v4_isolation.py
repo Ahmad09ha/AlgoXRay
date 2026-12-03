@@ -211,7 +211,9 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
     benchmark = mode == "benchmark_uninstrumented"
     req = json.dumps({"source":source,"stdin":stdin,"seconds":seconds,"trace_limit":trace_limit,
                       "mode":mode,"announce_benchmark_start":benchmark,"output_cap":output_cap},ensure_ascii=True).encode()+b"\n"
-    started=time.monotonic()
+    # Host timings use perf_counter: on Windows with Python 3.12, monotonic ticks
+    # every 15.6 ms, so startup and elapsed times could not be told apart.
+    started=time.perf_counter()
     ready_at=None
     result={"status":"infrastructure_error"}
     proc=None
@@ -232,7 +234,7 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
                     awaiting_ready=False
                     if target.startswith(BENCHMARK_READY):
                         del target[:len(BENCHMARK_READY)]
-                        ready_at=time.monotonic()
+                        ready_at=time.perf_counter()
         except OSError: pass
     def write():
         try: proc.stdin.write(req); proc.stdin.close()
@@ -246,7 +248,7 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
         while proc.poll() is None:
             if cancel is not None and cancel.is_set(): result={"status":"cancelled"}; break
             if overflow.is_set(): result={"status":"output_limit"}; break
-            now=time.monotonic()
+            now=time.perf_counter()
             benchmark_started=ready_at
             if benchmark and (benchmark_started is None or benchmark_started-started>STARTUP_SECONDS):
                 if now-started>STARTUP_SECONDS:
@@ -290,7 +292,7 @@ def execute_stdio(source, stdin, *, seconds=1.0, trace_limit=128, image=None, ca
     if not cleanup_ok: result={"status":"infrastructure_error","detail":"container_cleanup_unconfirmed"}
     result.update(image_id=image_id,source_sha256=hashlib.sha256(source.encode()).hexdigest(),
                   input_sha256=hashlib.sha256(stdin.encode()).hexdigest(),
-                  elapsed_ms=round((time.monotonic()-started)*1000,2), requested_mode=mode, host_wall_limit_seconds=seconds+STARTUP_SECONDS,
+                  elapsed_ms=round((time.perf_counter()-started)*1000,2), requested_mode=mode, host_wall_limit_seconds=seconds+STARTUP_SECONDS,
                   trace_trust="guest_observation_not_authenticated",cleanup_confirmed=cleanup_ok)
     if benchmark:
         result.update(startup_limit_seconds=STARTUP_SECONDS, benchmark_wall_limit_seconds=seconds,
