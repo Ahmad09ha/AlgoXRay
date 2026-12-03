@@ -1,12 +1,16 @@
 """Shared bounded line codec for legacy and composed input domains."""
 import re
 
-_INTEGER=re.compile(r"[+-]?[0-9]{1,16}\Z")
+MAX_INTEGER = 2**63 - 1
+_INTEGER=re.compile(r"[+-]?[0-9]{1,19}\Z")
 
 def integers(tokens):
     if any(not _INTEGER.fullmatch(token) for token in tokens):
         raise ValueError("Expected bounded integer tokens")
-    return [int(token) for token in tokens]
+    values = [int(token) for token in tokens]
+    if any(not -MAX_INTEGER <= value <= MAX_INTEGER for value in values):
+        raise ValueError("Integer token outside supported numeric range")
+    return values
 
 class LineReader:
     def __init__(self,stdin,byte_limit):

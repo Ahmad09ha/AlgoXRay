@@ -80,9 +80,11 @@ def test_wrong_answer_summary_shows_case_and_next_step_and_buttons_open_tabs(pag
     assert "راجع السطر 2" in summary.locator(".ux-summary-next").inner_text()
     summary.get_by_role("button", name="التلميحات").click()
     assert page.locator("#hints").is_visible()
+    summary.get_by_role("button", name="\u0639\u062f\u0651\u0644 \u0627\u0644\u0643\u0648\u062f \u0648\u062d\u0644\u0651\u0644 \u0645\u0646 \u062c\u062f\u064a\u062f").click()
     # AX-R2-004: no re-verify button or tab; the student analyses the corrected code again.
     assert summary.get_by_role("button", name="صلّحت؟ تحقّق من التصحيح").count() == 0
-    assert page.locator("#repair").count() == 0
+    assert page.locator("#tab-repair, #repair").count() == 0
+    assert page.locator("#student-source").evaluate("(element) => document.activeElement === element")
     assert page.locator("#ux-steps li").nth(2).get_attribute("data-state") == "done"
 
 

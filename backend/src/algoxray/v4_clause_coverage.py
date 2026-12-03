@@ -75,7 +75,7 @@ _NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bnecessarily )(?<!\bmay not be )
 _GRAPH_CONTEXT = re.compile(r"\b(?:vert(?:ex|ices)|nodes?|edges?|graph)\b", re.I)
 _SIMPLE = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:self-?loops?|loops?|multiple|parallel|duplicate|repeated)\b|"
                      r"\b(?:does not|doesn't|do not|don't|cannot|can't|will not|won't)\s+(?:contain|have)\s+(?:any\s+)?(?:self-?loops?|loops?|multiple|parallel)\b|"
-                     r"\bwithout\s+(?:self-?loops?|loops?|multiple|parallel)\b|\bat most one\b|\bat most once\b|\bno two\b|\bno other pairs?\b", re.I)
+                     r"\bwithout\s+(?:self-?loops?|loops?|multiple|parallel)\b|\bat most one\b|\bat most once\b|\bno two\b|\bno other pairs?\b|\bno edge connects? (?:a |the )?(?:node|vertex) (?:with|to) itself\b", re.I)
 WORDS = (
     ("tree", re.compile(r"\btree\b", re.I)),
     ("connected", re.compile(_NOT + r"\bconnected\b(?!\s+(?:by|with|to|via|components?)\b)", re.I)),

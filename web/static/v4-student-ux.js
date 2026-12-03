@@ -141,6 +141,7 @@ window.StudentUX = (() => {
       host.dataset.layout = "case";
       actions.push(action("وين صار الغلط؟", () => openTab("trace", by("code-story") && !by("code-story").hidden ? "code-story" : null), true));
       actions.push(action("التلميحات", () => openTab("hints")));
+      actions.push(action("\u0639\u062f\u0651\u0644 \u0627\u0644\u0643\u0648\u062f \u0648\u062d\u0644\u0651\u0644 \u0645\u0646 \u062c\u062f\u064a\u062f", () => { const field=by("student-source"); field.scrollIntoView({block:"center"}); field.focus(); }));
       host.append(el("h3", "ux-summary-title", title), el("p", "ux-summary-detail", detail), grid);
       const next = el("p", "ux-summary-next");
       next.append(el("strong", "", "الخطوة الجاية: "), document.createTextNode(nextStepText(data)));

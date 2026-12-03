@@ -70,7 +70,7 @@ def plan_cases(problem):
     seen = set()
     for row in cases:
         token = row["stdin"].strip()
-        if not re.fullmatch(r"[+-]?\d{1,16}", token) or not low <= int(token) <= high:
+        if not re.fullmatch(r"[+-]?[0-9]{1,19}", token) or not low <= int(token) <= high:
             return cases, None
         seen.add(int(token))
 

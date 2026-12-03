@@ -4,6 +4,7 @@ Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
 import random
+from .v4_domain_codec import MAX_INTEGER
 from .v4_domain_shapes import word_extents, repair_word, flow_fields, flow_reductions, decimal_token
 
 VERSION=2
@@ -61,7 +62,7 @@ def validate_manifest(m):
         low, high = f["min"], f["max"]
         # DE-16: a free word's length may also be generated below its declared maximum.
         if "declared_max" in f and (f["kind"] not in ("int","word") or (f["kind"]=="word" and "alphabet" not in f)
-                                    or type(f["declared_max"]) is not int or not high<f["declared_max"]<=10**15):
+                                    or type(f["declared_max"]) is not int or not high<f["declared_max"]<=MAX_INTEGER):
             raise ValueError("A generation cap needs an integer field whose declared maximum is larger than its generated maximum")
         if f["kind"]=="int" and "positive_steps_from" in f:
             key=f["positive_steps_from"]
@@ -121,7 +122,7 @@ def validate_manifest(m):
     if any(f.get("kind")=="edges" for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
         raise ValueError("Lines must list every field exactly once in field order")
     if "repeat" in m:
-        if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max","total"} or any(type(v) is not int for k,v in repeat.items() if k!="total") or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=10**15):
+        if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max","total"} or any(type(v) is not int for k,v in repeat.items() if k!="total") or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=MAX_INTEGER):
             raise ValueError(f"repeat requires min/max within 1..{repeat_capacity(m)}")
         total=repeat.get("total")
         if total is not None:
@@ -132,7 +133,7 @@ def validate_manifest(m):
                 raise ValueError("Invalid repeated total")
             for item in items:
                 of=body.get(item.get("of")) if type(item) is dict else None
-                if (type(item) is not dict or set(item)!={"of","max"} or type(item["max"]) is not int or not 1<=item["max"]<=10**15
+                if (type(item) is not dict or set(item)!={"of","max"} or type(item["max"]) is not int or not 1<=item["max"]<=MAX_INTEGER
                         or of is None or of["kind"] not in ("int","ints","word")):
                     raise ValueError("Invalid repeated total")
                 peak=(of["max"] if of["kind"] in ("int","word") else of["length"] if "length" in of

@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from .v4_isolation import MAX_INPUT,MAX_SOURCE,LEGACY_MAX_INPUT,MAX_OUTPUT
 from .v4_domain_grammar import GrammarPlan
+from .v4_domain_codec import MAX_INTEGER
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
@@ -75,18 +76,18 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
         k=f.get("kind")
         base={"name","kind","min","max"}
         if k=="int":
-            if set(f)!=base or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid integer bounds")
+            if set(f)!=base or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER: raise ValueError("Invalid integer bounds")
         elif k=="word":
             validate_word(f,base,word_limit)
         elif k=="ints":
-            if set(f) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15: raise ValueError("Invalid list bounds")
+            if set(f) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER: raise ValueError("Invalid list bounds")
             if "length" in f:
                 if type(f["length"]) is not int or not 0<=f["length"]<=list_limit: raise ValueError("Invalid list length")
             else:
                 p=prior.get(f["length_from"]) if type(f["length_from"]) is str else None
                 if not p or p["kind"]!="int" or not 0<=p["min"]<=p["max"]<=list_limit: raise ValueError("Invalid dependent length")
         elif k=="matrix":
-            if not base<=set(f) or set(f)-base-{"rows","rows_from","cols","cols_from"} or type(f["min"]) is not int or type(f["max"]) is not int or not -10**15<=f["min"]<=f["max"]<=10**15:raise ValueError("Invalid matrix bounds")
+            if not base<=set(f) or set(f)-base-{"rows","rows_from","cols","cols_from"} or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER:raise ValueError("Invalid matrix bounds")
             for axis in ("rows","cols"):
                 if (axis in f)==(axis+"_from" in f):raise ValueError("Specify exactly one matrix dimension")
                 if axis in f:

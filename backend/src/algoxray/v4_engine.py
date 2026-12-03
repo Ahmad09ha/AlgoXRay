@@ -1,7 +1,7 @@
 """Bounded observational debugging for approved stdio packages. No universal correctness claim."""
 import time
 from collections import Counter
-from .v4_contracts import validate_package,serialize,generate,smaller,equal,digest,complexity
+from .v4_contracts import validate_package,serialize,generate,smaller,equal,digest,complexity,parse_stdin
 from .v4_isolation import execute_stdio
 from .v4_shrinking import failure_signature
 from .v4_checker import judge_output
@@ -130,10 +130,16 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                                      or result.get("source_sha256") != sha(src) or result.get("input_sha256") != sha(stdin)):
             return {"status": "infrastructure_error", "detail": "prepared_worker_identity_unavailable"}
         return result
+    validated_inputs=set()
     def pair(c,trace_limit=0):
         nonlocal attempts
         attempts+=1;ledger.pair_attempts+=1
         stdin=serialize(m,c)
+        # Reject broken generator/reducer output before invoking either solution.
+        if stdin not in validated_inputs:
+            if parse_stdin(m,stdin)!=c:
+                raise ValueError("Input does not round-trip through the approved manifest")
+            validated_inputs.add(stdin)
         if cancel is not None and cancel.is_set():return {"kind":"cancelled","case":c,"stdin":stdin}
         cached = saved.get(stdin)
         if cached is not None and trace_limit == 0:
@@ -286,6 +292,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     signature=failure_signature(original)
     budget=reduce_calls
     accepted=[]
+    skipped_unavailable=0
     checked={digest(original["case"])}
     stop_reason="budget_exhausted" if not budget else "signature_unavailable" if signature is None else "no_smaller_candidate"
     def reduction_snapshot(reason):
@@ -293,6 +300,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                 "reduced_complexity": complexity(m, found["case"]),
                 "signature": signature, "budget": budget, "probes": budget - reduce_calls,
                 "accepted": accepted, "stop_reason": reason,
+                "unavailable_reduction_probes": skipped_unavailable,
                 "scope": "Smallest compatible witness observed within budget. Accepted transformations preserve the recorded failure signature."}
 
     while reduce_calls > 0 and signature is not None:
@@ -311,7 +319,10 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                 ledger.partial["reduction"] = reduction_snapshot("cancelled")
                 return {"status": "cancelled", "attempts": attempts}
             if candidate["kind"] == "oracle_unavailable":
-                return {"status": "oracle_unavailable", "detail": candidate, "attempts": attempts}
+                # A failed optional probe cannot erase the original observed failure.
+                # Do not accept it as a witness; the best remaining pair still needs replay.
+                skipped_unavailable += 1
+                continue
             if failure_signature(candidate) == signature:
                 accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"]})
                 found = candidate
@@ -331,8 +342,18 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     def replay_case(expected,trace_limit,label):
         first=None
         for index in range(3):
-            replayed=pair(expected["case"],trace_limit if index == 0 or not catalog_search else 0)
+            limit=trace_limit if index == 0 or not catalog_search else 0
+            replayed=pair(expected["case"],limit)
             kind=replayed["kind"]
+            # Instrumentation is optional evidence, not the authority for a verdict.
+            # Only an unavailable trace may fall back; never mask an actual disagreement.
+            if catalog_search and limit and (
+                    (kind=="oracle_unavailable" and replayed.get("reference",{}).get("status") in ("timeout","infrastructure_error","output_limit")) or
+                    (kind=="inconclusive" and replayed.get("student",{}).get("status") in ("timeout","infrastructure_error","output_limit"))):
+                reduction["trace_unavailable"] = {"role": "reference" if kind=="oracle_unavailable" else "student",
+                    "status": replayed.get("reference" if kind=="oracle_unavailable" else "student",{}).get("status")}
+                replayed=pair(expected["case"],0)
+                kind=replayed["kind"]
             if kind=="cancelled":
                 return None,{"status":kind,"attempts":attempts}
             if kind=="oracle_unavailable":

@@ -14,6 +14,8 @@ guarantees such as "the graph is a tree" never depend on random retries. A
 request that cannot be built for the chosen n and count raises
 ``GraphInfeasible`` (a ValueError) instead of emitting an illegal graph.
 """
+from .v4_domain_codec import MAX_INTEGER
+
 FLAGS = ("directed", "simple", "connected", "tree", "acyclic")
 KEYS = {"name", "kind", "min", "max", "vertices_from", "base", "count", "count_from", "weights", *FLAGS}
 MAX_EDGES = 200000
@@ -54,7 +56,7 @@ def validate_edges_field(f, prior):
         raise ValueError("acyclic applies to directed graphs; an undirected acyclic connected graph is a tree")
     w = f.get("weights")
     if w is not None and (type(w) is not dict or set(w) != {"min", "max"} or not all(_int(v) for v in w.values())
-                          or not -10**15 <= w["min"] <= w["max"] <= 10**15):
+                          or not -MAX_INTEGER <= w["min"] <= w["max"] <= MAX_INTEGER):
         raise ValueError("weights must be {min,max} integers within 10^15")
     return f
 

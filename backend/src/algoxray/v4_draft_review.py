@@ -3,7 +3,7 @@ import hashlib,re,string
 ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
        "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights")
 # Source wording that states each graph guarantee (checked case-insensitively).
-GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bat most one(?:\s+[\w-]+){1,3}\s+(?:connect(?:s|ing)?|between)\b|\bappears? (?:at most )?(?:once|twice)\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
+GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bat most one(?:\s+[\w-]+){1,3}\s+(?:connect(?:s|ing)?|between)\b|\bappears? at most once\b|\b(?:each|every) (?:unordered )?pair (?:is |are )?(?:listed|given|written|specified) at most once\b|\bno edge connects? (?:a |the )?(?:node|vertex) (?:with|to) itself\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
 
 
 def pair_count_divisor(quote,count,vertices):

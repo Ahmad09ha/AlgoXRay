@@ -9,13 +9,13 @@ must fit the existing worker budget. No arbitrary predicates or eval.
 from dataclasses import dataclass
 from copy import deepcopy
 import random,re
-from .v4_domain_codec import LineReader,integers,format_tokens
+from .v4_domain_codec import LineReader,integers,format_tokens,MAX_INTEGER
 from .v4_isolation import MAX_INPUT
 
 MAX_ITEMS=250000
 MAX_RECORDS=150000
 MAX_LIST=150000
-MAX_INT=10**15
+MAX_INT=MAX_INTEGER
 MAX_DEPTH=6
 MAX_NODES=128
 _NAME=re.compile(r"[a-z][a-z0-9_]{0,39}\Z")

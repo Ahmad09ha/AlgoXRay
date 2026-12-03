@@ -100,12 +100,17 @@ class Catalog:
             finally:
                 path.unlink(missing_ok=True)
 
+    def _identity_checked(self, problem_id, package):
+        if package["manifest"]["id"] != problem_id:
+            raise ValueError("Catalog package identity mismatch. Refresh the catalog.")
+        return package
+
     def list(self):
         entries = self._entries()
         packages = {p["manifest"]["id"]: p for p in self._builtins()}
         for problem_id, entry in entries.items():
             if entry["enabled"]:
-                packages[problem_id] = self.store.load(entry["key"])
+                packages[problem_id] = self._identity_checked(problem_id, self.store.load(entry["key"]))
             else:
                 packages.pop(problem_id, None)
         return [public_problem(p) for p in packages.values()]
@@ -119,12 +124,12 @@ class Catalog:
         entry = self._entries().get(problem_id)
         if entry:
             if entry["enabled"] and entry["key"] == key and prepared_key in (None, entry.get("prepared_key")):
-                return self.store.load(key), entry.get("prepared_key")
+                return self._identity_checked(problem_id, self.store.load(key)), entry.get("prepared_key")
             if entry["enabled"] and prepared_key and any(
                 edition["key"] == key and edition.get("prepared_key") == prepared_key
                 for edition in entry.get("history", [])
             ):
-                return self.package_for_key(key), prepared_key
+                return self._identity_checked(problem_id, self.package_for_key(key)), prepared_key
         else:
             for package in self._builtins():
                 if package["manifest"]["id"] == problem_id and digest(package) == key:

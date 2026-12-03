@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const JOB_KEY = "algoxray-teacher-job";
   const state = {token: "", step: 1, intake: null, statement: "", samples: [], tags: [], url: "",
-    manifest: null, provenance: null, version: 1, job: null, timer: null, busy: false};
+    manifest: null, provenance: null, blockers: [], version: 1, job: null, timer: null, busy: false};
 
   const ERRORS = [
     [/Supply 2/, "أضف اختبارين مستقلين على الأقل مع نتيجتيهما، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات."],
@@ -29,13 +29,13 @@
 
   async function api(path, body) {
     const options = body === undefined ? {} : {method: "POST",
-      headers: {"Content-Type": "application/json", "X-AlgoXRay-Token": state.token}, body: JSON.stringify(body)};
+      headers: {"Content-Type": "application/json", "X-AlgoXRay-Token": state.token}, body: AlgoXRayJSON.stringify(body)};
     const response = await fetch(path, options);
     let data = null;
-    try { data = await response.json(); } catch (_) { data = {}; }
+    try { data = AlgoXRayJSON.parse(await response.text()); } catch (_) { data = {}; }
     if (!response.ok) {
       const detail = data?.detail;
-      const text = typeof detail === "string" ? detail : detail?.reason || detail?.message || JSON.stringify(detail || response.status);
+      const text = typeof detail === "string" ? detail : detail?.reason || detail?.message || AlgoXRayJSON.stringify(detail || response.status);
       const error = Error(text); error.payload = detail; throw error;
     }
     return data;
@@ -90,7 +90,7 @@
     }
     $("formula-box").hidden = !fields.children.length;
     $("problem-preview").hidden = false;
-    state.manifest = null; $("draft-result").hidden = true;
+    state.manifest = null; state.blockers = []; $("draft-result").hidden = true;
     status(r.warning || "", "neutral");
     refreshGates();
   }
@@ -149,9 +149,9 @@
       if (field.directed) parts.push("موجّهة");
       if (field.connected) parts.push("متصل");
     } else {
-      for (const [key, value] of Object.entries(field)) if (!["name", "kind"].includes(key)) parts.push(key + "=" + JSON.stringify(value));
+      for (const [key, value] of Object.entries(field)) if (!["name", "kind"].includes(key)) parts.push(key + "=" + AlgoXRayJSON.stringify(value));
     }
-    if (Number.isFinite(field.declared_max) && field.declared_max !== field.max)
+    if ((Number.isFinite(field.declared_max) || typeof field.declared_max === 'bigint') && field.declared_max !== field.max)
       parts.push("(في المسألة حتى " + num(field.declared_max) + "؛ الاختبارات المولّدة حتى " + num(field.max) + " لتبقى ضمن زمن التشغيل)");
     return parts.join(" · ");
   }
@@ -168,6 +168,7 @@
     $("repeat-note").hidden = !repeat;
     if (repeat) $("repeat-note").textContent = "المدخل يبدأ بعدد الحالات (من " + repeat.min + " إلى " + repeat.max + ")، ثم يتكرر الشكل أعلاه لكل حالة.";
     const blockers = d.compiler?.blockers ?? (d.provenance?.unresolved || []).filter(note => !note.startsWith("Manual semantic review:"));
+    state.blockers = blockers;
     $("blocker-list").replaceChildren(...blockers.map(text => { const li = document.createElement("li"); li.dir = "auto"; li.textContent = text; return li; }));
     $("blockers").hidden = !blockers.length;
     $("draft-result").hidden = false;
@@ -197,6 +198,7 @@
     $("published-note").textContent = published ? "هذه المسألة منشورة سابقاً (الإصدار " + published + "). سيُنشر إصدار جديد " + state.version + " بعد موافقتك." : "";
   }));
   $("to-step-3").addEventListener("click", () => {
+    if (!state.manifest || state.blockers.length) { status("\u064a\u062c\u0628 \u062d\u0633\u0645 \u0627\u0644\u0642\u064a\u0648\u062f \u0627\u0644\u0645\u0639\u0644\u0642\u0629 \u0642\u0628\u0644 \u0627\u0644\u0645\u062a\u0627\u0628\u0639\u0629.", "warning"); return; }
     if (!$("test-rows").children.length) for (const sample of state.samples) addTest(sample.stdin, sample.stdout, "published");
     // AX-002: a multi-case problem (t test cases) needs no second box: one example holds several cases.
     const boxes = state.manifest?.repeat ? 1 : 2;
@@ -265,6 +267,7 @@
 
   // ---------- Step 4: approve, prepare, publish ----------
   function refreshGates() {
+    $("to-step-3").disabled = state.busy || !state.manifest || state.blockers.length > 0;
     $("prepare-button").disabled = state.busy || !$("owner-reviewed").checked || !$("reference-origin").value.trim() || !!activeJob();
     const job = state.job;
     $("publish-button").disabled = state.busy || !(job?.status === "completed" && !job.readiness?.blocking?.length) || !$("quality-reviewed").checked;
@@ -312,7 +315,7 @@
         crashed ||= !["ok", "infrastructure_error"].includes(check.status); mismatched ||= check.status === "ok";
         const label = document.createElement("div"); label.textContent = "المدخل كما فهمه النظام:";
         const pre = document.createElement("pre"); pre.dir = "ltr";
-        const text = JSON.stringify(check.case);
+        const text = AlgoXRayJSON.stringify(check.case);
         pre.textContent = text.length > 400 ? text.slice(0, 400) + " …" : text;
         item.append(label, pre);
       }
