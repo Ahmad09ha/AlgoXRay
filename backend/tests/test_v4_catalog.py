@@ -330,3 +330,46 @@ def test_source_tags_backfill_preserves_package_digest(lanterns):
         assert public_problem(package)["tags"]==["curator label"]
     package["catalog"].update(url="https://example.com/contest/112/problem/A",tags=[])
     assert public_problem(package)["tags"]==[]
+
+
+def test_catalog_request_waits_for_running_operation(monkeypatch, tmp_path, lanterns):
+    """A second student request waits for the running one (for example a hint probe), not 409."""
+    from fastapi import FastAPI
+    from algoxray.v4_api import router_for
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow_first(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(10)
+        return analyze_package(*args, run=local_guest, **kwargs)
+
+    monkeypatch.setenv("ALGOXRAY_V4_PACKAGE_STORE", str(tmp_path / "packages"))
+    monkeypatch.setattr("algoxray.v4_api.analyze_package", slow_first)
+    app = FastAPI()
+    app.include_router(router_for(lambda request: None, "operator"))
+    client = TestClient(app)
+    payload = {"problem_id": "cf492b", "package_key": digest(lanterns), "source": DEFECT, "analysis_id": "a" * 32,
+               "mode": "trace", "stdin": "2 10\n1 3\n", "use_ai": False}
+    endpoint = "/api/v4/catalog/analyze"
+    with ThreadPoolExecutor() as executor:
+        first = executor.submit(client.post, endpoint, json=payload)
+        assert started.wait(5)
+        second = executor.submit(client.post, endpoint, json={**payload, "analysis_id": "b" * 32})
+        threading.Timer(0.5, release.set).start()
+        assert first.result(timeout=30).status_code == 200
+        response = second.result(timeout=30)
+    assert response.status_code == 200 and response.json()["status"] == "observed_mismatch"
+    monkeypatch.setattr("algoxray.v4_api.CATALOG_WAIT_SECONDS", 0.2)
+    calls.clear(); started.clear(); release.clear()
+    with ThreadPoolExecutor() as executor:
+        first = executor.submit(client.post, endpoint, json=payload)
+        assert started.wait(5)
+        assert client.post(endpoint, json={**payload, "analysis_id": "c" * 32}).status_code == 409
+        release.set()
+        assert first.result(timeout=30).status_code == 200
+

@@ -34,6 +34,9 @@ from .v4_execution_diagnostics import execution_diagnostics
 from .v4_preparation import PreparationLimits
 from .v4_preparation_jobs import PreparationJobs, publication_readiness
 
+# Longest wait for the shared execution lock on student catalog requests.
+CATALOG_WAIT_SECONDS = 120
+
 class Draft(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     statement:str=Field(min_length=1,max_length=8000)
@@ -361,7 +364,9 @@ def router_for(require_loopback,token):
 
     def catalog_operation(body, request, action, *, include_edition=False):
         require_loopback(request)
-        if not lock.acquire(blocking=False):
+        # A deferred hint runs the student's code a few times through this same
+        # path; a student request waits for that short run instead of failing.
+        if not lock.acquire(timeout=CATALOG_WAIT_SECONDS):
             raise HTTPException(409, "V4 busy")
         cancel = threading.Event()
         with active_lock:
