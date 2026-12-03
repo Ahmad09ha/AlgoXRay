@@ -550,7 +550,8 @@ function showModelHints(ai) {
   text("ai-hint-status", status);
   text("trace-ai-status", status);
   if(ai.learning_hints?.length || current?.learning_hints?.length){
-    text("ai-hint-status",ai.recovery?.status==="witness_passed"?"نجحت تجربة تصحيح محدودة على شاهد الفشل؛ راجع التلميحات المتدرجة.":ai.status==="pending"?"الموديل يحلل الأدلة ويختبر فرضياته...":ai.status==="ok"?"تحديث التلميحات جاهز. اضغط «أظهر التلميح التالي» للتدرج في الشرح.": "التلميحات المرصودة متاحة؛ لم يكتمل تحليل الموديل.");
+    text("ai-hint-status",ai.recovery?.status==="witness_passed"?"نجحت تجربة تصحيح محدودة على شاهد الفشل؛ راجع التلميحات المتدرجة.":ai.status==="pending"?"الموديل يحلل الأدلة ويختبر فرضياته...":ai.status==="ok"?"تحديث التلميحات جاهز. اضغط «أظهر التلميح التالي» للتدرج في الشرح.": ai.attempts > 0 ? "اقتراح الموديل لم يطابق القيم المسجّلة في التتبّع، فلم نعرضه. التلميحات المرصودة متاحة."
+        : "شرح الموديل غير متاح الآن. التلميحات المرصودة متاحة.");
     text("trace-ai-status","راجع التلميحات المتدرجة في تبويب التلميحات.");
     return;
   }
