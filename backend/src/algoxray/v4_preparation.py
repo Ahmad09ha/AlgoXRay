@@ -38,6 +38,22 @@ SCOPE = "Finite prepared observations under the reviewed package; not proof of c
 PREPARATION_POLICIES = ("model", "fixed", "without_mutation_feedback", "without_relations", "without_solver")
 
 
+def adaptive_search_saturated(*, policy, mandatory_complete, coverage, mutants, decisions, has_additional_tests):
+    """End repetitive model exploration only after the existing evidence is strong.
+
+    This never replaces publication checks, changes the fixed research policy,
+    or treats provider failures as evidence of saturation.
+    """
+    if policy!="model" or not mandatory_complete or not has_additional_tests:
+        return False
+    if not all(coverage.get(level) for level in GENERATED_LEVELS):
+        return False
+    if not any(m["status"]=="KILLED_WRONG_ANSWER" for m in mutants) or any(m["status"]=="UNRESOLVED" for m in mutants):
+        return False
+    recent=decisions[-3:]
+    return len(recent)==3 and all(d.get("status")=="executed" and d.get("new_tests")==0 and d.get("new_kills")==0 for d in recent) and len({d.get("decision",{}).get("tool") for d in recent})>=2
+
+
 @dataclass(frozen=True)
 class PreparationLimits:
     wall_seconds: int = 600
@@ -1001,6 +1017,12 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                                   new_tests=len(rows) - record["before_tests"],
                                   new_kills=sum(m["status"] == "KILLED_WRONG_ANSWER" for m in candidates) - record["before_killed"])
                     save_checkpoint()
+                if adaptive_search_saturated(policy=policy, mandatory_complete=mandatory<=seen,
+                        coverage=quality.coverage(manifest,rows), mutants=candidates, decisions=decisions,
+                        has_additional_tests=any(not r["mandatory"] for r in rows)):
+                    record["adaptive_stop"]="coverage_and_mutation_saturation"
+                    save_checkpoint()
+                    break
         # Fill unused mutation slots with distinct AST edits, but only when
         # there is room to verify them and finish the enlarged matrix.
         if limits.matrix_calls and mutation_feedback and policy=="model" and model_successes:

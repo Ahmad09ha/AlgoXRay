@@ -163,3 +163,20 @@ def test_grid_schema_and_source_evidence():
               [("rows_from","n rows"),("cols_from","m characters"),("alphabet","uppercase Latin letter")]]
     review=review_draft(text,{"schema_version":2,"fields":[grid]},evidence,[])
     assert review["uncited_attributes"] == []
+
+
+def test_adaptive_stop_requires_coverage_successful_stagnation_and_resolved_mutations():
+    from algoxray.v4_preparation import adaptive_search_saturated, GENERATED_LEVELS
+    args=dict(policy="model", mandatory_complete=True,
+              coverage={level:True for level in GENERATED_LEVELS},
+              mutants=[{"status":"KILLED_WRONG_ANSWER"}],
+              decisions=[{"status":"executed","new_tests":0,"new_kills":0,"decision":{"tool":t}}
+                         for t in ("boundary","hypothesis","targeted_case")],
+              has_additional_tests=True)
+    assert adaptive_search_saturated(**args)
+    for changes in ({"policy":"fixed"}, {"mandatory_complete":False}, {"coverage":{}},
+                    {"mutants":[{"status":"UNRESOLVED"}]}, {"has_additional_tests":False},
+                    {"decisions":args["decisions"][:2]},
+                    {"decisions":[{**d,"status":"rejected_or_unavailable"} for d in args["decisions"]]},
+                    {"decisions":[{**d,"new_tests":1} for d in args["decisions"]]}):
+        assert not adaptive_search_saturated(**{**args,**changes})

@@ -85,3 +85,7 @@
 }
 #review-box pre { white-space: pre-wrap; word-break: break-all; background: #fff; padding: .4rem .6rem; border-radius: .4rem; margin: .2rem 0 .4rem; color: var(--workspace-ink); }
 #review-box li[data-tone="positive"] { color: var(--workspace-accent-strong); }
+
+.teacher-progress .indeterminate { animation: teacher-working 1.6s ease-in-out infinite alternate; }
+@keyframes teacher-working { from { transform: translateX(0); } to { transform: translateX(230%); } }
+@media (prefers-reduced-motion: reduce) { .teacher-progress .indeterminate { animation: none; } }

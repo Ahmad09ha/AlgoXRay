@@ -343,8 +343,10 @@
     try { sessionStorage.setItem(JOB_KEY, job.job_id); } catch (_) {}
     $("prep-box").hidden = false;
     const seconds = Number.isFinite(job.elapsed_seconds) ? job.elapsed_seconds : 0;
-    const percent = job.status === "completed" ? 100 : Math.min(95, Math.round(100 * seconds / 600));
-    $("prep-bar").style.width = percent + "%";
+    // Elapsed time is not completion percentage. The preparation budget is a ceiling.
+    const bar = $("prep-bar");
+    bar.classList.toggle("indeterminate", activeJob());
+    bar.style.width = job.status === "completed" ? "100%" : activeJob() ? "30%" : "0%";
     $("prep-status").textContent = (STATUS[job.status] || job.status) +
       (activeJob() && PHASES[job.phase] ? " · " + PHASES[job.phase] : "") +
       " · اختبارات جاهزة: " + (job.tests ?? 0) + (seconds ? " · " + seconds + " ثانية" : "");
