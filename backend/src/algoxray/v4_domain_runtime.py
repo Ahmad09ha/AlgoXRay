@@ -157,7 +157,7 @@ class DomainRuntime:
         from .v4_contracts import _format_body
         from .v4_isolation import MAX_INPUT
         self.validate(c)
-        layout={"lines":self._manifest["lines"]} if self._edge_names else self._base
+        layout={"lines":self._manifest["lines"],"fields":self._base["fields"]} if self._edge_names else self._base
         if self.repeat is None:s=_format_body(layout,c,self._edge_names)
         else:s=str(c["t"])+"\n"+"".join(_format_body(layout,x,self._edge_names) for x in c["cases"])
         if len(s.encode("utf-8"))>MAX_INPUT:raise ValueError("Input too large")

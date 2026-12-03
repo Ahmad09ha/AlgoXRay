@@ -92,7 +92,7 @@ def validate_manifest(m):
                 or len(f["alphabet"])<2 or "length_from" in f or lo<1 or lo>hi):
                 raise ValueError("Separated words require a delimiter, term alphabet and nonempty odd length domain")
         if f["kind"]=="matrix" and "ones" in f:
-            if (type(f["ones"]) is not int or "rows" not in f or "cols" not in f or (low,high)!=(0,1)
+            if ("alphabet" in f or type(f["ones"]) is not int or "rows" not in f or "cols" not in f or (low,high)!=(0,1)
                 or not 0<=f["ones"]<=f["rows"]*f["cols"]):
                 raise ValueError("Exact ones count requires a fixed binary matrix")
         if f["kind"]=="word" and "length_from" in f:
@@ -189,7 +189,7 @@ def validate_manifest(m):
             total+=wire_bytes(f,prior)+max_count(f,prior);cells+=max_count(f,prior)*(3 if "weights" in f else 2)
         else:
             dims=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
-            total+=width*dims[0]*dims[1]+dims[0];cells+=dims[0]*dims[1]
+            total+=(dims[1]+1)*dims[0] if "alphabet" in f else width*dims[0]*dims[1]+dims[0];cells+=dims[0]*dims[1]
     if repeat is not None:
         total=total*repeat["max"]+len(str(repeat["max"]))+1
         cells=(cells+len(m["fields"]))*repeat["max"]

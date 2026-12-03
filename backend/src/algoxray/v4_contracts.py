@@ -87,14 +87,20 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
                 p=prior.get(f["length_from"]) if type(f["length_from"]) is str else None
                 if not p or p["kind"]!="int" or not 0<=p["min"]<=p["max"]<=list_limit: raise ValueError("Invalid dependent length")
         elif k=="matrix":
-            if not base<=set(f) or set(f)-base-{"rows","rows_from","cols","cols_from"} or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER:raise ValueError("Invalid matrix bounds")
+            if not base<=set(f) or set(f)-base-{"rows","rows_from","cols","cols_from","alphabet"} or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER:raise ValueError("Invalid matrix bounds")
+            axis_limit=32
+            if "alphabet" in f:
+                alphabet=f["alphabet"]
+                if type(alphabet) is not str or not re.fullmatch(r"[!-~]{1,94}",alphabet) or len(set(alphabet))!=len(alphabet) or (f["min"],f["max"])!=(0,len(alphabet)-1):
+                    raise ValueError("Character matrix requires unique printable ASCII alphabet and its exact index bounds")
+                axis_limit=1000
             for axis in ("rows","cols"):
                 if (axis in f)==(axis+"_from" in f):raise ValueError("Specify exactly one matrix dimension")
                 if axis in f:
-                    if type(f[axis]) is not int or not 1<=f[axis]<=32:raise ValueError("Invalid matrix dimension")
+                    if type(f[axis]) is not int or not 1<=f[axis]<=axis_limit:raise ValueError("Invalid matrix dimension")
                 else:
                     p=prior.get(f[axis+"_from"]) if type(f[axis+"_from"]) is str else None
-                    if not p or p["kind"]!="int" or not 1<=p["min"]<=p["max"]<=32:raise ValueError("Invalid dependent dimension")
+                    if not p or p["kind"]!="int" or not 1<=p["min"]<=p["max"]<=axis_limit:raise ValueError("Invalid dependent dimension")
         else: raise ValueError("Unsupported field kind")
         prior[f["name"]]=f
     lines=m["lines"]
@@ -113,7 +119,7 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
         elif f["kind"]=="ints":total+=width*(f["length"] if "length" in f else prior[f["length_from"]]["max"])
         else:
             sizes=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
-            total+=width*sizes[0]*sizes[1]
+            total+=sizes[0]*(sizes[1]+1) if "alphabet" in f else width*sizes[0]*sizes[1]
     if total>input_limit:raise ValueError("Maximum input size exceeds worker budget")
     return m
 
@@ -139,12 +145,17 @@ def validate_case(m,case):
 
 def _format_body(m,case,skip_empty=()):
     """Internal encoder: caller must already have validated the concrete body."""
-    def token(v):
+    alphabets={f["name"]:f["alphabet"] for f in m.get("fields",[]) if f["kind"]=="matrix" and "alphabet" in f}
+    def token(name):
+        v=case[name]
+        if name in alphabets:
+            alphabet=alphabets[name]
+            return "\n".join("".join(alphabet[x] for x in row) for row in v)
         if type(v) is list and v and type(v[0]) is list:return "\n".join(" ".join(map(str,row)) for row in v)
         return " ".join(map(str,v)) if type(v) is list else str(v)
     # An empty edge list occupies no line at all (zero edge rows follow).
     rows=[line for line in m["lines"] if not (len(line)==1 and line[0] in skip_empty and case[line[0]]==[])]
-    return "\n".join(" ".join(token(case[n]) for n in line) for line in rows)+"\n" if rows else ""
+    return "\n".join(" ".join(token(n) for n in line) for line in rows)+"\n" if rows else ""
 
 def serialize(m,case):
     if type(m) is GrammarPlan:return m.serialize(case)
@@ -258,9 +269,16 @@ def parse_stdin(manifest, stdin):
                 field = fields[name]
                 kind = field["kind"]
                 if kind == "matrix":
-                    matrix = [integers(tokens)]
+                    def decode_row(parts):
+                        if "alphabet" not in field:
+                            return integers(parts)
+                        alphabet=field["alphabet"]
+                        if len(parts)!=1 or any(ch not in alphabet for ch in parts[0]):
+                            raise ValueError("Invalid compact character matrix row for "+name)
+                        return [alphabet.index(ch) for ch in parts[0]]
+                    matrix = [decode_row(tokens)]
                     for _ in range(1, dimension(field, "rows", case)):
-                        matrix.append(integers(read_row()))
+                        matrix.append(decode_row(read_row()))
                     case[name] = matrix
                     tokens = []
                 elif kind == "ints":

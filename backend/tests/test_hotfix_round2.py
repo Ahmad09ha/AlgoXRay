@@ -123,3 +123,43 @@ def test_catalog_never_resolves_a_package_under_another_problem_identity(tmp_pat
     catalog._write({"cf580c": {**entry, "key": "other", "history": [entry]}})
     with pytest.raises(ValueError, match="identity mismatch"):
         catalog.resolve("cf580c", key, prepared_key="suite")
+
+
+def test_compact_character_grid_round_trip_generation_and_reduction():
+    from algoxray.v4_contracts import smaller
+    from string import ascii_uppercase
+    manifest = {**M, "fields": [
+        {"name":"n","kind":"int","min":2,"max":50},
+        {"name":"m","kind":"int","min":2,"max":50},
+        {"name":"grid","kind":"matrix","rows_from":"n","cols_from":"m","min":0,"max":25,"alphabet":ascii_uppercase}],
+        "lines":[["n","m"],["grid"]]}
+    validate_manifest(manifest)
+    raw = "3 4\nABCA\nXYZA\nZZZZ\n"
+    case = parse_stdin(manifest, raw)
+    assert case["grid"] == [[0,1,2,0],[23,24,25,0],[25,25,25,25]]
+    assert serialize(manifest, case) == raw
+    generated = list(generate(manifest, 17, 5))
+    assert any(c["n"]==50 and c["m"]==50 for c in generated)
+    assert all(parse_stdin(manifest,serialize(manifest,c))==c for c in generated)
+    assert all(parse_stdin(manifest,serialize(manifest,c))==c for c in list(smaller(manifest,case))[:10])
+    for invalid in ("2 2\nA B\nCC\n", "2 2\nAa\nBB\n", "2 2\nAAA\nBB\n", "2 2\nAA\n"):
+        with pytest.raises(ValueError):
+            parse_stdin(manifest, invalid)
+    bad=copy.deepcopy(manifest); bad["fields"][-1]["max"]=26
+    with pytest.raises(ValueError,match="Character matrix"):
+        validate_manifest(bad)
+
+
+def test_grid_schema_and_source_evidence():
+    from algoxray.problem_engine_v3 import core_field_schema
+    from algoxray.v4_draft_review import field_schema, review_draft
+    from jsonschema import validate
+    from string import ascii_uppercase
+    grid={"name":"grid","kind":"matrix","rows_from":"n","cols_from":"m","min":0,"max":25,"alphabet":ascii_uppercase}
+    validate(grid,core_field_schema())
+    validate(grid,field_schema(2))
+    text="Read n rows of m characters. Each character is an uppercase Latin letter."
+    evidence=[{"field":"grid","attribute":a,"quote":q} for a,q in
+              [("rows_from","n rows"),("cols_from","m characters"),("alphabet","uppercase Latin letter")]]
+    review=review_draft(text,{"schema_version":2,"fields":[grid]},evidence,[])
+    assert review["uncited_attributes"] == []

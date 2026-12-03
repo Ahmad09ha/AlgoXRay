@@ -44,6 +44,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: list ordering and uniqueness.",
     "Manual semantic review: exhaustive text choices.",
     "Manual semantic review: dependent word lengths.",
+    "Manual semantic review: compact character matrix dimensions and alphabet.",
     "Manual semantic review: positive decimal transition steps.",
     "Manual semantic review: balanced repeated flow and terminal state.",
     "Manual semantic review: exact positive decimal integer representation.",
@@ -111,8 +112,8 @@ def literal_numbers(quote):
     return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
 
 def alphabet_supported(value, quote):
-    lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters\b",quote,re.I) is not None
-    upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters\b",quote,re.I) is not None
+    lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters?\b",quote,re.I) is not None
+    upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters?\b",quote,re.I) is not None
     mixed=re.search(r"\b(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters\b",quote,re.I) is not None
     return ((value == string.ascii_lowercase and lower and not re.search(r"uppercase|capital",quote,re.I)) or
             (value == string.ascii_uppercase and upper and not re.search(r"lowercase|small",quote,re.I)) or
@@ -375,7 +376,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
     missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
-             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="word" and "length_from" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False))]
+             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="word" and "length_from" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False)) and not (f["kind"]=="matrix" and "alphabet" in f and a in ("min","max"))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
     pending=element_bound_hints(manifest,evidence,covered)+pending
     if manifest.get("schema_version")==2:
@@ -395,6 +396,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if any("positive_steps_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: positive decimal transition steps.")
         if any("required_groups" in f for f in manifest["fields"]):pending.append("Manual semantic review: required word character groups.")
         if any("separator" in f or "ones" in f for f in manifest["fields"]):pending.append("Manual semantic review: separated word syntax and binary matrix cardinality.")
+        if any(f["kind"]=="matrix" and "alphabet" in f for f in manifest["fields"]):pending.append("Manual semantic review: compact character matrix dimensions and alphabet.")
     if any("choices" in f for f in manifest["fields"]):pending.append("Manual semantic review: exhaustive text choices.")
     provenance={"statement_sha256":hashlib.sha256(statement.encode()).hexdigest(),"evidence":list(evidence),"unresolved":pending[:48]}
     return {"provenance":provenance,"checks":checks,"uncited_attributes":missing,
@@ -434,6 +436,9 @@ def field_schema(version=1):
         for cols in ("cols","cols_from"):
             variants.append(variant("matrix",{rows:{"type":"string"} if rows.endswith("_from") else {"type":"integer","minimum":1,"maximum":32},
                                                cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":32}}))
+            if version==2:
+                variants.append(variant("matrix",{"alphabet":{"type":"string"},rows:{"type":"string"} if rows.endswith("_from") else {"type":"integer","minimum":1,"maximum":1000},
+                                               cols:{"type":"string"} if cols.endswith("_from") else {"type":"integer","minimum":1,"maximum":1000}}))
     if version==2:
         variants.append(variant("int",{"positive_steps_from":{"type":"string"}}))
         variants.append(variant("int",{"flow_role":{"enum":["out","in"]}}))

@@ -62,7 +62,7 @@ def core_field_schema():
     for rows in ("rows","rows_from"):
         for cols in ("cols","cols_from"):
             variants.append(variant("matrix",{rows:label if rows.endswith("_from") else {"type":"integer","minimum":1},
-                                               cols:label if cols.endswith("_from") else {"type":"integer","minimum":1}}))
+                                               cols:label if cols.endswith("_from") else {"type":"integer","minimum":1}}, {"alphabet":label}))
     graph={"base":{"enum":[0,1]},"directed":{"type":"boolean"},"simple":{"type":"boolean"},"connected":{"type":"boolean"},
            "acyclic":{"type":"boolean"},"weights":{"type":"object","properties":{"min":number,"max":number},"required":["min","max"],"additionalProperties":False}}
     variants.append(variant("edges",{"vertices_from":label,"count_from":label},graph))
@@ -953,7 +953,7 @@ Field kinds:
   an exact integer larger than 10^15 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
-  matrix {min,max per cell, rows or rows_from, cols or cols_from}.
+  matrix {min,max per cell, rows or rows_from, cols or cols_from}. For compact character grids (one string per row without spaces), add alphabet as the complete allowed character string, min=0 and max=len(alphabet)-1. Internal cell values are alphabet indices; stdin is serialized as characters. Cite the alphabet and both dimensions, not derived indices. Do not encode character grids as space-separated integer cells.
   edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
     {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);
      optional directed, simple (no self-loops or repeated edges), connected, acyclic, weights {min,max}}. Set only what the statement states.
@@ -974,7 +974,7 @@ predicate grammar (JSON, nothing else is accepted):
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
   example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
-A matrix field is visible to constraints as its row-major list of cells.
+A matrix field is visible to constraints as its row-major list of cells (alphabet indices for compact character matrices).
 output.policy is tokens unless exact, unordered or explicit float tolerance is required; tolerance and output_count belong only to float_tokens.
 Return precise source evidence (exact quotations) for every field bound, length and choice.
 Use unresolved only for nested repeats, cross-case sums, graph/tree constraints, guarantees that the constraint grammar cannot state,
