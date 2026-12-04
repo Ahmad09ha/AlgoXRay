@@ -137,7 +137,6 @@ window.StudentUX = (() => {
       host.dataset.layout = "case";
       actions.push(action("وين صار الغلط؟", () => openTab("trace", by("code-story") && !by("code-story").hidden ? "code-story" : null), true));
       actions.push(action("التلميحات", () => openTab("hints")));
-      actions.push(action("صلّحت؟ تحقّق من التصحيح", () => openTab("repair", "candidate")));
       host.append(el("h3", "ux-summary-title", title), el("p", "ux-summary-detail", detail), grid);
       const next = el("p", "ux-summary-next");
       next.append(el("strong", "", "الخطوة الجاية: "), document.createTextNode(nextStepText(data)));

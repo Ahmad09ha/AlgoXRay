@@ -49,15 +49,6 @@
 .pp-title{font-weight:600;color:#17302b;overflow-wrap:anywhere}
 .pp-meta{grid-column:2;font-size:.78rem;color:#5d6f69}
 .pp-empty{margin:8px;color:#5d6f69}
+.pp-item.pp-highlight{outline:2px dashed #0f6b5c;outline-offset:-2px}
+.analyze-target{margin:6px 0 0;font-weight:600;color:#0f4f44}
 
-/* AX-007: re-verify summary (v4-recheck-summary.js). */
-#checks:has(.rc-totals){flex-direction:column;flex-wrap:nowrap}
-#checks li.rc-totals{font-weight:700;font-size:.92rem}
-#checks li.rc-group{display:flex;justify-content:space-between;gap:12px}
-#checks li.rc-group .rc-count{font-variant-numeric:tabular-nums}
-#checks li.rc-failure,#checks li.rc-diff{background:#fff}
-#checks li.rc-failure summary,#checks li.rc-diff summary{cursor:pointer;font-weight:600}
-#checks li.rc-note{border:0;background:none;color:#5d6f69}
-.rc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:8px}
-.rc-io pre{margin:4px 0 0;padding:6px 8px;background:#f6f8f7;border-radius:6px;white-space:pre-wrap;max-height:10rem;overflow:auto;font-size:.8rem}
-.rc-io-label{font-size:.78rem;color:#5d6f69}

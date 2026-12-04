@@ -31,7 +31,6 @@ print(len(seen))
 let problems = [];
 let run = null;
 let current = null;
-let repair = null;
 let performanceReport = null;
 let selectedWitness = null;
 let judgmentWitness = null;
@@ -89,11 +88,9 @@ function filterProblems(preferred = by("problem").value, chooseFirst = true) {
 }
 
 function clearResult() {
-  current = repair = performanceReport = selectedWitness = judgmentWitness = null;
+  current = performanceReport = selectedWitness = judgmentWitness = null;
   by("results").hidden = true;
   text("status", "");
-  text("recheck-result", "");
-  by("checks").replaceChildren();
 }
 
 function showProblem() {
@@ -107,6 +104,7 @@ function showProblem() {
   by("problem-link").hidden = !problem?.url;
   by("problem-format").hidden = true;
   text("trust", "");
+  text("analyze-target", "");
   text("statement", problem?.statement ?? (problems.length ? (by("problem").options.length > 1 ? "\u0627\u062e\u062a\u0631 \u0645\u0633\u0623\u0644\u0629 \u0645\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629." : "\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u0626\u0644 \u0645\u0637\u0627\u0628\u0642\u0629.") : "\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u0626\u0644 \u0645\u062a\u0627\u062d\u0629."));
   if (!problem) return;
   for (const tag of problem.tags) {
@@ -128,10 +126,17 @@ function showProblem() {
     accepted_reported_by_curator: "مرجع أبلغ مجهّز المسألة عن قبول إرساله"
   };
   text("trust", trust[problem.trust_basis]);
+  text("analyze-target", "ستُحلَّل مقابل: " + problemName(problem));
+}
+
+// AX-R2-007: the student always sees which problem the code will be judged against.
+function problemName(problem) {
+  const title = window.ProblemPicker?.cleanTitle(problem) ?? problem.title ?? problem.id;
+  return (problem.code ? problem.code + " — " : "") + title;
 }
 
 function setBusy(busy) {
-  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "graph-example", "candidate", "recheck",
+  for (const id of ["problem-search", "problem-tag", "hint-model", "hint-cloud-consent", "student-source", "manual-input", "source-upload", "graph-example",
     "performance-measure", "performance-compare", "performance-size-field", "performance-sizes", "performance-candidate"]) {
     by(id).disabled = busy;
   }
@@ -257,8 +262,6 @@ function render(data, mode) {
   shownHints = 1;
   showHints();
   showModelHints(data.ai);
-  by("repair-form").hidden = data.status !== "observed_mismatch";
-  by("candidate").value = data.student_source || "";
   by("results").hidden = false;
   selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large) ? "trace" : "judgment");
   window.StudentUX?.summary(data, witness);
@@ -615,54 +618,32 @@ function focusTrace(position) {
   (by("execution-map").hidden ? by("tab-trace") : by("step")).focus();
 }
 
-async function start(mode, rechecking = false) {
+async function start(mode) {
   if (run) return;
   const problem = problems.find(item => item.id === by("problem").value);
-  const source = rechecking ? current?.student_source : by("student-source").value;
+  const source = by("student-source").value;
   if (!problem || !source?.trim()) {
     text("status", "اختر مسألة وأضف حل Python.");
     return;
   }
   const body = { problem_id: problem.id, package_key: problem.key, source, mode,
     analysis_id: crypto.randomUUID().replaceAll("-", "") };
-  if (mode === "trace") body.stdin = rechecking ? current.witness.stdin : by("manual-input").value;
-  if (rechecking) {
-    body.package_key = current.problem.key;
-    body.candidate = by("candidate").value;
-    if (!body.candidate.trim()) {
-      text("recheck-result", "ألصق الحل المعدّل أولًا.");
-      return;
-    }
-    body.original_stdin = current.original_witness?.stdin || null;
-    body.prepared_artifact_sha256 = current.search?.prepared_artifact_sha256 || null;
-  } else {
-    body.model = by("hint-model").value;
-    body.cloud_consent = !localModel(body.model) && by("hint-cloud-consent").checked;
-    body.defer_ai = true;
-    clearResult();
-  }
+  if (mode === "trace") body.stdin = by("manual-input").value;
+  body.model = by("hint-model").value;
+  body.cloud_consent = !localModel(body.model) && by("hint-cloud-consent").checked;
+  body.defer_ai = true;
+  clearResult();
   run = body.analysis_id;
   setBusy(true);
-  text("status", rechecking ? "إعادة تشغيل الشاهد والاختبارات الإضافية…" :
-    mode === "trace" ? "تشغيل المدخل المحدد وجمع التتبّع…" : "تشغيل الاختبارات والبحث عن حالة فشل…");
+  text("status", mode === "trace" ? "تشغيل المدخل المحدد وجمع التتبّع…" : "تشغيل الاختبارات والبحث عن حالة فشل…");
   try {
-    const result = await request(rechecking ? "/recheck" : "/learning/analyze", body);
+    const result = await request("/learning/analyze", body);
     if (run !== result.analysis_id) return;
-    if (rechecking) {
-      repair = result;
-      const progress = Number.isInteger(result.planned_cases)
-        ? " " + (result.checks?.length ?? 0) + "/" + result.planned_cases + " فحصاً." : "";
-      text("recheck-result", (result.status === "passed_named_tests" ? "اجتاز الحل المعدّل جميع الفحوص المحددة." :
-        result.status === "cancelled" ? "أُلغيت إعادة التحقق." : "لم يجتز الحل المعدّل جميع الفحوص المحددة.") + progress);
-      // AX-007: counts by kind and failures first, instead of one chip per check.
-      window.RecheckSummary.render(by("checks"), result, current?.student_source);
-    } else {
-      const { explanation_key: key, ...analysis } = result;
-      render(analysis, mode);
-      by("verdict").focus({preventScroll: true});
-      by("results").scrollIntoView({block: "start"});
-      if (key) void attachModelExplanation(analysis, key);
-    }
+    const { explanation_key: key, ...analysis } = result;
+    render(analysis, mode);
+    by("verdict").focus({preventScroll: true});
+    by("results").scrollIntoView({block: "start"});
+    if (key) void attachModelExplanation(analysis, key);
     text("status", "");
   } catch (error) {
     text("status", error.message);
@@ -723,10 +704,16 @@ async function measurePerformance(comparing) {
 }
 
 by("editor").addEventListener("submit", event => { event.preventDefault(); start("search"); });
-by("repair-form").addEventListener("submit", event => { event.preventDefault(); start("trace", true); });
 by("trace-run").addEventListener("click", () => start("trace"));
 // AX-008: choosing a problem also re-enables analysis (not only a search did).
-by("problem").addEventListener("change", () => { showProblem(); setBusy(Boolean(run)); });
+by("problem").addEventListener("change", () => {
+  const before = displayedProblemId;
+  showProblem();
+  setBusy(Boolean(run));
+  const problem = problems.find(item => item.id === by("problem").value);
+  if (before && problem && before !== problem.id && by("student-source").value.trim())
+    text("status", "تغيّرت المسألة إلى «" + problemName(problem) + "». الكود الملصوق لم يتغيّر؛ تأكّد أنه لهذه المسألة.");
+});
 by("problem-search").addEventListener("input", () => filterProblems());
 by("problem-tag").addEventListener("change", () => filterProblems());
 by("hint-model").addEventListener("change", () => {
@@ -835,7 +822,7 @@ for (const tab of tabs) {
 }
 by("export").addEventListener("click", () => {
   if (!current) return;
-  const report = {analysis: current, ...(repair ? {recheck: repair} : {}), ...(performanceReport ? {performance: performanceReport} : {})};
+  const report = {analysis: current, ...(performanceReport ? {performance: performanceReport} : {})};
   const blob = new Blob([JSON.stringify(report, null, 2)], {type: "application/json"});
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);

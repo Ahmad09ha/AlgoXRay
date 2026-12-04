@@ -6,18 +6,17 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=11">
+  <link rel="stylesheet" href="/static/v4-catalog.css?rev=12">
   <script src="/static/v4-catalog-plot.js" defer></script>
   <script src="/static/v4-graph-layout.js?rev=1" defer></script>
   <script src="/static/v4-catalog-diagrams.js?rev=8" defer></script>
   <link rel="stylesheet" href="/static/v4-code-story.css?rev=5">
   <script src="/static/v4-catalog-performance.js?rev=2" defer></script>
   <script src="/static/v4-code-story.js?rev=3" defer></script>
-  <link rel="stylesheet" href="/static/v4-student-ux.css?rev=3">
-  <script src="/static/v4-student-ux.js?rev=1" defer></script>
-  <script src="/static/v4-problem-picker.js?rev=1" defer></script>
-<script src="/static/v4-recheck-summary.js?rev=1" defer></script>
-<script src="/static/v4-catalog.js?rev=18" defer></script>
+  <link rel="stylesheet" href="/static/v4-student-ux.css?rev=4">
+  <script src="/static/v4-student-ux.js?rev=2" defer></script>
+  <script src="/static/v4-problem-picker.js?rev=2" defer></script>
+<script src="/static/v4-catalog.js?rev=19" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -98,6 +97,7 @@
         <textarea id="manual-input" rows="3" dir="ltr" spellcheck="false"></textarea>
         <button id="trace-run" type="button">تتبّع هذا المدخل</button>
       </details>
+      <p id="analyze-target" class="analyze-target" dir="auto" aria-live="polite"></p>
       <div class="editor-actions">
         <button type="submit" id="analyze" class="primary" disabled>حلّل الكود</button>
         <button type="button" id="cancel" hidden>إلغاء</button>
@@ -121,7 +121,6 @@
       <button type="button" id="tab-trace" role="tab" aria-controls="trace" aria-selected="false" tabindex="-1">تتبّع التنفيذ</button>
       <button type="button" id="tab-performance" role="tab" aria-controls="performance" aria-selected="false" tabindex="-1">الأداء والتعقيد</button>
       <button type="button" id="tab-hints" role="tab" aria-controls="hints" aria-selected="false" tabindex="-1">التلميحات</button>
-      <button type="button" id="tab-repair" role="tab" aria-controls="repair" aria-selected="false" tabindex="-1">إعادة التحقق</button>
     </div>
     <div id="judgment" role="tabpanel" aria-labelledby="tab-judgment" hidden>
       <div class="case-switch" id="case-switch" role="group" aria-label="المدخل المعروض" hidden>
@@ -314,16 +313,6 @@
         <p id="ai-hint-status"></p>
         <ol id="ai-hint-list"></ol>
       </section>
-    </div>
-    <div id="repair" role="tabpanel" aria-labelledby="tab-repair" hidden>
-      <p id="repair-help">بعد اكتشاف حالة فشل، الصق الحل المعدّل لاختباره على الشاهد وحالات إضافية.</p>
-      <form id="repair-form">
-        <label for="candidate">الحل المعدّل</label>
-        <textarea id="candidate" rows="8" dir="ltr" spellcheck="false"></textarea>
-        <button class="primary" type="submit" id="recheck">تحقّق من التصحيح</button>
-      </form>
-      <p id="recheck-result" role="status"></p>
-      <ul id="checks"></ul>
     </div>
   </section>
 </main>

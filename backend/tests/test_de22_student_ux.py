@@ -80,8 +80,9 @@ def test_wrong_answer_summary_shows_case_and_next_step_and_buttons_open_tabs(pag
     assert "راجع السطر 2" in summary.locator(".ux-summary-next").inner_text()
     summary.get_by_role("button", name="التلميحات").click()
     assert page.locator("#hints").is_visible()
-    summary.get_by_role("button", name="صلّحت؟ تحقّق من التصحيح").click()
-    assert page.locator("#repair").is_visible()
+    # AX-R2-004: no re-verify button or tab; the student analyses the corrected code again.
+    assert summary.get_by_role("button", name="صلّحت؟ تحقّق من التصحيح").count() == 0
+    assert page.locator("#repair").count() == 0
     assert page.locator("#ux-steps li").nth(2).get_attribute("data-state") == "done"
 
 

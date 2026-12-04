@@ -1,4 +1,4 @@
-"""AX issues 2026-12-02: student page fixes (problem list, re-verify summary, performance words)."""
+"""AX issues 2026-12-02 and round 2: student page (problem list, no recheck tab, performance words)."""
 from urllib.parse import urlparse
 
 import pytest
@@ -38,7 +38,7 @@ def page():
                     request.fulfill(status=404, body="")
             page.route("**/*", route)
             page.goto("http://algoxray.test/catalog-test")
-            page.wait_for_function("typeof window.ProblemPicker !== 'undefined' && typeof window.RecheckSummary !== 'undefined' && typeof window.CatalogPerformance !== 'undefined' && typeof filterProblems === 'function'")
+            page.wait_for_function("typeof window.ProblemPicker !== 'undefined' && typeof window.CatalogPerformance !== 'undefined' && typeof filterProblems === 'function'")
             yield page
         finally:
             browser.close()
@@ -71,16 +71,40 @@ def test_paste_then_choose_keeps_the_code_and_enables_analysis(page):
     assert "Watermelon" in page.locator("#statement").inner_text()
 
 
-def test_keyboard_moves_through_the_list(page):
+def test_keyboard_highlights_and_enter_chooses(page):
     load(page)
     page.locator("#problem-list").focus()
     page.keyboard.press("ArrowDown")
+    assert page.locator("#problem").input_value() == ""
+    page.keyboard.press("Enter")
     assert page.locator("#problem").input_value() == "cf492b"
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
+    assert page.locator("#problem").input_value() == "cf492b"
+    assert page.locator("#problem-list .pp-item.pp-highlight").inner_text().startswith("492B")
+    page.keyboard.press("Enter")
     assert page.locator("#problem").input_value() == "v3_x"
-    page.keyboard.press("End")
-    assert page.locator("#problem").input_value() == "v3_y"
+
+
+def test_page_keys_after_a_click_never_change_the_problem(page):
+    """AX-R2-007: End/Home/arrows pressed after clicking a problem switched it silently to another one."""
+    load(page)
+    page.locator("#student-source").fill("print(1)\n")
+    page.locator("#problem-list .pp-item").nth(1).click()
+    for key in ("End", "Home", "PageDown", "ArrowDown", "ArrowDown", "ArrowUp"):
+        page.keyboard.press(key)
+    assert page.locator("#problem").input_value() == "cf4a"
+    assert page.locator("#analyze-target").inner_text() == "ستُحلَّل مقابل: 4A — Watermelon"
+
+
+def test_changing_problem_after_pasting_code_is_announced(page):
+    load(page)
+    page.locator("#student-source").fill("print(1)\n")
+    page.locator("#problem-list .pp-item").nth(0).click()
+    page.locator("#problem-list .pp-item").nth(3).click()
+    assert page.locator("#analyze-target").inner_text() == "ستُحلَّل مقابل: 71A — Way Too Long Words"
+    assert "تغيّرت المسألة إلى «71A — Way Too Long Words»" in page.locator("#status").inner_text()
+    assert page.locator("#student-source").input_value() == "print(1)\n"
 
 
 def test_two_entries_with_one_code_show_where_they_came_from(page):
@@ -101,40 +125,13 @@ def test_search_and_empty_state(page):
     assert page.errors == []
 
 
-RECHECK = """(() => {
-  const rows = [{kind: 'witness', status: 'match'}, {kind: 'original_witness', status: 'match'}, {kind: 'owner_control', status: 'match'}];
-  for (let i = 0; i < 17; i++) rows.push({kind: 'prepared_regression', status: 'match'});
-  for (let i = 0; i < 8; i++) rows.push({kind: 'generated_regression', status: 'match', case: {n: i}, expected: String(i), actual: String(i)});
-  return rows;
-})()"""
-
-
-def test_recheck_shows_counts_by_kind_not_one_chip_per_check(page):
-    page.evaluate("rows => RecheckSummary.render(document.getElementById('checks'), "
-                  "{checks: eval(rows), planned_cases: 28, candidate_source: 'print(2)\\n'}, 'print(1)\\n')", RECHECK)
-    items = page.locator("#checks > li")
-    assert items.count() < 10
-    assert "28 فحصاً منفّذاً" in items.nth(0).inner_text() and "28 اجتاز" in items.nth(0).inner_text()
-    groups = page.locator("#checks li.rc-group")
-    assert groups.count() == 5
-    assert "17 / 17" in page.locator("#checks li.rc-group[data-kind='prepared_regression']").inner_text()
-    assert "print(2)" in page.locator("#checks li.rc-diff").inner_text()
-    assert "لا يثبت صحة الحل" in page.locator("#checks").inner_text()
-
-
-def test_recheck_lists_failures_first_and_hides_published_details(page):
-    page.evaluate("""() => RecheckSummary.render(document.getElementById('checks'), {planned_cases: 4, checks: [
-        {kind: 'witness', status: 'match'},
-        {kind: 'generated_regression', status: 'not_passed', case: {n: 5}, expected: '10', actual: '9', execution_status: 'ok'},
-        {kind: 'prepared_regression', status: 'not_passed'}]}, '')""")
-    head = page.locator("#checks li.rc-totals")
-    assert "1 فشل" not in head.inner_text() and "2 فشل" in head.inner_text() and "1 لم يُنفّذ" in head.inner_text()
-    failures = page.locator("#checks li.rc-failure")
-    assert failures.count() == 2
-    failures.nth(0).evaluate("li => { li.querySelector('details').open = true; }")
-    assert "10" in failures.nth(0).inner_text() and "9" in failures.nth(0).inner_text()
-    failures.nth(1).evaluate("li => { li.querySelector('details').open = true; }")
-    assert "لا تُعرض للطالب" in failures.nth(1).inner_text()
+def test_no_recheck_tab_on_the_student_page(page):
+    """AX-R2-004: the re-verify tab, its panel and its button are gone; analysis is the one path."""
+    assert page.locator("#tab-repair").count() == 0
+    assert page.locator("#repair, #candidate, #recheck, #checks").count() == 0
+    assert [tab.get_attribute("aria-controls") for tab in page.locator(".catalog-tabs [role=tab]").all()] == [
+        "judgment", "trace", "performance", "hints"]
+    assert page.evaluate("typeof window.RecheckSummary") == "undefined"
     assert page.errors == []
 
 

@@ -12,6 +12,9 @@ window.ProblemPicker = (() => {
     accepted_reported_by_curator: "أضافها أستاذ"
   };
   let items = [];
+  // AX-R2-007: arrow keys only move a highlight; Enter or Space confirms it.
+  // Home/End/PageUp/PageDown keep scrolling the page and never change the problem.
+  let highlighted = null;
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -53,6 +56,7 @@ window.ProblemPicker = (() => {
 
   function choose(id) {
     const select = by("problem");
+    highlighted = null;
     if (!select || select.disabled || !id || select.value === id) {
       mark();
       return;
@@ -62,18 +66,19 @@ window.ProblemPicker = (() => {
   }
 
   function onKey(event) {
-    const keys = ["ArrowDown", "ArrowUp", "Home", "End", "Enter", " "];
-    if (!keys.includes(event.key) || !items.length) return;
+    const keys = ["ArrowDown", "ArrowUp", "Enter", " "];
+    if (!keys.includes(event.key) || !items.length || event.target !== by("problem-list")) return;
     event.preventDefault();
     const ids = items.map(problem => problem.id);
-    const at = ids.indexOf(by("problem").value);
-    let next = at;
-    if (event.key === "ArrowDown") next = Math.min(ids.length - 1, at + 1);
-    else if (event.key === "ArrowUp") next = at < 0 ? 0 : Math.max(0, at - 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = ids.length - 1;
-    else next = at < 0 ? 0 : at;
-    choose(ids[next]);
+    const from = highlighted ?? by("problem").value;
+    const at = ids.indexOf(from);
+    if (event.key === "Enter" || event.key === " ") {
+      if (at >= 0) choose(ids[at]);
+      return;
+    }
+    const next = event.key === "ArrowDown" ? Math.min(ids.length - 1, at + 1) : at < 0 ? 0 : Math.max(0, at - 1);
+    highlighted = ids[next];
+    mark();
   }
 
   function mark() {
@@ -82,10 +87,12 @@ window.ProblemPicker = (() => {
     if (!list || !select) return;
     list.classList.toggle("is-disabled", select.disabled && items.length > 0);
     list.removeAttribute("aria-activedescendant");
+    const active = highlighted ?? select.value;
     for (const option of list.querySelectorAll(".pp-item")) {
       const chosen = option.dataset.id === select.value;
       option.setAttribute("aria-selected", String(chosen));
-      if (chosen) {
+      option.classList.toggle("pp-highlight", highlighted !== null && option.dataset.id === highlighted);
+      if (option.dataset.id === active) {
         list.setAttribute("aria-activedescendant", option.id);
         if (typeof option.scrollIntoView === "function") option.scrollIntoView({block: "nearest"});
       }
