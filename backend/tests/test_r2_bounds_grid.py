@@ -39,3 +39,16 @@ def test_counted_one_line_bodies_still_get_the_repeat_hint():
     hints = layout_hints(manifest, intake, [])
     assert any("counts the following 1-line bodies" in h for h in hints)
     assert not any("character grid" in h for h in hints)
+
+
+def test_an_echo_of_compiler_feedback_is_not_a_blocking_model_note():
+    from algoxray.problem_engine_v3 import canonical_ir
+    feedback = ["sample_mismatch: Sample 1: Unexpected extra input lines; Sample 2: Unexpected extra input lines; Hint: every sample is a header line"]
+    ir = {"rows": [], "unresolved": [feedback[0][:120], "It is guaranteed that the answer exists."]}
+    out, notes = canonical_ir(ir, feedback)
+    assert out["unresolved"] == ["It is guaranteed that the answer exists."]
+    assert any("repair feedback" in n for n in notes)
+    # Without feedback sent, nothing is removed; a model note never matches the code form.
+    assert canonical_ir(ir)[0]["unresolved"] == ir["unresolved"]
+    own = {"rows": [], "unresolved": ["The output must be a valid rearrangement of the input sequence."]}
+    assert canonical_ir(own, ["sample_mismatch: The output must be a valid rearrangement of the input sequence."])[0]["unresolved"] == own["unresolved"]

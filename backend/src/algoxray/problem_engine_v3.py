@@ -129,13 +129,13 @@ NOTE_GUIDANCE=("unresolved is only for an input guarantee of the source that the
     "Remove remarks about integer overflow, data types, languages, algorithms, complexity or the output. "
     "If every input guarantee is represented, write exactly: The statement does not provide any further input constraints.")
 
-def compile_ir(statement,ir,intake=None):
+def compile_ir(statement,ir,intake=None,echo_of=None):
     """Compile a declarative IR; return draft + falsification checks, not approval."""
     if type(ir) is not dict:
         raise CompileError("invalid_ir","Expected a declarative input description")
     if set(ir)-{"rows","repeat","relations","constraints","output","evidence","unresolved"}:
         raise CompileError("unsupported_structure","Unknown IR node; no constraint may be dropped")
-    ir,canonical_notes=canonical_ir(ir)
+    ir,canonical_notes=canonical_ir(ir,echo_of)
     rows=ir.get("rows")
     if type(rows) is not list or not rows or any(type(row) is not list or not row for row in rows):
         raise CompileError("invalid_ir","Rows must contain explicit fields")
@@ -511,10 +511,11 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                 edits.append((to_digits,"list %s read as one string of digits: the source gives it as a digit string and every published sample writes it without spaces"%f["name"]))
     return edits+_edge_list_edits(manifest,evidence,statement)
 
-INT_LIMIT=10**15
+# AX-R2-005: integer fields are exact up to 2**63-1; only larger domains become decimal words.
+from .v4_domain_codec import MAX_INTEGER as INT_LIMIT
 
 def widen_integers(manifest,notes,evidence):
-    """DE-18: a positive integer field above 10^15 (x <= 10^18) becomes an exact decimal word.
+    """DE-18: a positive integer field above the exact integer range (2**63-1) becomes an exact decimal word.
 
     Only a field nothing else refers to (no relation, size or bound) is
     widened. Its min/max citations stay: review reads them as the decimal
@@ -531,7 +532,7 @@ def widen_integers(manifest,notes,evidence):
             lo,hi=str(f["min"]),str(f["max"])
             manifest["fields"][i]={"name":f["name"],"kind":"word","min":len(lo),"max":len(hi),"alphabet":"0123456789","decimal_min":lo,"decimal_max":hi}
             widened.add(f["name"])
-            notes.append("%s %s..%s kept exactly as a decimal string: integers above 10^15 are generated as decimal text"%(f["name"],lo,hi))
+            notes.append("%s %s..%s kept exactly as a decimal string: integers above 2^63-1 are generated as decimal text"%(f["name"],lo,hi))
     return evidence
 
 def _kind_evidence(manifest,evidence):
@@ -880,7 +881,7 @@ def _grams(value,n=6):
     words=[w for w in re.findall(r"[a-z0-9_]+",str(value).lower()) if w not in ("the","a","an")]
     return {tuple(words[i:i+n]) for i in range(len(words)-n+1)}
 
-def canonical_ir(ir):
+def canonical_ir(ir,echo_of=None):
     """Remove model output that carries no source meaning; record every removal.
 
     Float comparison options have no effect unless the policy is float_tokens,
@@ -905,6 +906,18 @@ def canonical_ir(ir):
         if len(kept)!=len(ir["unresolved"]):
             notes.append("Removed %d unresolved item(s) that only repeat the authoring instructions"%(len(ir["unresolved"])-len(kept)))
         ir["unresolved"]=kept
+        # AX-R2-008: a model that copies the engine's own error message (for example
+        # "sample_mismatch: ...") into unresolved is not reporting a statement
+        # constraint. The candidate is checked against the samples again anyway, so
+        # only such verbatim echoes of compiler feedback are removed; the model's own
+        # notes stay blocking.
+        sent=[x for x in (echo_of or []) if type(x) is str and re.match(r"[a-z_]+: ",x)]
+        if sent:
+            sent_grams=set().union(*(_grams(x) for x in sent))
+            kept=[x for x in ir["unresolved"] if not (type(x) is str and re.match(r"\s*[a-z_]+: ",x) and _grams(x)&sent_grams)]
+            if len(kept)!=len(ir["unresolved"]):
+                notes.append("Removed %d unresolved item(s) that only repeat the engine's repair feedback; the candidate is checked against the samples again"%(len(ir["unresolved"])-len(kept)))
+            ir["unresolved"]=kept
     rows=ir.get("rows")
     if type(ir.get("evidence")) is list and type(rows) is list:
         declared={(f.get("name"),a) for row in rows if type(row) is list for f in row if type(f) is dict for a in f if a not in ("name","kind")}
@@ -982,7 +995,8 @@ Field kinds:
   int {min,max}.
   word {min,max = length limits, alphabet = every allowed character}, optionally length_from = an earlier int or word giving its exact length.
   word {choices = the complete allowed tokens} when the statement lists the possible tokens.
-  an exact integer larger than 10^15 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
+  int and ints values are exact up to 9223372036854775807 (2^63-1), so bounds such as 10^18 or 3*10^18 stay int with min/max cited.
+  only an exact integer larger than 9223372036854775807 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
   matrix {min,max per cell, rows or rows_from, cols or cols_from}. For compact character grids (one string per row without spaces), add alphabet as the complete allowed character string, min=0 and max=len(alphabet)-1. Internal cell values are alphabet indices; stdin is serialized as characters. Cite the alphabet and both dimensions, not derived indices. Do not encode character grids as space-separated integer cells.
@@ -1110,7 +1124,7 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             identity=digest(ir)
             if identity in seen:raise CompileError("duplicate_proposal","Previous proposed contract already failed or needs review")
             seen.add(identity)
-            compiled=compile_ir(statement,ir,intake)
+            compiled=compile_ir(statement,ir,intake,echo_of=feedback)
             history.append({"stage":"compile","attempt":attempt+1,"status":compiled["compiler"]["status"]})
             if best is None or len(compiled["compiler"]["blockers"])<len(best["compiler"]["blockers"]):best=compiled
             if not compiled["compiler"]["blockers"]:break

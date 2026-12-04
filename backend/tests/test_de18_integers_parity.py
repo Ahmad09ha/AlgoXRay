@@ -87,9 +87,9 @@ def test_integers_above_the_worker_range_keep_their_exact_domain_for_review():
           "output": {"policy": "tokens"}, "evidence": ev("t", "1 \\le t \\le 10^4") + ev("k", "1 \\le k \\le 10^9") + ev("x", "1 \\le x \\le 10^{18}"), "unresolved": [ABSENT]}
     x = compile_ir(s, ir, {"samples": [{"stdin": "2\n4 6\n1000000000 923456789987654321\n", "stdout": "3\n1608737403"}]})
     wide = next(f for f in x["manifest"]["fields"] if f["name"] == "x")
-    assert wide["kind"] == "word" and wide["decimal_max"] == str(10**18) and wide["decimal_min"] == "1"
-    # Every exact decimal field still needs the owner's semantic review.
-    assert x["compiler"]["status"] == "needs_review"
+    # AX-R2-005: integers are exact up to 2**63-1, so the cited 10^18 bound is kept as an int
+    # (before, it became a decimal word that always needed manual review).
+    assert wide["kind"] == "int" and wide["max"] == 10**18 and wide["min"] == 1
 
 
 def test_second_heldout_controls_are_self_consistent():
