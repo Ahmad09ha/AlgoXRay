@@ -8,10 +8,19 @@
     manifest: null, provenance: null, blockers: [], version: 1, job: null, timer: null, busy: false};
 
   const ERRORS = [
-    [/Supply 2/, "أضف اختبارين مستقلين على الأقل مع نتيجتيهما، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات."],
+    [/Supply 2/, "يلزم اختباران مستقلان على الأقل تعرف نتيجتيهما، فبهما يتحقق النظام من صحة الحل المرجعي قبل أن يحكم على الطلاب. مثال المسألة يُحسب اختباراً واحداً؛ إذا لم يكن في المسألة إلا مثال واحد فأضف اختباراً ثانياً صغيراً تحسب نتيجته بيدك، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات."],
     [/gemini_invalid_request/, "رفض Google الطلب. نص المسألة وكل ما أدخلته باقٍ كما هو: أعد المحاولة أو اختر نموذجاً آخر. السبب من Google: "],
     [/gemini_quota_or_rate_limit/, "تجاوزنا حد الاستخدام عند Google مؤقتاً. انتظر قليلاً أو اختر نموذجاً آخر."],
-    [/gemini_server_error|gemini_timeout_or_network/, "خادم Google مشغول أو لم يرد في الوقت. أعد المحاولة بعد قليل أو اختر نموذجاً آخر."],
+    [/gemini_server_error/, "خادم Google أعاد خطأ من جهته (مشغول أو معطّل مؤقتاً). أعد المحاولة بعد قليل أو اختر نموذجاً آخر."],
+    [/gemini_timeout_or_network/, "لم يرد Google خلال المهلة أو انقطع الاتصال به. أعد المحاولة أو اختر نموذجاً آخر."],
+    [/claude_key_missing/, "مفتاح Claude غير مضبوط. أضف ANTHROPIC_API_KEY إلى متغيّرات Windows ثم أعد تشغيل الخادم."],
+    [/claude_auth_error|claude_permission_error/, "رفضت Anthropic المفتاح. تأكد من ANTHROPIC_API_KEY ومن ربط Console بخطتك."],
+    [/claude_quota_or_rate_limit/, "تجاوزنا حد الاستخدام عند Anthropic مؤقتاً أو نفد الرصيد. انتظر قليلاً أو اختر نموذجاً آخر."],
+    [/claude_overloaded|claude_server_error|claude_timeout_or_network/, "خادم Anthropic مشغول أو لم يرد في الوقت. أعد المحاولة بعد قليل أو اختر نموذجاً آخر."],
+    [/openrouter_model_unavailable/, "النموذج المجاني لم يعد متاحاً على OpenRouter. اختر نموذجاً آخر."],
+    [/groq_permission_error/, "رفض Groq الاتصال من هذه الشبكة. اختر نموذجاً آخر."],
+    [/local_request_budget_exhausted/, "وصلنا إلى الحد المحلي لهذا النموذج (20 طلباً في اليوم، 5 في الدقيقة). انتظر أو اختر نموذجاً آخر."],
+    [/_key_missing/, "مفتاح هذا المزوّد السحابي غير مضبوط على هذا الجهاز. اختر نموذجاً آخر."],
     [/cloud_consent_required/, "وافق على الإرسال للمزوّد السحابي، أو اختر النموذج المحلي."],
     [/local_model_unavailable|model_busy/, "النموذج المحلي غير متاح الآن. شغّل Ollama أو اختر نموذجاً آخر."],
     [/V4 busy|409/, "النظام مشغول بعملية أخرى. أعد المحاولة بعد قليل."],
@@ -22,7 +31,10 @@
     for (const [pattern, message] of ERRORS) {
       if (!pattern.test(text)) continue;
       // AX-001: a message ending in ": " carries the provider's own reason after it.
-      return message.endsWith(": ") ? message + (text.split(/gemini_invalid_request:?\s*/)[1] || "غير مذكور") : message;
+      // AX-R3-001: keep the provider code visible, so "busy" and "timeout" can be told apart.
+      const code = (text.match(/\b(?:gemini|claude|groq|openrouter|qwen_cloud|local|model|cloud|inference)_[a-z_]+/) || [])[0];
+      const suffix = code ? " (الرمز: " + code + ")" : "";
+      return (message.endsWith(": ") ? message + (text.split(/gemini_invalid_request:?\s*/)[1] || "غير مذكور") : message) + suffix;
     }
     return text;
   }
@@ -258,7 +270,7 @@
     state.controls = checked.controls.map(control => ({...control, origin: control.origin || "owner_reviewed"}));
     // AX-002: count the cases inside each input (t test cases), not only the input boxes.
     const known = state.controls.reduce((n, c) => n + (state.manifest?.repeat && Array.isArray(c.case?.cases) ? c.case.cases.length : 1), 0);
-    if (known < 2) throw Error("أضف اختبارين مستقلين على الأقل مع نتيجتيهما، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات.");
+    if (known < 2) throw Error("يلزم اختباران مستقلان على الأقل تعرف نتيجتيهما، فبهما يتحقق النظام من صحة الحل المرجعي قبل أن يحكم على الطلاب. مثال المسألة يُحسب اختباراً واحداً؛ إذا لم يكن في المسألة إلا مثال واحد فأضف اختباراً ثانياً صغيراً تحسب نتيجته بيدك، أو اختباراً واحداً يحوي حالتين أو أكثر إذا كانت المسألة متعددة الحالات.");
     const issues = checked.sample_issues || [];
     if (issues.length) throw Error("الاختبارات لا تطابق شكل المدخلات: " + issues.join("؛ "));
     status("الاختبارات مطابقة لشكل المدخلات.", "positive");

@@ -1,5 +1,5 @@
 """Opt-in loopback author workbench; no public or automatic AI-code execution."""
-import os, secrets, threading, time
+import logging, os, secrets, threading, time
 from functools import partial
 from typing import Literal
 from fastapi import APIRouter,HTTPException,Request
@@ -224,6 +224,15 @@ class CodeforcesRun(BaseModel):
     cloud_consent:bool=False
     use_cache:bool=False
     analysis_id:str|None=Field(default=None,pattern=r'^[a-f0-9]{32}$')
+
+PROVIDER_LOG = logging.getLogger("algoxray.provider")
+
+
+def provider_failure(exc, status=422):
+    """HTTP error for a model provider failure; the exact code also goes to the server log (AX-R3-001)."""
+    PROVIDER_LOG.warning("model provider failure: %s", exc)
+    return HTTPException(status, str(exc))
+
 
 def router_for(require_loopback,token):
     router=APIRouter(prefix="/api/v4");lock=threading.Lock();active={};active_lock=threading.Lock()
@@ -507,7 +516,7 @@ def router_for(require_loopback,token):
         return {"status":"experimental","model":model_health(),"gemini":provider_status(),"openrouter":openrouter_status(),"groq":groq_status(),"claude":claude_status(),"qwen_cloud":qwen_status(),"cache":CACHE.status(),"public_execution":False,"guest_trace_authenticated":False}
     def select_provider(model,consent,cache=False):
         try:return provider_for(model,consent,**({"use_cache":True} if cache else {}))
-        except ProviderError as exc:raise HTTPException(403 if str(exc)=="cloud_consent_required" else 422,str(exc)) from None
+        except ProviderError as exc:raise provider_failure(exc,403 if str(exc)=="cloud_consent_required" else 422) from None
     @router.post("/cache/clear")
     def clear_cache(request:Request):
         guard(request);CACHE.clear()
@@ -586,13 +595,13 @@ def router_for(require_loopback,token):
                         feedback.append("Do not impose unique=true unless explicitly required. Multiple positions may contain the same binary value. Preserve all actual count bounds.")
                     if attempt==1:raise
             return {"status":"draft_unreviewed","manifest":m,**({"intake":body.intake} if body.intake else {}),"provenance":constraint_review["provenance"],"constraint_review":constraint_review,"model":body.model,"usage":getattr(provider,"usage",{}),"warning":"Check against original problem; supply independently reviewed reference and controls."}
-        except ProviderError as exc:raise HTTPException(422,str(exc)) from None
+        except ProviderError as exc:raise provider_failure(exc) from None
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(422,{"message":"Unsupported or invalid draft; review and edit manually","reason":str(exc)[:160],"draft":r if type(r) is dict else None}) from None
     @router.post("/packages/reference")
     def reference_draft(body:DraftReference,request:Request):
         guard(request)
         try:return draft_reference(select_provider(body.model,body.cloud_consent,body.use_cache),body.manifest)
-        except ProviderError as exc:raise HTTPException(422,str(exc)) from None
+        except ProviderError as exc:raise provider_failure(exc) from None
         except ValueError as exc:raise HTTPException(422,str(exc)) from None
     @router.post("/packages/audit")
     def package_audit(body:Audit,request:Request):
@@ -668,7 +677,7 @@ def router_for(require_loopback,token):
         try:
             provider=select_provider(body.model,body.cloud_consent,body.use_cache)
             return {**propose_repair(provider,operator_package(body.package_key),body.source,body.case),"model":body.model,"usage":getattr(provider,"usage",{})}
-        except ProviderError as exc:raise HTTPException(422,str(exc)) from None
+        except ProviderError as exc:raise provider_failure(exc) from None
         except (ValueError,OSError):raise HTTPException(422,"Proposal invalid")
     @router.get("/repairs/{package_key}")
     def repair_history(package_key:str,request:Request):
