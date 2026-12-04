@@ -2,7 +2,7 @@
 import math
 
 
-def select_suite(rows, mutants, observations, relations, levels, *, manifest=None):
+def select_suite(rows, mutants, observations, relations, levels, *, manifest=None, coverage_definition=None):
     order = [row["id"] for row in rows]
     known = set(order)
     confirmed = {m["id"] for m in mutants if m["status"] == "KILLED_WRONG_ANSWER"}
@@ -20,7 +20,8 @@ def select_suite(rows, mutants, observations, relations, levels, *, manifest=Non
     core = {r["id"] for r in rows if r["mandatory"]}
     if manifest is not None:
         from .v4_preparation_quality import row_levels
-        actual={r["id"]:row_levels(manifest,r) for r in rows}
+        # A saved suite is re-derived with the extent rule it was selected under.
+        actual={r["id"]:(row_levels(manifest,r,coverage_definition) if coverage_definition else row_levels(manifest,r)) for r in rows}
     else:actual={r["id"]:{r["level"]} for r in rows}
     for level in levels:
         first = next((r["id"] for r in rows if level in actual[r["id"]]), None)

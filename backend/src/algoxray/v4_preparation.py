@@ -1101,12 +1101,12 @@ def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=F
         seen.add(row["id"])
     q=artifact.get("quality",{})
     modern="coverage_levels" in q
+    # Recompute with the extent rule the artifact was prepared under; artifacts
+    # without the field predate versioning and used rule 1.
+    definition=q.get("coverage_definition",1) if modern else quality.COVERAGE_DEFINITION
+    if definition not in (1,quality.COVERAGE_DEFINITION) or (not legacy and definition!=quality.COVERAGE_DEFINITION):
+        raise ValueError("Saved coverage uses an unknown extent rule")
     if not legacy or modern:
-        # Recompute with the extent rule the artifact was prepared under; artifacts
-        # without the field predate versioning and used rule 1.
-        definition=q.get("coverage_definition",1) if modern else quality.COVERAGE_DEFINITION
-        if definition not in (1,quality.COVERAGE_DEFINITION) or (not legacy and definition!=quality.COVERAGE_DEFINITION):
-            raise ValueError("Saved coverage uses an unknown extent rule")
         covered=quality.coverage(domain,rows,definition)
         if q.get("coverage_levels")!=covered or q.get("missing_generated_levels")!=[x for x in GENERATED_LEVELS if not covered[x]]:
             raise ValueError("Saved coverage differs from actual input extents")
@@ -1157,7 +1157,7 @@ def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=F
             row = by_test[obs["test_id"]]
             if judge_output(package, row["case"], obs.get("actual"), row["expected"])["status"] != "rejected":
                 raise ValueError("Confirmed mutation output does not disagree")
-    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS, manifest=domain if modern or not legacy else None)
+    selection = select_suite(rows, artifact["mutants"], artifact["observations"], artifact.get("relations", []), LEVELS, manifest=domain if modern or not legacy else None, coverage_definition=definition)
     if artifact.get("suite_selection") != selection or artifact["core"] != selection["core"] or artifact["extended"] != selection["extended"]:
         raise ValueError("Saved suite selection differs from verified observations")
     for mutant in artifact["mutants"]:

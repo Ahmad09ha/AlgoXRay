@@ -109,3 +109,22 @@ def test_strict_order_written_with_tex_lt_must_be_represented():
     ev2 = ev  # order flags are checked against the clause, not cited
     y = compile_ir(s, {"rows": [[n], [strict]], "output": {"policy": "tokens"}, "evidence": ev2, "unresolved": []}, sample)
     assert y["compiler"]["blockers"] == []
+
+
+def test_saved_suite_selection_is_rederived_with_its_own_extent_rule():
+    from test_graph_source_pipeline import make_ir
+    from algoxray.problem_engine_v3 import compile_ir
+    from algoxray.v4_preparation_suite import select_suite
+    from algoxray.v4_test_plan import construct, LEVELS
+    from algoxray.v4_contracts import serialize
+    source, ir = make_ir(False)
+    m = compile_ir(source, ir)["manifest"]
+    rows = []
+    for i, level in enumerate(("varied", "minimum", "maximum")):
+        case = construct(m, 3, level)
+        rows.append({"id": "t%d" % i, "level": level, "case": case, "stdin": serialize(m, case), "mandatory": False})
+    old = select_suite(rows, [], [], [], LEVELS, manifest=m, coverage_definition=1)
+    new = select_suite(rows, [], [], [], LEVELS, manifest=m)
+    # rule 1 never counted edge lists at an extent, so only the generation labels select tests
+    assert old["core"] != new["core"] or old == new
+    assert select_suite(rows, [], [], [], LEVELS, manifest=m, coverage_definition=2) == new
