@@ -6,7 +6,9 @@ from .paths import ROOT
 from .v4_provider import ProviderError,TASKS,MAX_REQUEST,MAX_RESPONSE,LOCK,validated_result
 from .v4_gemini import Ledger,NoRedirect
 
-MODEL="inclusionai/ling-3.2-flash:free"
+# Zero-price models on OpenRouter come and go; inclusionai/ling-3.2-flash:free was
+# withdrawn (AX-R3-007). This one listed structured_outputs on 2026-12-04.
+MODEL="nvidia/nemotron-3.5-super-vl:free"
 def get_key():
     key=os.getenv("OPENROUTER_API_KEY")
     if not key and os.name=="nt":

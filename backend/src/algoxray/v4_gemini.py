@@ -128,6 +128,10 @@ def _provider_for_uncached(model,cloud_consent=False):
     from .v4_provider import OllamaProvider
     from .v4_groq import MODEL as GROQ_MODEL,GroqProvider
     from .v4_qwen_cloud import MODEL as QWEN_MODEL,QwenCloudProvider
+    from .v4_claude import MODEL as CLAUDE_MODEL,ClaudeProvider
+    if model==CLAUDE_MODEL:
+        if cloud_consent is not True:raise ProviderError("cloud_consent_required")
+        return ClaudeProvider()
     if model==QWEN_MODEL:
         if cloud_consent is not True:raise ProviderError("cloud_consent_required")
         return QwenCloudProvider()

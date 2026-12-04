@@ -16,6 +16,7 @@ from .v4_repair import propose_repair,verify_repair,RepairStore
 from .v4_gemini import provider_for,provider_status
 from .v4_openrouter import status as openrouter_status
 from .v4_groq import status as groq_status
+from .v4_claude import status as claude_status
 from .v4_authoring import draft_reference
 from .v4_contracts import serialize,equal
 from .v4_engine import oracle
@@ -503,7 +504,7 @@ def router_for(require_loopback,token):
     @router.get("/health")
     def health(request:Request):
         require_loopback(request)
-        return {"status":"experimental","model":model_health(),"gemini":provider_status(),"openrouter":openrouter_status(),"groq":groq_status(),"qwen_cloud":qwen_status(),"cache":CACHE.status(),"public_execution":False,"guest_trace_authenticated":False}
+        return {"status":"experimental","model":model_health(),"gemini":provider_status(),"openrouter":openrouter_status(),"groq":groq_status(),"claude":claude_status(),"qwen_cloud":qwen_status(),"cache":CACHE.status(),"public_execution":False,"guest_trace_authenticated":False}
     def select_provider(model,consent,cache=False):
         try:return provider_for(model,consent,**({"use_cache":True} if cache else {}))
         except ProviderError as exc:raise HTTPException(403 if str(exc)=="cloud_consent_required" else 422,str(exc)) from None
