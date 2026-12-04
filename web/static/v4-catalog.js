@@ -93,6 +93,15 @@ function clearResult() {
   text("status", "");
 }
 
+// AX-R2-001: "5/19" means the search stopped there; the other saved tests were not judged.
+function suiteStop(data) {
+  const left = data.search.prepared_planned - data.search.unique_executed;
+  if (!(left > 0)) return " (لم تكتمل المجموعة)";
+  return data.status === "observed_mismatch"
+    ? " (توقّف البحث عند أول حالة فشل؛ " + left + " لم تُنفَّذ ولم يُحكم عليها)"
+    : " (توقّف قبل اكتمال المجموعة؛ " + left + " لم تُنفَّذ ولم يُحكم عليها)";
+}
+
 function showProblem() {
   displayedProblemId = by("problem").value;
   clearResult();
@@ -193,7 +202,7 @@ function render(data, mode) {
   const verdict = mode === "trace" && witness?.judgment?.status === "accepted" ? accepted : statusLabels[data.status] ?? data.status;
   const preparedScope = data.search?.prepared_suite ?
     " | اختبارات محفوظة: " + data.search.unique_executed + "/" + data.search.prepared_planned +
-    (data.search.prepared_complete ? " (اكتملت المجموعة)" : " (لم تكتمل المجموعة)") : "";
+    (data.search.prepared_complete ? " (اكتملت المجموعة)" : suiteStop(data)) : "";
   const failures = {timeout: "انتهت مهلة العامل", output_limit: "تجاوز الخرج الحد المسموح",
     infrastructure_error: "تعذّر تشغيل العامل", exception: "استثناء أثناء تنفيذ حلّك"};
   const execution = witness?.student;

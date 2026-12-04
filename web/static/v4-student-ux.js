@@ -130,6 +130,10 @@ window.StudentUX = (() => {
         title = "حلّك أعطى جواب غلط على هالمدخل";
         detail = "منعرف المدخل والجواب الصح. فرق صغير بالجواب غالباً معناه حالة حدّية.";
       }
+      // AX-R2-001: on a very large input the step-by-step trace exceeded the worker limits;
+      // the verdict still comes from complete runs without tracing.
+      if (student.student_trace || witness?.reference?.reference_trace)
+        detail += " المدخل كبير كتير، فما قدرنا نتتبّع التنفيذ خطوة بخطوة؛ الحكم من تشغيل كامل بدون تتبّع.";
       const grid = el("div", "ux-summary-grid");
       grid.append(box("المدخل", witness?.stdin));
       grid.append(box("المتوقع", witness?.reference?.stdout ?? witness?.reference?.known_expected ?? "—", "expected"));

@@ -140,11 +140,27 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             ref = {"status": "ok", "stdout": cached["expected"], "events": [], "prepared_oracle": True}
         else:
             ref=oracle(p,stdin,invoke,trace_limit,case=c)
+            if trace_limit and ref.get("status") in ("timeout","output_limit"):
+                # AX-R2-001: tracing the reference can exceed the worker limits on a large
+                # witness. A verdict needs the reference output, not its trace: take the saved
+                # expected output, or run the same reference again without tracing.
+                plain=({"status":"ok","stdout":cached["expected"],"events":[],"prepared_oracle":True} if cached is not None
+                       else oracle(p,stdin,invoke,0,case=c))
+                if plain.get("status")=="ok":
+                    ref={**plain,"events":[],"reference_trace":"over_worker_limit_"+ref["status"]}
+                elif plain.get("status")=="cancelled":
+                    ref=plain
             if cached is not None and ref.get("status") == "ok" and ref.get("stdout") != cached["expected"]:
                 ref = {"status": "oracle_disagreement", "detail": "prepared_reference_changed"}
         if ref["status"]=="cancelled":return {"kind":"cancelled","case":c,"stdin":stdin}
         if ref["status"]!="ok": return {"kind":"oracle_unavailable","case":c,"stdin":stdin,"reference":ref}
         actual=invoke(source,stdin,trace_limit,role="student")
+        if trace_limit and actual.get("status") in ("timeout","output_limit"):
+            # AX-R2-001: the same holds for the student's trace on a huge witness. The
+            # verdict comes from the plain run; only the explanation loses its trace.
+            plain=invoke(source,stdin,0,role="student")
+            if plain.get("status")!="cancelled":
+                actual={**plain,"events":[],"student_trace":"over_worker_limit_"+actual["status"]}
         status=actual["status"]
         judgment=None
         if status=="cancelled":kind="cancelled"

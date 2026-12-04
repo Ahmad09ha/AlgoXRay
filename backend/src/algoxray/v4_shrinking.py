@@ -77,13 +77,19 @@ def candidates(manifest, case):
     original = complexity(manifest, case)
     seen = set()
     def valid(candidate):
+        # Same accepted set as before, cheapest test first: a candidate that is not smaller
+        # (e.g. zeroing a window that is already zero) or already seen never reaches the full
+        # validation, which costs ~0.15 s on a 41668-vertex tree.
         try:
-            serialize(manifest, candidate)
+            if complexity(manifest, candidate) >= original:
+                return None
             key = digest(candidate)
-            if key not in seen and complexity(manifest, candidate) < original:
-                seen.add(key)
-                return candidate
-        except ValueError:
+            if key in seen:
+                return None
+            serialize(manifest, candidate)
+            seen.add(key)
+            return candidate
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             pass
         return None
 
@@ -103,7 +109,14 @@ def candidates(manifest, case):
                       (f.get("length_from"), f.get("rows_from"), f.get("cols_from"))]
         if not dependents:
             continue
+        # AX-R2-001: edges keep naming every old vertex, so a cut that leaves an edge endpoint
+        # beyond the new vertex count is invalid by construction. Skipping it saves a full
+        # validation of a large case (hundreds of them on a 41668-vertex tree).
+        needed = max([max((max(u, v) for u, v, *_ in case[g["name"]]), default=g.get("base", 1) - 1) - g.get("base", 1) + 1
+                      for g in fields if g["kind"] == "edges" and g.get("vertices_from") == name] or [0])
         for start, stop in deletion_windows(value, field["min"]):
+            if needed > value - (stop - start):
+                continue
             d = {**case, name: value-(stop-start)}
             def cut(seq):
                 return seq[:start] + seq[stop:]
