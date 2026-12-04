@@ -4,7 +4,7 @@ from functools import partial
 from typing import Literal
 from fastapi import APIRouter,HTTPException,Request
 from pydantic import BaseModel,ConfigDict,Field
-from .paths import ROOT
+from .paths import ROOT, package_store, preparation_store, repair_store
 from .v4_contracts import PackageStore, parse_stdin, validate_package, validate_manifest
 from .v4_engine import review,analyze_package
 from .v4_catalog import Catalog, public_explanation, student_analysis
@@ -226,12 +226,12 @@ class CodeforcesRun(BaseModel):
 
 def router_for(require_loopback,token):
     router=APIRouter(prefix="/api/v4");lock=threading.Lock();active={};active_lock=threading.Lock()
-    store=PackageStore(os.getenv("ALGOXRAY_V4_PACKAGE_STORE") or ROOT/"results"/"v4-packages")
+    store=PackageStore(package_store())
     catalog = Catalog(store)
-    preparation = PreparationJobs(os.getenv("ALGOXRAY_V4_PREPARATION_STORE") or store.root.parent/(store.root.name+"-preparation"))
+    preparation = PreparationJobs(preparation_store())
     catalog_active: dict[str, threading.Event] = {}
     pending_explanations = {}
-    repairs=RepairStore(os.getenv("ALGOXRAY_V4_REPAIR_STORE") or (store.root.parent/(store.root.name+"-repairs")))
+    repairs=RepairStore(repair_store())
     def guard(request):
         require_loopback(request)
         if not secrets.compare_digest(request.headers.get("x-algoxray-token",""),token):raise HTTPException(403,"Local author session required")

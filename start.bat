@@ -12,6 +12,13 @@ if not exist "results\v4-runtime.json" (
   pause
   exit /b 1
 )
+echo Checking published problems against this engine version...
+".venv\Scripts\python.exe" tools\revalidate_published_suites.py
+if errorlevel 1 (
+  echo Revalidation failed: published problems cannot be replayed by this engine. Not starting.
+  pause
+  exit /b 1
+)
 echo Open http://127.0.0.1:8000 in your browser.
 ".venv\Scripts\python.exe" -m uvicorn algoxray.api:app --host 127.0.0.1 --port 8000
 if errorlevel 1 pause

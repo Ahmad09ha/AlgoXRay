@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 
+from .paths import preparation_store
 from .v4_contracts import digest
 from .v4_run_report import sha
 
@@ -25,7 +26,8 @@ def expected_rows(artifact):
              "output_sha256":sha(r["expected"]),"oracle_repetitions":2} for r in artifact["tests"]]
 
 def require_certificate(package,artifact,image,root=None):
-    if root is None:root=os.getenv("ALGOXRAY_V4_PREPARATION_STORE")
+    # Same store the server and tools/revalidate_published_suites.py use (AX-R3-005).
+    if root is None:root=preparation_store()
     if not root:raise ValueError("Legacy replay requires a configured revalidation store")
     try:
         path=certificate_path(package,artifact,image,root)
