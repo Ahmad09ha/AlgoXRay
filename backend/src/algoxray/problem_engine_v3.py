@@ -830,6 +830,16 @@ def _one_per_line(stdin):
 def _sample_lines(stdin):
     return [x for x in stdin.replace("\r\n","\n").strip("\n").split("\n")]
 
+def _grid_samples(samples):
+    """True if every sample is 'r c' followed by r rows of exactly c (>= 2) non-space characters."""
+    for s in samples:
+        rows=_sample_lines(s.get("stdin",""));head=rows[0].split() if rows else []
+        if len(head)<2 or not all(re.fullmatch(r"\d+",x) for x in head[:2]):return False
+        r,c=int(head[0]),int(head[1])
+        body=[x.rstrip() for x in rows[1:]]
+        if r<1 or c<2 or len(body)!=r or any(len(x)!=c or " " in x for x in body):return False
+    return bool(samples)
+
 def layout_hints(manifest,intake,issues):
     """Structural repair hints derived from published sample shapes (feedback only).
 
@@ -839,7 +849,14 @@ def layout_hints(manifest,intake,issues):
     samples=(intake or {}).get("samples") or []
     if not samples:return []
     hints=[];fields=manifest["fields"];first=fields[0]
-    if "repeat" not in manifest and first["kind"]=="int":
+    grid=_grid_samples(samples)
+    if grid:
+        # AX-R2-008: a header "r c" followed by r rows of exactly c characters is a
+        # character grid, not r repeated one-line bodies.
+        ints=[f["name"] for f in fields if f["kind"]=="int"][:2]
+        rows_name,cols_name=(ints+["n","m"][len(ints):])[:2]
+        hints.append("Hint: every sample is a header line with the number of rows and columns, followed by exactly that many rows of exactly that many characters without spaces. This is a compact character grid: keep %s and %s as int fields on the first line, then describe the grid as ONE matrix field with rows_from=%s, cols_from=%s, alphabet = the complete allowed character string as stated in the statement (not only the characters seen in the samples), min=0, max=len(alphabet)-1, on its own line. Do not use repeat."%(rows_name,cols_name,rows_name,cols_name))
+    if "repeat" not in manifest and first["kind"]=="int" and not grid:
         ratios=set()
         for s in samples:
             rows=_sample_lines(s["stdin"]);head=rows[0].split()

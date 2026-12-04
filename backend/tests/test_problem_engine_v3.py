@@ -224,7 +224,8 @@ def test_scalar_chain_direction_and_unknown_constraints_not_discarded():
                    "It is guaranteed that the matrix consists of 24 zeroes and a single number one.",
                    "String s is a correct sum of numbers 1, 2 and 3.",
                    "The number of people who exit at a given stop cannot exceed the current count.",
-                   "An integer n (1 <= n <= 10^(18))."):
+                   # AX-R2-005: 10^18 now fits the exact integer range; beyond 2**63-1 is still refused.
+                   "An integer n (1 <= n <= 10^(20))."):
         statement="Input\n"+phrase+"\nOutput\nPrint the answer."
         assert explicit_unsupported(statement)
         provider=Sequence([])

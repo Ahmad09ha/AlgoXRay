@@ -194,6 +194,15 @@ def structured_domain_candidate(statement,base):
         return {**base,"fields":[f],"lines":[[name]]},[{"field":name,"attribute":a,"quote":q} for a,q in (("min",expr[1]),("max",expr[7]),("alphabet",expr[3]),("separator","characters "+chr(34)+"+"+chr(34)))]
     return None
 
+def stated_integer_beyond_capacity(section):
+    """True only when a stated power of ten exceeds the exact integer range (2**63-1).
+    Bounds such as 10^18 or 2*10^18 are exact and supported (AX-R2-005)."""
+    from .v4_domain_codec import MAX_INTEGER
+    for coef,exp in re.findall(r"(?:(\d+)\s*(?:\u00b7|\u22c5|\*|x|\u00d7|\\cdot|\\times)\s*)?10\s*\^\s*[({]?\s*(\d+)\s*[)}]?",section):
+        if int(coef or 1)*10**int(exp)>MAX_INTEGER:
+            return True
+    return False
+
 def explicit_unsupported(statement):
     """Known unrepresentable source constructs; never erase a detected constraint."""
     s=input_section(statement)
@@ -202,7 +211,7 @@ def explicit_unsupported(statement):
     # constrains the legal (number, iteration-count) pairs.
     if re.search(r"guaranteed that the result will be (?:a )?positive integer",statement,re.I) and re.search(r"\bsubtract\w*[^.\n]{0,120}\btimes\b",statement,re.I) and not positive_steps_candidate(statement,{}):
         return "Positive-result guarantee after repeated operations requires a cross-field state-dependent predicate"
-    if re.search(r"10\s*\^\s*\(?18\)?",s) and re.search(r"\binteger\b",s,re.I) and not exact_decimal_candidate(statement,{}):
+    if stated_integer_beyond_capacity(s) and re.search(r"\binteger\b",s,re.I) and not exact_decimal_candidate(statement,{}):
         return "Integer domain exceeds the exact numeric capacity of the current parser and UI"
     if re.search(r"\bThe next line contains string\b",s,re.I) and re.search(r"\bi-th character\b",s,re.I) and not dependent_words_candidate(statement,{}):
         return "String length depends on a preceding scalar; dependent word length is not supported"
