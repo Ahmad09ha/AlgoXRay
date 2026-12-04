@@ -345,6 +345,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             limit=trace_limit if index == 0 or not catalog_search else 0
             replayed=pair(expected["case"],limit)
             kind=replayed["kind"]
+            # pair() already fell back to a plain run when a traced run exceeded the worker limit;
+            # record that the trace was unavailable so the report says so.
+            for role,key in (("reference","reference_trace"),("student","student_trace")):
+                mark=(replayed.get(role) or {}).get(key)
+                if mark and "trace_unavailable" not in reduction:
+                    reduction["trace_unavailable"]={"role":role,"status":mark.removeprefix("over_worker_limit_")}
             # Instrumentation is optional evidence, not the authority for a verdict.
             # Only an unavailable trace may fall back; never mask an actual disagreement.
             if catalog_search and limit and (

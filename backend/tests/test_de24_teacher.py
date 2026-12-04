@@ -151,12 +151,24 @@ def test_full_journey_from_link_to_published(browser):
     assert not page.errors
 
 
-def test_blockers_and_rejected_reference_are_reported(browser):
-    page = open_page(browser, blockers=["sum of n over all test cases"], reject=True)
-    reach_step_three(page)
-    page.click("[data-back='2']")
+def test_blockers_stop_the_teacher_at_step_two(browser):
+    # AX-R2-002: unresolved constraints keep the teacher on step 2 instead of being carried forward.
+    page = open_page(browser, blockers=["sum of n over all test cases"])
+    page.fill("#problem-url", "https://codeforces.com/problemset/problem/4/A")
+    page.click("#import-button")
+    page.wait_for_selector("#problem-preview:not([hidden])")
+    page.click("#to-step-2")
+    page.click("#draft-button")
+    page.wait_for_selector("#draft-result:not([hidden])")
     assert page.locator("#blockers").is_visible() and "sum of n" in page.inner_text("#blocker-list")
-    page.click("#to-step-3")
+    assert page.locator("#to-step-3").is_disabled()
+    assert page.locator("#step-3").is_hidden()
+    assert not page.errors
+
+
+def test_rejected_reference_is_reported(browser):
+    page = open_page(browser, reject=True)
+    reach_step_three(page)
     page.fill("#reference", "print('YES')\n")
     page.locator(".teacher-test").nth(1).locator(".test-stdin").fill("3")
     page.locator(".teacher-test").nth(1).locator(".test-expected").fill("NO")
