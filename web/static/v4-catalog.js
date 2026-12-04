@@ -617,6 +617,7 @@ async function attachModelExplanation(analysis, key) {
   }
   showHints();
   showModelHints(analysis.ai);
+  window.StudentUX?.refreshNext?.(analysis);
   if (window.CatalogDiagrams.suggest(analysis.ai.diagram)) showEvent();
 }
 

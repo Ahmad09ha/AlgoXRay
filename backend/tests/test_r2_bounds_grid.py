@@ -52,3 +52,60 @@ def test_an_echo_of_compiler_feedback_is_not_a_blocking_model_note():
     assert canonical_ir(ir)[0]["unresolved"] == ir["unresolved"]
     own = {"rows": [], "unresolved": ["The output must be a valid rearrangement of the input sequence."]}
     assert canonical_ir(own, ["sample_mismatch: The output must be a valid rearrangement of the input sequence."])[0]["unresolved"] == own["unresolved"]
+
+
+def test_coverage_is_recomputed_with_the_rule_the_artifact_was_prepared_under():
+    """A suite published before the graph-coverage change keeps validating (revalidation on deploy)."""
+    from test_graph_source_pipeline import make_ir
+    from algoxray.problem_engine_v3 import compile_ir
+    from algoxray.v4_preparation_quality import coverage, COVERAGE_DEFINITION
+    from algoxray.v4_test_plan import construct
+    source, ir = make_ir(False)
+    m = compile_ir(source, ir)["manifest"]
+    rows = [{"case": construct(m, 1, level), "level": level} for level in ("minimum", "maximum")]
+    old, new = coverage(m, rows, 1), coverage(m, rows)
+    assert COVERAGE_DEFINITION == 2
+    # rule 1 never counted an edge list at its extent; rule 2 does
+    assert old["minimum"] == 0 and new["minimum"] == 1
+    import pytest
+    from algoxray.v4_preparation_quality import extent_matches
+    with pytest.raises(ValueError):
+        extent_matches(m, rows[0]["case"], "minimum", 3)
+
+
+def _ev(field, quote):
+    return [{"field": field, "attribute": a, "quote": quote} for a in ("min", "max")]
+
+
+def test_parity_stated_as_an_adjective_becomes_a_constraint():
+    """1360C: "an even positive integer n" was accepted without the parity (wrong_domain in m188)."""
+    from algoxray.problem_engine_v3 import compile_ir
+    from algoxray.v4_contracts import parse_stdin
+    import pytest
+    s = ("Input\nThe first line contains an even positive integer $$$n$$$ ($$$2 \\le n \\le 50$$$).\n"
+         "Output\nPrint n.")
+    ir = {"rows": [[{"name": "n", "kind": "int", "min": 2, "max": 50}]], "output": {"policy": "tokens"},
+          "evidence": _ev("n", "2 \\le n \\le 50"), "unresolved": []}
+    x = compile_ir(s, ir, {"samples": [{"stdin": "4\n", "stdout": "4"}]})
+    assert x["compiler"]["blockers"] == []
+    assert parse_stdin(x["manifest"], "4\n") == {"n": 4}
+    with pytest.raises(ValueError):
+        parse_stdin(x["manifest"], "5\n")
+
+
+def test_strict_order_written_with_tex_lt_must_be_represented():
+    """1613C: "a_i \\lt a_{i + 1}" was not seen as a relation, so an unsorted list was accepted."""
+    from algoxray.problem_engine_v3 import compile_ir
+    s = ("Input\nThe first line contains one integer $$$n$$$ ($$$1 \\le n \\le 100$$$).\n"
+         "The second line contains $$$n$$$ integers $$$a_1, a_2, \\dots, a_n$$$ ($$$1 \\le a_i \\le 10^9; a_i \\lt a_{i + 1}$$$).\n"
+         "Output\nPrint one integer.")
+    n = {"name": "n", "kind": "int", "min": 1, "max": 100}
+    loose = {"name": "a", "kind": "ints", "min": 1, "max": 10**9, "length_from": "n"}
+    ev = _ev("n", "1 \\le n \\le 100") + _ev("a", "1 \\le a_i \\le 10^9")
+    sample = {"samples": [{"stdin": "2\n1 5\n", "stdout": "1"}]}
+    x = compile_ir(s, {"rows": [[n], [loose]], "output": {"policy": "tokens"}, "evidence": ev, "unresolved": []}, sample)
+    assert x["compiler"]["blockers"], "an unsorted list must not pass the strict-order clause"
+    strict = {**loose, "sorted": True, "unique": True}
+    ev2 = ev  # order flags are checked against the clause, not cited
+    y = compile_ir(s, {"rows": [[n], [strict]], "output": {"policy": "tokens"}, "evidence": ev2, "unresolved": []}, sample)
+    assert y["compiler"]["blockers"] == []

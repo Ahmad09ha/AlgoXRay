@@ -198,6 +198,14 @@ def input_diagram(package, witness):
                   "directed": bool(field.get("directed")), "trace": config.get("trace", {}), "function": config.get("function", "<module>")}
         if "weights" in field:
             result["weights"] = [row[2] for row in values]
+        # A per-vertex input list (length n, read from the witness) is drawn on the
+        # vertices, so the learner sees the values the failure depends on.
+        for other in package["manifest"]["fields"]:
+            items = case.get(other["name"])
+            if (other.get("kind") == "ints" and other.get("length_from") == field["vertices_from"]
+                    and type(items) is list and len(items) == n and all(_number(x) for x in items)):
+                result["vertex_inputs"] = {"name": other["name"], "values": items}
+                break
         return result
     base = config.get("vertex_base", 0)
     edges = [[i + base, j + base] for i, row in enumerate(values) for j, connected in enumerate(row) if connected]

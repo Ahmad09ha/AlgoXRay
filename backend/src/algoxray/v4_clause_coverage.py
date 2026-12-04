@@ -27,6 +27,11 @@ GROUP_SEP = "\x00"
 
 def _pre(text):
     t = re.sub(r"\\neq?(?![A-Za-z])|!=|\u2260", "\u2260", text)
+    # TeX strict comparisons (a_i \lt a_{i+1}) are relations like < and > (AX-R2, 1613C).
+    t = re.sub(r"\\lt(?![A-Za-z])", "<", t)
+    t = re.sub(r"\\gt(?![A-Za-z])", ">", t)
+    # A subscript is one identifier: a_{i + 1} is written like a_{i+1}.
+    t = re.sub(r"_\{([^{}]{1,12})\}", lambda m: "_{" + m.group(1).replace(" ", "") + "}", t)
     t = re.sub(r"\\cdot|\\times|\u22c5|\u00d7|\u2219", "\u00b7", t)
     return t.replace("\u2212", "-")
 
@@ -94,6 +99,8 @@ _CMP_WORD = r"(?:(?:\bnot|n't|\bnever)\s+exceed(?:s|ing)?|\b(?:no |not )?(?:more
 _CMP = re.compile(_CMP_WORD, re.I)
 _CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
+# "an even positive integer n": the parity is stated as an adjective (1360C).
+_ADJ_PARITY = re.compile(r"\b(odd|even)\s+(?:positive\s+|non-?negative\s+|natural\s+)?(?:integer|number)s?\s+([a-z][a-z0-9_]*)\b", re.I)
 _SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)\s+(odd|even)\s*[.)]*\s*", re.I)
 _AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
 _ACROSS_CASES = re.compile(r"\b(?:all|every|each of the|overall) (?:test ?cases|cases|tests|queries|sets of input data)\b|\bin one (?:input|test)\b", re.I)
@@ -555,6 +562,17 @@ def _atoms(mf, at, text, graph):
                      {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
             covered = any(predicate in exact and mf.covers(spans, *whole) for predicate, spans in mf.constraints)
             atoms.append({"kind": "parity", "text": parity[0], "mapped_by": "constraint" if covered else None})
+    for m in _ADJ_PARITY.finditer(text):
+        word, name = m.group(1).lower(), m.group(2).lower()
+        if mf.fields.get(name, {}).get("kind") != "int":
+            continue
+        remainder = int(word == "odd")
+        expr = {"mod": [{"ref": name}, 2]}
+        exact = ({"eq": [expr, remainder]}, {"eq": [remainder, expr]},
+                 {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
+        span = (at + m.start(), at + m.end())
+        covered = any(predicate in exact and mf.covers(spans, *span) for predicate, spans in mf.constraints)
+        atoms.append({"kind": "parity", "text": m.group(0), "mapped_by": "constraint" if covered else None})
     return atoms
 
 

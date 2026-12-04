@@ -347,3 +347,4 @@
 .graph-node.draggable { cursor: grab; }
 .graph-node.dragging { cursor: grabbing; }
 .graph-node.dragging circle { stroke-width: 3; }
+.graph-input-value { font-size: 11px; font-weight: 600; fill: #6b4f00; paint-order: stroke; stroke: #fff; stroke-width: 3px; }

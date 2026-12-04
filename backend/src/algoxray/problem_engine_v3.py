@@ -126,7 +126,9 @@ def source_candidate(statement):
     return None
 
 NOTE_GUIDANCE=("unresolved is only for an input guarantee of the source that the draft does not represent, quoted exactly. "
-    "Remove remarks about integer overflow, data types, languages, algorithms, complexity or the output. "
+    "Remove remarks about integer overflow, data types, languages, algorithms, complexity or the output, "
+    "and questions about what a term of the story or a standard notion means (a leaf, a tree, a bipartite graph, a cycle): "
+    "those are not missing input guarantees. Each remaining item must contain the exact sentence of the statement it refers to. "
     "If every input guarantee is represented, write exactly: The statement does not provide any further input constraints.")
 
 def compile_ir(statement,ir,intake=None,echo_of=None):
@@ -552,8 +554,10 @@ def parity_constraints(statement,ir,manifest):
     ints={f["name"] for f in manifest["fields"] if f["kind"]=="int"}
     have=[c for c in (ir.get("constraints") or []) if type(c) is dict]
     added,notes=[],[]
-    for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\1 (?:is|must be) (odd|even)\b",section.group(1)):
-        name,word=m.group(2),m.group(3).lower()
+    stated=[(m,m.group(2),m.group(3).lower()) for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\1 (?:is|must be) (odd|even)\b",section.group(1))]
+    # "an even positive integer n" states the same parity as an adjective (1360C).
+    stated+=[(m,m.group(3),m.group(1).lower()) for m in re.finditer(r"\b(odd|even)\s+(?:positive\s+|non-?negative\s+|natural\s+)?(?:integer|number)s?\s+(\${0,3})([A-Za-z][A-Za-z0-9_]*)\2",section.group(1))]
+    for m,name,word in stated:
         if name not in ints:continue
         predicate={"eq":[{"mod":[{"ref":name},2]},int(word=="odd")]}
         if any(c.get("predicate")==predicate for c in have+added):continue

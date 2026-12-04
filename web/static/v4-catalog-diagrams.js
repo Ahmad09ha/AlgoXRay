@@ -168,6 +168,11 @@ window.CatalogDiagrams = (() => {
       const node = svg("g", {transform: `translate(${x} ${y})`, class: "graph-node " + nodeTone, "data-vertex": id});
       node.append(svg("circle", {r: 13}), svg("text", {"text-anchor": "middle", y: 4}, id),
         svg("text", {"text-anchor": "middle", y: comparison?.targets ? 53 : 27, class: "graph-distance"}));
+      // Input value of this vertex from the failing input (e.g. cats=1), beside the vertex.
+      const inputs = model?.vertex_inputs;
+      const at = inputs ? model.vertices.indexOf(id) : -1;
+      if (at >= 0 && at < inputs.values.length)
+        node.append(svg("text", {x: 17, y: -9, "text-anchor": "start", class: "graph-input-value"}, inputs.name + "=" + inputs.values[at]));
       const row = comparison?.targets?.find(row => row.target === id);
       if (row) {
         node.append(svg("text", {"text-anchor": "middle", y: 27, class: "graph-reference-cost"}, "✓ " + row.reference.cost),

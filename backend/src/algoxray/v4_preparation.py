@@ -520,6 +520,7 @@ def _prepare_core(package, *, limits, seed, provider, run, image, cancel, resume
                         "reference_time_capacity_cases": list(time_capacity),
                         "levels": {level: sum(r["level"] == level for r in rows) for level in LEVELS},
                         "coverage_levels":covered,
+                        "coverage_definition":quality.COVERAGE_DEFINITION,
                         "coverage_scope":"minimum/maximum from actual input extents; other levels from generation strategy; overlapping coverage, not test count",
                         "finite_body_coverage":quality.finite_coverage(manifest,rows),
                         "relation_observations":quality.relation_summary(relations),
@@ -1101,7 +1102,12 @@ def _validate_saved_artifact(package, artifact, *, allow_partial=False, legacy=F
     q=artifact.get("quality",{})
     modern="coverage_levels" in q
     if not legacy or modern:
-        covered=quality.coverage(domain,rows)
+        # Recompute with the extent rule the artifact was prepared under; artifacts
+        # without the field predate versioning and used rule 1.
+        definition=q.get("coverage_definition",1) if modern else quality.COVERAGE_DEFINITION
+        if definition not in (1,quality.COVERAGE_DEFINITION) or (not legacy and definition!=quality.COVERAGE_DEFINITION):
+            raise ValueError("Saved coverage uses an unknown extent rule")
+        covered=quality.coverage(domain,rows,definition)
         if q.get("coverage_levels")!=covered or q.get("missing_generated_levels")!=[x for x in GENERATED_LEVELS if not covered[x]]:
             raise ValueError("Saved coverage differs from actual input extents")
         if q.get("finite_body_coverage")!=quality.finite_coverage(domain,rows):

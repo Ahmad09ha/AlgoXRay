@@ -93,7 +93,10 @@ window.StudentUX = (() => {
 
   function nextStepText(data) {
     const hints = data?.ai?.learning_hints ?? data?.learning_hints ?? [];
-    const where = hints.find(h => h.level === 3) ?? hints[0];
+    // A location confirmed by re-running an edit on the witness outranks a heuristic one.
+    const verified = hints.some(h => h.authority === "witness_verified");
+    const where = (verified ? hints.find(h => h.level === 3 && Number.isInteger(h.line)) : undefined)
+      ?? hints.find(h => h.level === 3) ?? hints[0];
     if (where?.text) return where.text;
     if (data?.code_story) return "افتح «حلّك خطوة بخطوة»: كل سطر وجنبه قيم المتغيرات، ومنو الدالة اللي غيّرت القيمة.";
     return "افتح تبويب «تتبّع التنفيذ» وشوف وين بلّشت القيم تختلف.";
@@ -196,6 +199,13 @@ window.StudentUX = (() => {
     nav.hidden = nav.children.length < 2;
   }
 
-  return {mountSteps, updateSteps, summary, jumpBar};
+  // The verified repair search finishes after the first summary; keep the next step consistent with the hints.
+  function refreshNext(data) {
+    const next = document.querySelector("#result-summary .ux-summary-next");
+    if (!next || !data) return;
+    next.replaceChildren(el("strong", "", "\u0627\u0644\u062e\u0637\u0648\u0629 \u0627\u0644\u062c\u0627\u064a\u0629: "), document.createTextNode(nextStepText(data)));
+  }
+
+  return {mountSteps, updateSteps, summary, jumpBar, refreshNext};
 })();
 document.addEventListener("DOMContentLoaded", () => window.StudentUX.mountSteps());

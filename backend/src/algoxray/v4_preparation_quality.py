@@ -13,12 +13,18 @@ from .v4_domain_shapes import matrix_binary,flow_fields,flow_peak
 from .v4_run_report import sha
 
 LEVELS=("published","minimum","maximum","near_limits","middle","varied")
+# Version of the extent rule behind coverage_levels. An artifact is always checked
+# with the rule it was prepared under: 1 resolved dependent bounds against the
+# whole body and never counted edge lists; 2 resolves them against the fields
+# read so far and counts edge lists (AX-R2 graph preparation).
+COVERAGE_DEFINITION=2
 
 def identity(manifest, case):
     return sha(serialize(manifest,case))
 
-def extent_matches(manifest, case, side):
+def extent_matches(manifest, case, side, definition=COVERAGE_DEFINITION):
     """Whole input at conditional lower/upper bounds, not just one field."""
+    if definition not in (1,2):raise ValueError("Unknown coverage definition")
     if type(manifest) is GrammarPlan:return manifest.extent_matches(case,side)
     minimum=side=="minimum"
     bodies=case["cases"] if "repeat" in manifest else [case]
@@ -33,7 +39,7 @@ def extent_matches(manifest, case, side):
         prefix={}
         for f in runtime.fields:
             name=f["name"];v=body[name];kind=f["kind"]
-            d=runtime.resolve(f,prefix);lo,hi=d.lo,d.hi
+            d=runtime.resolve(f,prefix if definition>=2 else body);lo,hi=d.lo,d.hi
             prefix[name]=v
             if kind=="int":
                 if v!=(lo if minimum else hi):return False
@@ -50,7 +56,7 @@ def extent_matches(manifest, case, side):
                 if "ones" in f:
                     if v!=matrix_binary(f,None,side):return False
                 elif any(x!=(lo if minimum else hi) for row in v for x in row):return False
-            elif kind=="edges":
+            elif kind=="edges" and definition>=2:
                 from .v4_domain_graph import check_edges
                 try:check_edges(f,v,body)
                 except ValueError:return False
@@ -59,18 +65,18 @@ def extent_matches(manifest, case, side):
             else:return False
     return True
 
-def row_levels(manifest,row):
+def row_levels(manifest,row,definition=COVERAGE_DEFINITION):
     # Minimum/maximum require actual values, even when a generator intended
     # a different level. Other labels describe strategies, not full semantics.
     out={row["level"]} if row["level"] not in ("minimum","maximum") else set()
     for level in ("minimum","maximum"):
-        if extent_matches(manifest,row["case"],level):out.add(level)
+        if extent_matches(manifest,row["case"],level,definition):out.add(level)
     return out
 
-def coverage(manifest, rows):
+def coverage(manifest, rows, definition=COVERAGE_DEFINITION):
     result=dict.fromkeys(LEVELS,0)
     for row in rows:
-        for level in row_levels(manifest,row):result[level]+=1
+        for level in row_levels(manifest,row,definition):result[level]+=1
     return result
 
 def finite_bodies(manifest, cap=16):

@@ -123,3 +123,14 @@ def test_problem_list_is_open_on_first_load(page):
     select = page.locator("#problem")
     assert select.evaluate("el => el.size") == 3
     assert select.locator("option:not([hidden])").count() == 3
+
+
+def test_next_step_follows_the_verified_repair_when_it_arrives(page):
+    # The summary is drawn before the repair search ends; it must not keep pointing elsewhere.
+    page.evaluate("d => render(d, 'search')", WRONG)
+    page.evaluate("""d => StudentUX.refreshNext({...d, ai: {learning_hints: [
+        {level: 1, text: "first"},
+        {level: 3, text: "\u0631\u0627\u062c\u0639 \u0627\u0644\u0633\u0637\u0631 12: if cats >= m:", line: 12},
+        {level: 4, text: "verified", authority: "witness_verified", line: 12}]}})""", WRONG)
+    text = page.locator("#result-summary .ux-summary-next").inner_text()
+    assert "\u0627\u0644\u0633\u0637\u0631 12" in text and "if cats >= m" in text
