@@ -272,7 +272,7 @@ function render(data, mode) {
   showHints();
   showModelHints(data.ai);
   by("results").hidden = false;
-  selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large) ? "trace" : "judgment");
+  selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large && data.diagram.source !== "sample") ? "trace" : "judgment");
   window.StudentUX?.summary(data, witness);
 }
 

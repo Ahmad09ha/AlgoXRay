@@ -165,6 +165,10 @@ def effective_visualization(package):
     arrays = [field["name"] for field in fields if field.get("kind") == "ints"]
     if not edges and len(arrays) == 1:
         return "array", {"field": arrays[0]}
+    # A single matrix field (e.g. a character board) is drawn as a grid (AX-R3-009).
+    matrices = [field["name"] for field in fields if field.get("kind") == "matrix"]
+    if not edges and not arrays and len(matrices) == 1:
+        return "grid", {"field": matrices[0]}
     return kind, config
 
 
@@ -174,6 +178,22 @@ def _single_case(package, case):
         return case
     cases = case.get("cases")
     return cases[0] if type(cases) is list and len(cases) == 1 and type(cases[0]) is dict else None
+
+
+GRID_LIMIT = 30
+
+
+def sample_diagram(package):
+    """Drawing of the first published example, for a run with no failing input to draw."""
+    controls = [c for c in package.get("controls") or () if type(c) is dict and type(c.get("case")) is dict]
+    published = [c for c in controls if c.get("origin") == "published"] or controls
+    if not published:
+        return None
+    diagram = input_diagram(package, {"case": published[0]["case"]})
+    if not diagram or diagram.get("too_large"):
+        return None
+    diagram["source"] = "sample"
+    return diagram
 
 
 def input_diagram(package, witness):
@@ -187,6 +207,13 @@ def input_diagram(package, witness):
     if kind == "array":
         return {"kind": kind, "values": values[:64], "size": len(values)}
     if kind == "grid":
+        if len(values) > GRID_LIMIT or any(len(row) > GRID_LIMIT for row in values):
+            return {"kind": kind, "size": len(values), "columns": max((len(row) for row in values), default=0), "too_large": True}
+        field = next((f for f in package["manifest"]["fields"] if f["name"] == config["field"]), {})
+        alphabet = field.get("alphabet")
+        if type(alphabet) is str and alphabet:
+            # Character boards are stored as alphabet indices; show the characters.
+            values = [[alphabet[v] if type(v) is int and 0 <= v < len(alphabet) else v for v in row] for row in values]
         return {"kind": kind, "values": values}
     field = next((f for f in package["manifest"]["fields"] if f["name"] == config["field"]), {})
     if field.get("kind") == "edges":

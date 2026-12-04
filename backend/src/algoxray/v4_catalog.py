@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .paths import ROOT
 from .v4_contracts import digest, validate_package
-from .v4_catalog_diagrams import (FIELD_KINDS, array_index_observations, effective_visualization, graph_diagram_with_evidence, input_diagram,
+from .v4_catalog_diagrams import (FIELD_KINDS, array_index_observations, effective_visualization, graph_diagram_with_evidence, input_diagram, sample_diagram,
                                   trace_tables, validate_diagram,
                                   vertex_overlays)
 from .v4_run_report import sha
@@ -311,6 +311,12 @@ def student_analysis(package, result):
             original_diagram = graph_diagram_with_evidence(package, original, result.get("student_source"))
             if original_diagram and original_diagram.get("kind") == "graph":
                 public["original_diagram"] = original_diagram
+    elif result.get("status") == "inconclusive":
+        # No failing input: show the problem's own example instead of nothing (AX-R3-009).
+        sample = sample_diagram(package)
+        if sample:
+            public["visualization"] = effective_visualization(package)[0]
+            public["diagram"] = sample
     return public
 
 

@@ -919,6 +919,9 @@ window.CatalogDiagrams = (() => {
           "أول " + structure.values.length + " عنصرًا من أصل " + structure.size + " في المدخل." : "القيم من المدخل المجرّب.";
       }
     }
+    if (showInput && structure.source === "sample") {
+      by("diagram-note").textContent = "هذا مثال من نص المسألة: حلّك اجتاز الاختبارات، فلا يوجد مدخل فاشل لرسمه.";
+    }
     window.CatalogVariableChart.render(events, position);
     if (select.value !== "numeric") by("variable-chart").hidden = true;
     paintTable(events, position);
