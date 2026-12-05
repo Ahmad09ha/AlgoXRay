@@ -1,0 +1,1170 @@
+{
+ "seed": 20261205,
+ "ratings": [
+  800,
+  900,
+  1000,
+  1100,
+  1200,
+  1300,
+  1400,
+  1500
+ ],
+ "excluded_tags": [
+  "*special",
+  "constructive algorithms",
+  "interactive"
+ ],
+ "excluded_used": 127,
+ "pool": {
+  "1400": 328,
+  "1100": 345,
+  "800": 850,
+  "1000": 320,
+  "1200": 333,
+  "1300": 356,
+  "1500": 354,
+  "900": 281
+ },
+ "problems": [
+  {
+   "id": "1054A",
+   "rating": 800,
+   "name": "Elevator or Stairs?",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1054/A",
+   "group": "DEV"
+  },
+  {
+   "id": "447A",
+   "rating": 800,
+   "name": "DZY Loves Hash",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/447/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1856A",
+   "rating": 800,
+   "name": "Tales of a Sort",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1856/A",
+   "group": "DEV"
+  },
+  {
+   "id": "2180B",
+   "rating": 800,
+   "name": "Ashmal",
+   "tags": [
+    "greedy",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2180/B",
+   "group": "H3"
+  },
+  {
+   "id": "1085A",
+   "rating": 800,
+   "name": "Right-Left Cipher",
+   "tags": [
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1085/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1065A",
+   "rating": 800,
+   "name": "Vasya and Chocolate",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1065/A",
+   "group": "DEV"
+  },
+  {
+   "id": "2200B",
+   "rating": 800,
+   "name": "Deletion Sort",
+   "tags": [
+    "bitmasks",
+    "brute force",
+    "greedy",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2200/B",
+   "group": "DEV"
+  },
+  {
+   "id": "978A",
+   "rating": 800,
+   "name": "Remove Duplicates",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/978/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1840A",
+   "rating": 800,
+   "name": "Cipher Shifer",
+   "tags": [
+    "implementation",
+    "strings",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1840/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1921B",
+   "rating": 800,
+   "name": "Arranging Cats",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1921/B",
+   "group": "DEV"
+  },
+  {
+   "id": "2110A",
+   "rating": 800,
+   "name": "Fashionable Array",
+   "tags": [
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2110/A",
+   "group": "H3"
+  },
+  {
+   "id": "1550A",
+   "rating": 800,
+   "name": "Find The Array",
+   "tags": [
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1550/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1368A",
+   "rating": 800,
+   "name": "C+=",
+   "tags": [
+    "brute force",
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1368/A",
+   "group": "DEV"
+  },
+  {
+   "id": "916A",
+   "rating": 900,
+   "name": "Jamie and Alarm Snooze",
+   "tags": [
+    "brute force",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/916/A",
+   "group": "H3"
+  },
+  {
+   "id": "1248B",
+   "rating": 900,
+   "name": "Grow The Tree",
+   "tags": [
+    "greedy",
+    "math",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1248/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1875A",
+   "rating": 900,
+   "name": "Jellyfish and Undertale",
+   "tags": [
+    "brute force",
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1875/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1468N",
+   "rating": 900,
+   "name": "Waste Sorting",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1468/N",
+   "group": "H3"
+  },
+  {
+   "id": "1106C",
+   "rating": 900,
+   "name": "Lunar New Year and Number Division",
+   "tags": [
+    "greedy",
+    "implementation",
+    "math",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1106/C",
+   "group": "DEV"
+  },
+  {
+   "id": "412B",
+   "rating": 900,
+   "name": "Network Configuration",
+   "tags": [
+    "greedy",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/412/B",
+   "group": "DEV"
+  },
+  {
+   "id": "556A",
+   "rating": 900,
+   "name": "Case of the Zeros and Ones",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/556/A",
+   "group": "DEV"
+  },
+  {
+   "id": "373A",
+   "rating": 900,
+   "name": "Collecting Beats is Fun",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/373/A",
+   "group": "DEV"
+  },
+  {
+   "id": "465A",
+   "rating": 900,
+   "name": "inc ARG",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/465/A",
+   "group": "DEV"
+  },
+  {
+   "id": "215A",
+   "rating": 900,
+   "name": "Bicycle Chain",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/215/A",
+   "group": "H3"
+  },
+  {
+   "id": "1768B",
+   "rating": 900,
+   "name": "Quick Sort",
+   "tags": [
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1768/B",
+   "group": "DEV"
+  },
+  {
+   "id": "2178B",
+   "rating": 900,
+   "name": "Impost or Sus",
+   "tags": [
+    "dp",
+    "greedy",
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2178/B",
+   "group": "H3"
+  },
+  {
+   "id": "1313A",
+   "rating": 900,
+   "name": "Fast Food Restaurant",
+   "tags": [
+    "brute force",
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1313/A",
+   "group": "H3"
+  },
+  {
+   "id": "109A",
+   "rating": 1000,
+   "name": "Lucky Sum of Digits",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/109/A",
+   "group": "H3"
+  },
+  {
+   "id": "1473B",
+   "rating": 1000,
+   "name": "String LCM",
+   "tags": [
+    "brute force",
+    "math",
+    "number theory",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1473/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1804B",
+   "rating": 1000,
+   "name": "Vaccination",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1804/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1985C",
+   "rating": 1000,
+   "name": "Good Prefixes",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1985/C",
+   "group": "DEV"
+  },
+  {
+   "id": "608A",
+   "rating": 1000,
+   "name": "Saitama Destroys Hotel",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/608/A",
+   "group": "DEV"
+  },
+  {
+   "id": "805A",
+   "rating": 1000,
+   "name": "Fake NP",
+   "tags": [
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/805/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1485A",
+   "rating": 1000,
+   "name": "Add and Divide",
+   "tags": [
+    "brute force",
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1485/A",
+   "group": "H3"
+  },
+  {
+   "id": "577A",
+   "rating": 1000,
+   "name": "Multiplication Table",
+   "tags": [
+    "implementation",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/577/A",
+   "group": "H3"
+  },
+  {
+   "id": "2204C",
+   "rating": 1000,
+   "name": "Spring",
+   "tags": [
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2204/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1204A",
+   "rating": 1000,
+   "name": "BowWow and the Timetable",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1204/A",
+   "group": "H3"
+  },
+  {
+   "id": "447B",
+   "rating": 1000,
+   "name": "DZY Loves Strings",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/447/B",
+   "group": "DEV"
+  },
+  {
+   "id": "265B",
+   "rating": 1000,
+   "name": "Roadside Trees (Simplified Edition)",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/265/B",
+   "group": "DEV"
+  },
+  {
+   "id": "887A",
+   "rating": 1000,
+   "name": "Div. 64",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/887/A",
+   "group": "DEV"
+  },
+  {
+   "id": "651A",
+   "rating": 1100,
+   "name": "Joysticks",
+   "tags": [
+    "dp",
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/651/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1060B",
+   "rating": 1100,
+   "name": "Maximum Sum of Digits",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1060/B",
+   "group": "DEV"
+  },
+  {
+   "id": "471A",
+   "rating": 1100,
+   "name": "MUH and Sticks",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/471/A",
+   "group": "DEV"
+  },
+  {
+   "id": "2036C",
+   "rating": 1100,
+   "name": "Anya and 1100",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2036/C",
+   "group": "DEV"
+  },
+  {
+   "id": "767A",
+   "rating": 1100,
+   "name": "Snacktower",
+   "tags": [
+    "data structures",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/767/A",
+   "group": "H3"
+  },
+  {
+   "id": "53A",
+   "rating": 1100,
+   "name": "Autocomplete",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/53/A",
+   "group": "H3"
+  },
+  {
+   "id": "797A",
+   "rating": 1100,
+   "name": "k-Factorization",
+   "tags": [
+    "implementation",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/797/A",
+   "group": "H3"
+  },
+  {
+   "id": "985A",
+   "rating": 1100,
+   "name": "Chess Placing",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/985/A",
+   "group": "DEV"
+  },
+  {
+   "id": "488A",
+   "rating": 1100,
+   "name": "Giga Tower",
+   "tags": [
+    "brute force"
+   ],
+   "url": "https://codeforces.com/problemset/problem/488/A",
+   "group": "H3"
+  },
+  {
+   "id": "312A",
+   "rating": 1100,
+   "name": "Whose sentence is it?",
+   "tags": [
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/312/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1842B",
+   "rating": 1100,
+   "name": "Tenzing and Books",
+   "tags": [
+    "bitmasks",
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1842/B",
+   "group": "DEV"
+  },
+  {
+   "id": "12B",
+   "rating": 1100,
+   "name": "Correct Solution?",
+   "tags": [
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/12/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1213B",
+   "rating": 1100,
+   "name": "Bad Prices",
+   "tags": [
+    "data structures",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1213/B",
+   "group": "DEV"
+  },
+  {
+   "id": "2069B",
+   "rating": 1200,
+   "name": "Set of Strangers",
+   "tags": [
+    "greedy",
+    "matrices"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2069/B",
+   "group": "DEV"
+  },
+  {
+   "id": "445A",
+   "rating": 1200,
+   "name": "DZY Loves Chessboard",
+   "tags": [
+    "dfs and similar",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/445/A",
+   "group": "DEV"
+  },
+  {
+   "id": "222A",
+   "rating": 1200,
+   "name": "Shooshuns and Sequence ",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/222/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1121B",
+   "rating": 1200,
+   "name": "Mike and Children",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1121/B",
+   "group": "H3"
+  },
+  {
+   "id": "1637C",
+   "rating": 1200,
+   "name": "Andrew and Stones",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1637/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1363A",
+   "rating": 1200,
+   "name": "Odd Selection",
+   "tags": [
+    "brute force",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1363/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1327B",
+   "rating": 1200,
+   "name": "Princesses and Princes",
+   "tags": [
+    "brute force",
+    "graphs",
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1327/B",
+   "group": "H3"
+  },
+  {
+   "id": "55A",
+   "rating": 1200,
+   "name": "Flea travel",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/55/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1221C",
+   "rating": 1200,
+   "name": "Perfect Team",
+   "tags": [
+    "binary search",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1221/C",
+   "group": "H3"
+  },
+  {
+   "id": "817A",
+   "rating": 1200,
+   "name": "Treasure Hunt",
+   "tags": [
+    "implementation",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/817/A",
+   "group": "H3"
+  },
+  {
+   "id": "2128C",
+   "rating": 1200,
+   "name": "Leftmost Below",
+   "tags": [
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2128/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1669G",
+   "rating": 1200,
+   "name": "Fall Down",
+   "tags": [
+    "dfs and similar",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1669/G",
+   "group": "H3"
+  },
+  {
+   "id": "1574C",
+   "rating": 1300,
+   "name": "Slay the Dragon",
+   "tags": [
+    "binary search",
+    "greedy",
+    "sortings",
+    "ternary search"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1574/C",
+   "group": "H3"
+  },
+  {
+   "id": "230B",
+   "rating": 1300,
+   "name": "T-primes",
+   "tags": [
+    "binary search",
+    "implementation",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/230/B",
+   "group": "H3"
+  },
+  {
+   "id": "747C",
+   "rating": 1300,
+   "name": "Servers",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/747/C",
+   "group": "DEV"
+  },
+  {
+   "id": "70A",
+   "rating": 1300,
+   "name": "Cookies",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/70/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1844C",
+   "rating": 1300,
+   "name": "Particles",
+   "tags": [
+    "dp",
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1844/C",
+   "group": "H3"
+  },
+  {
+   "id": "257B",
+   "rating": 1300,
+   "name": "Playing Cubes",
+   "tags": [
+    "games",
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/257/B",
+   "group": "H3"
+  },
+  {
+   "id": "1676G",
+   "rating": 1300,
+   "name": "White-Black Balanced Subtrees",
+   "tags": [
+    "dfs and similar",
+    "dp",
+    "graphs",
+    "trees"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1676/G",
+   "group": "DEV"
+  },
+  {
+   "id": "1726C",
+   "rating": 1300,
+   "name": "Jatayu's Balanced Bracket Sequence",
+   "tags": [
+    "data structures",
+    "dsu",
+    "graphs",
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1726/C",
+   "group": "H3"
+  },
+  {
+   "id": "976B",
+   "rating": 1300,
+   "name": "Lara Croft and the New Game",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/976/B",
+   "group": "DEV"
+  },
+  {
+   "id": "332A",
+   "rating": 1300,
+   "name": "Down the Hatch!",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/332/A",
+   "group": "H3"
+  },
+  {
+   "id": "1360E",
+   "rating": 1300,
+   "name": "Polygon",
+   "tags": [
+    "dp",
+    "graphs",
+    "implementation",
+    "shortest paths"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1360/E",
+   "group": "DEV"
+  },
+  {
+   "id": "545D",
+   "rating": 1300,
+   "name": "Queue",
+   "tags": [
+    "greedy",
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/545/D",
+   "group": "DEV"
+  },
+  {
+   "id": "417B",
+   "rating": 1400,
+   "name": "Crash",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/417/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1692G",
+   "rating": 1400,
+   "name": "2^Sort",
+   "tags": [
+    "data structures",
+    "dp",
+    "sortings",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1692/G",
+   "group": "DEV"
+  },
+  {
+   "id": "131C",
+   "rating": 1400,
+   "name": "The World is a Theatre",
+   "tags": [
+    "combinatorics",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/131/C",
+   "group": "DEV"
+  },
+  {
+   "id": "757B",
+   "rating": 1400,
+   "name": "Bash's Big Day",
+   "tags": [
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/757/B",
+   "group": "DEV"
+  },
+  {
+   "id": "988C",
+   "rating": 1400,
+   "name": "Equal Sums",
+   "tags": [
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/988/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1526B",
+   "rating": 1400,
+   "name": "I Hate 1111",
+   "tags": [
+    "dp",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1526/B",
+   "group": "DEV"
+  },
+  {
+   "id": "175B",
+   "rating": 1400,
+   "name": "Plane of Tanks: Pro",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/175/B",
+   "group": "DEV"
+  },
+  {
+   "id": "2045C",
+   "rating": 1400,
+   "name": "Saraga",
+   "tags": [
+    "greedy",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2045/C",
+   "group": "DEV"
+  },
+  {
+   "id": "2279A",
+   "rating": 1400,
+   "name": "Reverse and Double",
+   "tags": [
+    "binary search",
+    "brute force",
+    "data structures",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2279/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1735C",
+   "rating": 1400,
+   "name": "Phase Shift",
+   "tags": [
+    "dfs and similar",
+    "dsu",
+    "graphs",
+    "greedy",
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1735/C",
+   "group": "DEV"
+  },
+  {
+   "id": "958D1",
+   "rating": 1400,
+   "name": "Hyperspace Jump (easy)",
+   "tags": [
+    "expression parsing",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/958/D1",
+   "group": "H3"
+  },
+  {
+   "id": "108B",
+   "rating": 1400,
+   "name": "Datatypes",
+   "tags": [
+    "math",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/108/B",
+   "group": "DEV"
+  },
+  {
+   "id": "1005D",
+   "rating": 1500,
+   "name": "Polycarp and Div 3",
+   "tags": [
+    "dp",
+    "greedy",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1005/D",
+   "group": "DEV"
+  },
+  {
+   "id": "960B",
+   "rating": 1500,
+   "name": "Minimize the error",
+   "tags": [
+    "data structures",
+    "greedy",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/960/B",
+   "group": "DEV"
+  },
+  {
+   "id": "930A",
+   "rating": 1500,
+   "name": "Peculiar apple-tree",
+   "tags": [
+    "dfs and similar",
+    "graphs",
+    "trees"
+   ],
+   "url": "https://codeforces.com/problemset/problem/930/A",
+   "group": "DEV"
+  },
+  {
+   "id": "1804C",
+   "rating": 1500,
+   "name": "Pull Your Luck",
+   "tags": [
+    "brute force",
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1804/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1926E",
+   "rating": 1500,
+   "name": "Vlad and an Odd Ordering",
+   "tags": [
+    "binary search",
+    "bitmasks",
+    "data structures",
+    "dp",
+    "implementation",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1926/E",
+   "group": "DEV"
+  },
+  {
+   "id": "1842C",
+   "rating": 1500,
+   "name": "Tenzing and Balls",
+   "tags": [
+    "dp"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1842/C",
+   "group": "DEV"
+  },
+  {
+   "id": "1213D1",
+   "rating": 1500,
+   "name": "Equalizing by Division (easy version)",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1213/D1",
+   "group": "DEV"
+  },
+  {
+   "id": "1101E",
+   "rating": 1500,
+   "name": "Polycarp's New Job",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1101/E",
+   "group": "H3"
+  },
+  {
+   "id": "908C",
+   "rating": 1500,
+   "name": "New Year and Curling",
+   "tags": [
+    "brute force",
+    "geometry",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/908/C",
+   "group": "DEV"
+  },
+  {
+   "id": "44B",
+   "rating": 1500,
+   "name": "Cola",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/44/B",
+   "group": "DEV"
+  },
+  {
+   "id": "121B",
+   "rating": 1500,
+   "name": "Lucky Transformation",
+   "tags": [
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/121/B",
+   "group": "H3"
+  },
+  {
+   "id": "1659C",
+   "rating": 1500,
+   "name": "Line Empire",
+   "tags": [
+    "binary search",
+    "brute force",
+    "dp",
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1659/C",
+   "group": "H3"
+  }
+ ]
+}
