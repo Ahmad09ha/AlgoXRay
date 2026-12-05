@@ -37,6 +37,7 @@ CITABLE = ("min", "max", "alphabet", "choices", "length", "rows", "cols", "ones"
 _PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\s*1\}?(?![\w}])")
 _NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
 _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
+_ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
 
 
 def source_sentences(statement):
@@ -62,9 +63,13 @@ def source_sentences(statement):
     return out
 
 
-def _names(token, fields):
-    """Fields a source token names: the exact name, or its indexed form (a_i, ai, a1)."""
-    if token in ("a", "A", "I"):  # articles and the pronoun are not variables
+def _names(token, fields, math=False):
+    """Fields a source token names: the exact name, or its indexed form (a_i, ai, a1).
+
+    In prose "a", "A" and "I" are an article or the pronoun; a term of an
+    inequality chain (`math`) is a variable ("1 <= s, a, b, c <= 10^9", R5).
+    """
+    if token in ("a", "A", "I") and not math:
         return set()
     out = set()
     for f in fields:
@@ -212,7 +217,7 @@ def _single_field(term, fields, lists=()):
     idents = _idents(term.strip("|() "))
     if len(idents) != 1 or _NUM_FULL.match(term):
         return None
-    found = _names(idents[0], fields)
+    found = _names(idents[0], fields, math=True)
     if not found and len(lists) == 1 and _INDEXED.fullmatch(idents[0]) and not _names(_base(idents[0]), fields):
         return next(iter(lists))
     return next(iter(found)) if len(found) == 1 else None
@@ -368,11 +373,11 @@ def _list_size(field, fields):
 
 _TOTAL = re.compile(r"\bsum of (?:the )?(?:values? (?:of )?|lengths? of )?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?\b(?:(?:over|for|in|among|across) (?:all|every|each of the)|overall) "
                     r"(?:test ?cases|sets of input data|testcases|cases|tests|queries)\b[^.;]*?"
-                    r"(?:does not exceed|doesn't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
+                    r"(?:does not exceed|n't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
 
 
 _SCALAR_TOTAL = re.compile(r"\bsum of (?:the )?(?:values? (?:of )?)?([A-Za-z][A-Za-z0-9_]*)\b[^.;]*?"
-                           r"(?:does not exceed|doesn't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
+                           r"(?:does not exceed|n't exceed|do not exceed|not exceed|is at most|is not greater than|\u2264)\s*([0-9][0-9 \u00b7^]*[0-9]|[0-9])", re.I)
 _ONE_CASE = re.compile(r"\b(?:in|within|of) (?:one|a single|each|every) (?:test ?case|case|query)\b", re.I)
 
 
@@ -455,6 +460,66 @@ def _stated_orders(statement, manifest, sentences, subj, fields):
     return notes
 
 
+_NAMED_WORD_LENGTH = re.compile(r"\b(?:string|word)\s+([A-Za-z]\w{0,3})\s*,?\s+(?:of\s+length\s+|of\s+|consisting\s+of\s+|which\s+consists\s+of\s+)"
+                                r"(?:exactly\s+)?([A-Za-z]\w{0,3})(?:\s+(?:[\w'-]+\s+){0,3}?(?:characters|letters|symbols|digits)\b|(?=\s*[.,;(]|\s+where\b))", re.I)
+
+
+def _named_word_lengths(sentences, fields):
+    """R5: "a string s of n characters" / "a string s of length n" names its word:
+    s.length_from = n, its length bounds those of n. Several strings of one
+    sentence or line each get their own (1921B shape: s and f of n characters).
+    """
+    notes = []
+    for s in sentences:
+        if not s["inside"]:
+            continue
+        for m in _NAMED_WORD_LENGTH.finditer(norm(s["text"])):
+            words = [n for n in _names(m.group(1), list(fields), math=True) if fields[n].get("kind") == "word"]
+            sizes = [n for n in _names(m.group(2), list(fields), math=True) if fields[n].get("kind") == "int"]
+            if len(words) != 1 or len(sizes) != 1:
+                continue
+            w, g = fields[words[0]], fields[sizes[0]]
+            if any(k in w for k in ("choices", "decimal_min", "length_from")) or g["min"] < 0:
+                continue
+            w["length_from"], w["min"], w["max"] = g["name"], g["min"], g.get("declared_max", g["max"])
+            notes.append("%s.length_from set to %s: the source gives the string as %s" % (w["name"], g["name"], m.group(0)[:60]))
+    return notes
+
+
+def _stated_permutations(statement, manifest, sentences, subj, fields):
+    """R5: "p is a permutation" about one list whose length is a field n:
+    its values are exactly 1..n, each once (unique, min 1, max_from n).
+
+    The list is the one the sentence names ("p", "p_1, ..., p_n") or the one
+    list the sentence is about. "not a permutation" and lists without a
+    length field change nothing.
+    """
+    notes, aliases = [], None
+    for s, about in zip(sentences, subj):
+        t = norm(s["text"])
+        if not dict(WORDS)["permutation"].search(t) or _NOT_ORDER.search(t):
+            continue
+        named = set()
+        for token in _idents(t):
+            named |= {n for n in _names(token, list(fields), math=True) if fields[n].get("kind") == "ints"}
+        if not named:
+            if aliases is None:
+                aliases = symbol_aliases(statement, manifest)
+            named = {aliases[_base(x)] for x in _idents(t) if _base(x) in aliases}
+        lists = named or _line_lists(manifest, about)
+        if len(lists) != 1:
+            continue
+        f = fields[next(iter(lists))]
+        size = fields.get(f.get("length_from"), {})
+        if size.get("kind") != "int" or "max_from_factor" in f or f.get("min_from"):
+            continue
+        if f.get("unique") and f.get("min") == 1 and f.get("max_from") == size["name"]:
+            continue
+        f.update(unique=True, min=1, max_from=size["name"], max=size.get("declared_max", size["max"]))
+        notes.append("%s read as a permutation of 1..%s: the source says so (unique, min 1, max_from %s)" % (f["name"], size["name"], size["name"]))
+    return notes
+
+
 def correct(statement, manifest):
     """Replace unsupported values by explicit source values. Returns notes."""
     sentences = source_sentences(statement)
@@ -497,6 +562,15 @@ def correct(statement, manifest):
                 f["unique"] = True
                 notes.append("%s.unique set: the written order is strict" % m.group(1))
     notes += _stated_orders(statement, manifest, sentences, subj, fields)
+    notes += _stated_permutations(statement, manifest, sentences, subj, fields)
+    notes += _named_word_lengths(sentences, fields)
+    # R5: a character matrix stores indices into its alphabet; its bounds follow from it.
+    for f in fields.values():
+        if (f.get("kind") == "matrix" and type(f.get("alphabet")) is str and f["alphabet"]
+                and (f.get("min"), f.get("max")) != (0, len(f["alphabet"]) - 1)):
+            notes.append("%s index bounds %s..%s replaced by 0..%d: the positions of its %d-character alphabet"
+                         % (f["name"], f.get("min"), f.get("max"), len(f["alphabet"]) - 1, len(f["alphabet"])))
+            f["min"], f["max"] = 0, len(f["alphabet"]) - 1
     for (name, attr), values in sorted(chains.items()):
         f = fields[name]
         if (len(values) != 1 or f.get("kind") not in ("int", "ints", "word") or "decimal_min" in f
@@ -532,7 +606,11 @@ def correct(statement, manifest):
                     f["max_from"], f["min"], f["max"] = par, _value(terms[0][1]), p.get("declared_max", p["max"])
                     notes.append("%s.max_from set to %s: the source bounds every element by %s" % (lst, par, par))
             # "2 <= n <= m <= 50": a relation between two integer fields.
-            for (_, a), op, (_, b) in zip(terms, ops, terms[1:]):
+            # R5: a group on one side relates each member ("1 <= a, b <= n": a <= n, b <= n).
+            pairs = [(x, op, y) for (_, a), op, (_, b) in zip(terms, ops, terms[1:])
+                     for x in a.split(GROUP_SEP) for y in b.split(GROUP_SEP)
+                     if GROUP_SEP not in a or GROUP_SEP not in b]
+            for a, op, b in pairs:
                 left, right = _single_field(a, order), _single_field(b, order)
                 if (not left or not right or left == right or op not in _OP_NAME
                         or fields[left].get("kind") != "int" or fields[right].get("kind") != "int"):
@@ -620,6 +698,21 @@ def cite(statement, manifest, evidence):
                 if target.get("length_from") == g and _length_target(manifest, g, noun) is target and quote_in_source(text, statement):
                     added.append({"field": field, "attribute": "length_from", "quote": text})
                     break
+            else:
+                # R5: "a sequence a_1, a_2, ..., a_n" states the length by its last index.
+                cited = any(e["field"] == field and e["attribute"] == "length_from" for e in added)
+                for s, about in ([] if cited else zip(sentences, subj)):
+                    named = [x for x in _NAMED_WORD_LENGTH.finditer(norm(s["text"]))
+                             if field in _names(x.group(1), fields, math=True) and x.group(2) == target.get("length_from")]
+                    if named and s["inside"] and quote_in_source(s["text"], statement):
+                        added.append({"field": field, "attribute": "length_from", "quote": s["text"]})
+                        break
+                    m = _ENUMERATION.search(norm(s["text"]))
+                    if (m and s["inside"] and m.group(2) == target.get("length_from") and quote_in_source(s["text"], statement)
+                            and (field in _names(m.group(1), fields, math=True) or _line_lists(manifest, about) == {field}
+                                 or [f["name"] for f in manifest["fields"] if f.get("kind") == "ints" and f.get("length_from") == m.group(2)] == [field])):
+                        added.append({"field": field, "attribute": "length_from", "quote": s["text"]})
+                        break
             continue
         if attr not in CITABLE:
             continue

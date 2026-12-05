@@ -111,8 +111,13 @@ def literal_numbers(quote):
     normalized=re.sub(r"(?<![\w\d])[-+]?\d{1,3}(?: \d{3})+(?![\w\d])",lambda m:m[0].replace(" ",""),normalized)
     return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
 
-NUMBER_WORDS={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10,"eleven":11,"twelve":12}
-_NUMBER=r"\d+|"+"|".join(NUMBER_WORDS)
+_UNITS=["one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
+_TENS=["twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
+NUMBER_WORDS={w:i+1 for i,w in enumerate(_UNITS)}
+NUMBER_WORDS.update({t:20+10*i for i,t in enumerate(_TENS)})
+NUMBER_WORDS.update({t+"-"+u:20+10*i+j+1 for i,t in enumerate(_TENS) for j,u in enumerate(_UNITS[:9])})
+# Longest first, so "twenty-six" is read whole and "seventeen" is not read as "seven".
+_NUMBER=r"\d+|"+"|".join(sorted(NUMBER_WORDS,key=len,reverse=True))
 _COUNTED=re.compile(r"\b("+_NUMBER+r")\s+(?:(?:space-separated|positive|non-negative|nonnegative|distinct)\s+)?(?:integers?|numbers?|lines?|rows?|columns?|values?|elements?|cells?)\b",re.I)
 _ONES=re.compile(r"\b(?:exactly\s+)?(a single|a|"+_NUMBER+r")\s+(?:numbers?\s+)?(?:ones|one|1s)\b",re.I)
 _ZEROES=re.compile(r"\b(?:zeroe?s|0s)\b",re.I)
@@ -136,6 +141,9 @@ def listed_characters(quote):
     return set(re.findall(r"(?<![!-~])[!-~](?![!-~])",re.sub(r"\b(?:and|or)\b|,"," ",listed.group(1)))) if listed else set()
 
 def alphabet_supported(value, quote):
+    # R5: "a binary string" is a string of the characters 0 and 1.
+    if value in ("01","10") and re.search(r"\bbinary\s+(?:string|sequence|word|number)s?\b",quote,re.I):
+        return True
     lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters?\b",quote,re.I) is not None
     upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters?\b",quote,re.I) is not None
     mixed=re.search(r"\b(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters\b",quote,re.I) is not None
@@ -377,7 +385,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         elif attr=="alphabet" and fields[field]["kind"]=="word" and found and re.fullmatch(r'Then the i-th character [A-Za-z_]\w* equals "[A-Za-z]", if the i-th [A-Za-z ]+ is [A-Za-z]+, "[A-Za-z]", if it\'s [A-Za-z]+ and "[A-Za-z]", if it\'s [A-Za-z]+\.',quote):
             literal=set(re.findall(r'"([A-Za-z])"',quote))==set(value)
         elif (attr=="alphabet" and found and type(value) is str and 1<len(value)<=10 and
-              re.search(r"\b(?:consist|contain|only|letters|characters|symbols)",quote,re.I) and
+              re.search(r"\b(?:consist|contain|only|letters?|characters?|symbols?|either)\b",quote,re.I) and
               set(re.findall(r"[\"'\u00ab\u201c]([!-~])[\"'\u00bb\u201d]",quote))==set(value) and len(set(value))==len(value)):
             # "consisting of letters 'a' and 'b' only": the quoted characters are the alphabet.
             literal=True

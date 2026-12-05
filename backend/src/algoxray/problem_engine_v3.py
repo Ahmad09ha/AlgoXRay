@@ -191,6 +191,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         canonical_notes.append(note)
     ir,parity_notes=parity_constraints(statement,ir,manifest)
     canonical_notes.extend(parity_notes)
+    ir,unequal_notes=unequal_constraints(statement,ir,manifest)
+    canonical_notes.extend(unequal_notes)
     if ir.get("constraints"):
         items=ir["constraints"]
         if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
@@ -587,6 +589,34 @@ def _kind_evidence(manifest,evidence):
     ints={f["name"] for f in manifest["fields"] if f.get("kind")=="int"}
     return [e for e in evidence if not (type(e) is dict and e.get("field") in ints and e.get("attribute") in ("alphabet","choices","length","length_from","separator"))]
 
+def unequal_constraints(statement,ir,manifest):
+    """R5: "x ≠ y" (x \\ne y, x != y) between two integer fields is the exact constraint ne(x, y).
+
+    Read from the Input section or a guarantee sentence, quoted verbatim, like
+    parity_constraints; clause coverage checks it like any model constraint.
+    """
+    from .v4_draft_review import notation
+    lines=statement.split("\n")
+    try:
+        a=[x.strip() for x in lines].index("Input");b=a+1+[x.strip() for x in lines[a+1:]].index("Output")
+    except ValueError:
+        return ir,[]
+    text="\n".join(lines[a+1:b]+[x for x in lines[b:] if re.search(r"(?i)\bguaranteed\b",x)])
+    ints={f["name"] for f in manifest["fields"] if f["kind"]=="int"}
+    have=[c for c in (ir.get("constraints") or []) if type(c) is dict]
+    added,notes=[],[]
+    for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\s*(?:\\neq?(?![A-Za-z])|≠|!=)\s*([A-Za-z][A-Za-z0-9_]*)\1(?![A-Za-z0-9_])",text):
+        x,y=m.group(2),m.group(3)
+        if x not in ints or y not in ints or x==y:continue
+        predicate={"ne":[{"ref":x},{"ref":y}]}
+        if any(c.get("predicate") in (predicate,{"ne":[{"ref":y},{"ref":x}]}) for c in have+added):continue
+        clause=notation(m.group(0))
+        if any(type(c.get("quote")) is str and (clause in notation(c["quote"]) or notation(c["quote"]) in clause) for c in have):continue
+        added.append({"predicate":predicate,"quote":m.group(0)})
+        notes.append("constraint %s != %s added: the source states %s"%(x,y,clause))
+    if not added:return ir,[]
+    return {**ir,"constraints":have+added},notes
+
 def parity_constraints(statement,ir,manifest):
     """DE-18: "n is odd" in Input becomes the exact constraint mod(n, 2) = 1.
 
@@ -629,6 +659,10 @@ def uncapped(manifest):
     for f in m["fields"]:
         parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
         if parent and parent.get("kind")=="int":f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+        # R5: a word whose length is an earlier integer takes that integer's bounds again
+        # (a cap had shrunk both; restoring only the integer broke every later repair).
+        source=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
+        if source and source.get("kind")=="int":f["min"],f["max"]=source["min"],source["max"]
     return m
 
 def _fitted(manifest):
