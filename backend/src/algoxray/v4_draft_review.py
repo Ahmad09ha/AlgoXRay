@@ -111,6 +111,30 @@ def literal_numbers(quote):
     normalized=re.sub(r"(?<![\w\d])[-+]?\d{1,3}(?: \d{3})+(?![\w\d])",lambda m:m[0].replace(" ",""),normalized)
     return set(re.findall(r"(?<![A-Za-z0-9_])[-+]?\d+(?![A-Za-z0-9_])",normalized))
 
+NUMBER_WORDS={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10,"eleven":11,"twelve":12}
+_NUMBER=r"\d+|"+"|".join(NUMBER_WORDS)
+_COUNTED=re.compile(r"\b("+_NUMBER+r")\s+(?:(?:space-separated|positive|non-negative|nonnegative|distinct)\s+)?(?:integers?|numbers?|lines?|rows?|columns?|values?|elements?|cells?)\b",re.I)
+_ONES=re.compile(r"\b(?:exactly\s+)?(a single|a|"+_NUMBER+r")\s+(?:numbers?\s+)?(?:ones|one|1s)\b",re.I)
+_ZEROES=re.compile(r"\b(?:zeroe?s|0s)\b",re.I)
+_LISTED=re.compile(r"\b(?:numbers|digits|characters?|symbols?|letters)\s+([!-~](?:\s*,\s*[!-~])*\s*,?\s+(?:and|or)\s+[!-~])(?![A-Za-z0-9])",re.I)
+
+def count_value(word):
+    word=word.lower()
+    return 1 if word in ("a","a single") else NUMBER_WORDS.get(word) or int(word)
+
+def counted_numbers(quote):
+    """Sizes written before a counted noun: "three integers", "five lines", "3 numbers"."""
+    return {str(count_value(m[1])) for m in _COUNTED.finditer(quote)}
+
+def ones_counts(quote):
+    """How many ones a 0/1 grid holds: "a single number one", "exactly 3 ones"."""
+    return {str(count_value(m[1])) for m in _ONES.finditer(quote)}
+
+def listed_characters(quote):
+    """Single characters listed by name: "numbers 1, 2 and 3", "characters a or b"."""
+    listed=_LISTED.search(notation(quote))
+    return set(re.findall(r"(?<![!-~])[!-~](?![!-~])",re.sub(r"\b(?:and|or)\b|,"," ",listed.group(1)))) if listed else set()
+
 def alphabet_supported(value, quote):
     lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters?\b",quote,re.I) is not None
     upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters?\b",quote,re.I) is not None
@@ -332,18 +356,21 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         elif attr=="alphabet" and found and value=="01" and quote=='characters "0" and "1"':
             literal=True
         elif attr=="ones" and found:
-            literal=(value==1 and re.fullmatch(r"the matrix consists of \d+ zeroes and a single number one",quote,re.I) is not None) or bool(re.fullmatch(r"(?:contains|has) exactly "+str(value)+r" ones",quote,re.I))
+            # The count of ones of a 0/1 grid: "a single number one", "exactly 3 ones".
+            literal=type(value) is int and str(value) in ones_counts(quote)
         elif attr=="separator" and found:
             literal=quote=='characters "'+value+'"' or quote=='separator "'+value+'"'
         elif fields[field].get("ones") is not None and found and attr in ("min","max","rows","cols"):
-            cardinal=re.fullmatch(r"the matrix consists of (\d+) zeroes and a single number one",quote,re.I)
-            dim=re.fullmatch(r"The input consists of (\w+) lines, each line contains (\w+) integers",quote,re.I)
-            words={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
-            literal=(bool(cardinal) and value==(0 if attr=="min" else 1)) if attr in ("min","max") else bool(dim and words.get(dim[1 if attr=="rows" else 2].lower(),-1)==value)
-            literal=literal or str(value) in literal_numbers(quote)
-        elif attr=="alphabet" and fields[field].get("separator")=="+" and found:
-            match=re.fullmatch(r"string [A-Za-z_]\w* is a correct sum of numbers ([0-9]), ([0-9]) and ([0-9])",quote,re.I)
-            literal=bool(match and set(value)==set(match.groups())|{"+"})
+            # A 0/1 grid described by counts: "five lines, each line contains five integers";
+            # "consists of 24 zeroes and a single number one" bounds its values to 0..1.
+            if attr in ("rows","cols"):
+                literal=str(value) in literal_numbers(quote)|counted_numbers(quote)
+            else:
+                literal=(value==(0 if attr=="min" else 1) and _ZEROES.search(quote) is not None and bool(ones_counts(quote))) or str(value) in literal_numbers(quote)
+        elif attr=="alphabet" and fields[field].get("separator") and found and type(value) is str:
+            # A separated word: its alphabet is the listed tokens plus the separator.
+            listed=listed_characters(quote)
+            literal=bool(listed) and listed|{fields[field]["separator"]}==set(value)
         elif attr=="length_from" and fields[field]["kind"]=="word" and found:
             literal=str(value) in quote or (len(fields)==2 and fields.get(value,{}).get("kind")=="word"
                 and re.fullmatch(r"the strings are of the same length",quote,re.I) is not None)
@@ -371,7 +398,8 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             # "n natural numbers", "a positive integer n": the word is the lower bound.
             literal=True
         else:
-            literal=found and (str(value) in literal_numbers(quote) if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
+            literal=found and ((str(value) in literal_numbers(quote) or (attr in ("length","rows","cols") and str(value) in counted_numbers(quote)))
+                               if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))

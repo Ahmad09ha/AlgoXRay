@@ -85,8 +85,10 @@ def main():
     for name in ("positive_steps_candidate", "balanced_flow_candidate", "exact_decimal_candidate"):
         setattr(engine, name, lambda statement, base: None)
     print("literal rules off: templates + %d review sites %s" % (len(ABLATED), sorted({line for _, line in ABLATED})), flush=True)
-    if len(ABLATED) < 8:
-        raise SystemExit("Expected at least 8 literal review sites; the source changed. Not running.")
+    # R4 replaced the 263A and 339A sentences with general rules (counted grids,
+    # listed separator alphabets); the five remaining literal sites must still be found.
+    if len(ABLATED) < 5:
+        raise SystemExit("Expected at least 5 literal review sites; the source changed. Not running.")
     sys.argv = [str(ROOT / "tools" / "verify_dynamic_journey.py")] + sys.argv[1:]
     sys.path.insert(0, str(ROOT / "tools"))
     runpy.run_path(sys.argv[0], run_name="__main__")

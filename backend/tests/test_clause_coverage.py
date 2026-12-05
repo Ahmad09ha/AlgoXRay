@@ -124,8 +124,9 @@ def test_relations_and_order_flags_map_their_clauses():
     assert w["status"] == "needs_review" and not any("added" in x for x in w["canonicalization"])
     assert any("k is not greater than n" in b for b in w["blockers"])
     d = compile_ir(LIST, list_ir(descending=False))["compiler"]
-    # The restatement in parentheses is reported once, through the sentence it restates.
-    assert d["clause_coverage"]["unmapped"] == ["The given sequence is non-increasing"]
+    # R4: the stated order is read from the source sentence; the list becomes descending and the clause maps.
+    assert any("a.descending set" in x for x in d["canonicalization"])
+    assert d["clause_coverage"]["unmapped"] == []
 
 
 def coverage(statement, manifest, evidence=(), constraints=(), repeat_quote=""):

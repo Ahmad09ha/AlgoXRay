@@ -104,7 +104,10 @@ def test_strict_order_written_with_tex_lt_must_be_represented():
     ev = _ev("n", "1 \\le n \\le 100") + _ev("a", "1 \\le a_i \\le 10^9")
     sample = {"samples": [{"stdin": "2\n1 5\n", "stdout": "1"}]}
     x = compile_ir(s, {"rows": [[n], [loose]], "output": {"policy": "tokens"}, "evidence": ev, "unresolved": []}, sample)
-    assert x["compiler"]["blockers"], "an unsorted list must not pass the strict-order clause"
+    # R4: the compiler now reads the stated order itself; the list it accepts is sorted and unique, never unsorted.
+    a = next(f for f in x["manifest"]["fields"] if f["name"] == "a")
+    assert a.get("sorted") is True and a.get("unique") is True, "an unsorted list must not pass the strict-order clause"
+    assert any("a.sorted set" in c for c in x["compiler"]["canonicalization"])
     strict = {**loose, "sorted": True, "unique": True}
     ev2 = ev  # order flags are checked against the clause, not cited
     y = compile_ir(s, {"rows": [[n], [strict]], "output": {"policy": "tokens"}, "evidence": ev2, "unresolved": []}, sample)

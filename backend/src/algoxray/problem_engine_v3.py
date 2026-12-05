@@ -221,6 +221,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # about the same field (numeric chain, word length bound, "distinct").
     from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
     canonical_notes.extend(correct_from_source(statement,manifest))
+    grid_evidence,grid_notes=binary_grid_from_counts(statement,manifest,ir.get("evidence") or [])
+    if grid_notes:
+        ir={**ir,"evidence":grid_evidence};canonical_notes.extend(grid_notes)
     # DE-18: an integer field beyond the worker's integer range keeps its exact
     # domain as a positive decimal string; evidence moves with it.
     ir={**ir,"evidence":_kind_evidence(manifest,widen_integers(manifest,canonical_notes,ir.get("evidence") or []))}
@@ -536,6 +539,48 @@ def widen_integers(manifest,notes,evidence):
             widened.add(f["name"])
             notes.append("%s %s..%s kept exactly as a decimal string: integers above 2^63-1 are generated as decimal text"%(f["name"],lo,hi))
     return evidence
+
+def binary_grid_from_counts(statement,manifest,evidence):
+    """A 0/1 grid stated by its counts is one matrix with that many ones (R4).
+
+    "consists of 24 zeroes and a single number one": an existing 0/1 matrix of
+    that size gets ones; equal fixed-length 0/1 rows on consecutive lines of
+    that total size become one matrix. Anything else is left to review.
+    """
+    from .v4_draft_review import NUMBER_WORDS,count_value
+    number=r"\d+|"+"|".join(NUMBER_WORDS)
+    pattern=re.compile(r"\b("+number+r")\s+(?:zeroe?s|0s)\s+and\s+(?:exactly\s+)?(a single|a|"+number+r")\s+(?:numbers?\s+)?(?:ones|one|1s)\b",re.I)
+    found={(count_value(m[1]),count_value(m[2])) for m in pattern.finditer(" ".join(statement.split()))}
+    if len(found)!=1 or "repeat" in manifest or manifest.get("relations") or manifest.get("constraints"):
+        return evidence,[]
+    zeros,ones=next(iter(found))
+    fields=manifest["fields"]
+    grids=[f for f in fields if f.get("kind")=="matrix" and f.get("min")==0 and f.get("max")==1 and "alphabet" not in f
+           and type(f.get("rows")) is int and type(f.get("cols")) is int]
+    if grids:
+        g=grids[0]
+        if len(grids)!=1 or g["rows"]*g["cols"]!=zeros+ones or g.get("ones")==ones:
+            return evidence,[]
+        g["ones"]=ones
+        return evidence,["%s.ones set to %d: the source counts %d zeroes and %d ones"%(g["name"],ones,zeros,ones)]
+    rows=[f for f in fields if f.get("kind")=="ints" and type(f.get("length")) is int and f.get("min")==0 and f.get("max")==1
+          and not any(k in f for k in ("sorted","descending","unique","min_from","max_from"))]
+    names=[f["name"] for f in rows]
+    lines=manifest["lines"]
+    at=[i for i,line in enumerate(lines) if len(line)==1 and line[0] in names]
+    if (len(rows)<2 or len(at)!=len(rows) or at!=list(range(at[0],at[0]+len(at))) or len({f["length"] for f in rows})!=1
+            or len(rows)*rows[0]["length"]!=zeros+ones or len(rows)>32 or rows[0]["length"]>32):
+        return evidence,[]
+    r,c=len(rows),rows[0]["length"]
+    taken={f["name"] for f in fields}
+    name="grid" if "grid" not in taken else "grid_"+names[0]
+    first=fields.index(rows[0])
+    manifest["fields"]=[f for f in fields if f["name"] not in names]
+    manifest["fields"].insert(first,{"name":name,"kind":"matrix","min":0,"max":1,"rows":r,"cols":c,"ones":ones})
+    manifest["lines"]=lines[:at[0]]+[[name]]+lines[at[-1]+1:]
+    kept=[e for e in evidence if not (type(e) is dict and e.get("field") in names)]
+    return kept,["%s merged into one %dx%d 0/1 matrix %s with %d ones: the source counts %d zeroes and %d ones"%(
+        ", ".join(names),r,c,name,ones,zeros,ones)]
 
 def _kind_evidence(manifest,evidence):
     """Drop citations of attributes the corrected field kind cannot have (an alphabet of an integer)."""

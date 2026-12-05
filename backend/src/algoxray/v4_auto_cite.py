@@ -32,7 +32,11 @@ _EVERY = re.compile(r"\b(?:each|every|all|both)\s+(?:of\s+(?:the|these)\s+)?(?:i
 _LENGTH = re.compile(r"\blength\b|\bcharacters?\b|\bletters? long\b", re.I)
 _UNIQUE = dict(WORDS)["unique"]
 _AT_LEAST = re.compile(r"\bat least\b|\bno (?:less|fewer|smaller) than\b|\bnot (?:less|fewer|smaller) than\b", re.I)
-CITABLE = ("min", "max", "alphabet", "choices")
+CITABLE = ("min", "max", "alphabet", "choices", "length", "rows", "cols", "ones")
+# R4: an order stated about one list: in words, or between neighbours "a_i >= a_{i+1}".
+_PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\s*1\}?(?![\w}])")
+_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
+_LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
 
 
 def source_sentences(statement):
@@ -402,6 +406,55 @@ def repeat_total(statement, manifest):
     return ["repeat.total set: the sum of %s over all test cases is at most %d (source guarantee)" % (x["of"], x["max"]) for x in items]
 
 
+def _stated_orders(statement, manifest, sentences, subj, fields):
+    """Order flags from an Input sentence about exactly one list (R4).
+
+    "The given sequence is non-increasing", "sorted in non-decreasing order" or
+    the neighbour form "a_i >= a_{i+1}" set descending/sorted on that list; a
+    strict order also sets unique when the value range allows it. The list is
+    the one list the sentence is about, else the list its indexed symbol names,
+    else the only list of the draft when the sentence speaks of a sequence.
+    Conflicting or negated statements change nothing.
+    """
+    notes, aliases = [], None
+    for s, about in zip(sentences, subj):
+        t = norm(s["text"])
+        if not s["inside"] or _NOT_ORDER.search(t):
+            continue
+        words = {w for w in ("sorted", "descending") if dict(WORDS)[w].search(t)}
+        if words == {"sorted", "descending"} and not re.search(r"non-?decreasing|increasing order|ascending", t, re.I):
+            words = {"descending"}  # "sorted in non-increasing order"
+        pairs = _PAIR_ORDER.findall(t)
+        flags = words | {"descending" if op in "≥>" else "sorted" for _, op in pairs}
+        if len(flags) != 1:
+            continue
+        flag = flags.pop()
+        strict = any(op in "<>" for _, op in pairs) or re.search(r"\bstrictly\b", t, re.I) is not None
+        lists = _line_lists(manifest, about)
+        if not lists and pairs:
+            if aliases is None:
+                aliases = symbol_aliases(statement, manifest)
+            lists = ({aliases[x] for x, _ in pairs if x in aliases}
+                     | {x for x, _ in pairs if fields.get(x, {}).get("kind") == "ints"})
+        if not lists and _LIST_WORDS.search(t):
+            only = [n for n, f in fields.items() if f.get("kind") == "ints"]
+            lists = set(only) if len(only) == 1 else set()
+        if len(lists) != 1:
+            continue
+        f = fields[next(iter(lists))]
+        if f.get("descending" if flag == "sorted" else "sorted"):
+            continue
+        if not f.get(flag):
+            f[flag] = True
+            notes.append("%s.%s set: the source states the order of this list (%s)" % (f["name"], flag, s["text"][:80]))
+        size = _list_size(f, fields)
+        if (strict and not f.get("unique") and type(f.get("min")) is int and type(f.get("max")) is int
+                and type(size) is int and f["max"] - f["min"] + 1 >= size):
+            f["unique"] = True
+            notes.append("%s.unique set: the stated order is strict" % f["name"])
+    return notes
+
+
 def correct(statement, manifest):
     """Replace unsupported values by explicit source values. Returns notes."""
     sentences = source_sentences(statement)
@@ -443,6 +496,7 @@ def correct(statement, manifest):
             if op in ("<", ">") and not f.get("unique"):
                 f["unique"] = True
                 notes.append("%s.unique set: the written order is strict" % m.group(1))
+    notes += _stated_orders(statement, manifest, sentences, subj, fields)
     for (name, attr), values in sorted(chains.items()):
         f = fields[name]
         if (len(values) != 1 or f.get("kind") not in ("int", "ints", "word") or "decimal_min" in f
@@ -572,8 +626,13 @@ def cite(statement, manifest, evidence):
         candidates = [s["text"] for s, about in zip(sentences, subj) if field in about]
         if attr == "choices":
             candidates = _choice_blocks(statement) + candidates
-        order = sorted(range(len(candidates)), key=lambda i: (field not in named_fields(candidates[i], fields), i))
         value = next((f.get(attr) for f in manifest["fields"] if f["name"] == field), None)
+        if attr in ("length", "rows", "cols") and sum(1 for f in manifest["fields"] if f.get(attr) == value) == 1:
+            # R4: "Then n lines contain three integers each" sizes the repeated line,
+            # though it names only the count n; the size must be unique to this field.
+            candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates
+                           and re.search(r"\blines?\b|\brows?\b", s["text"], re.I)]
+        order = sorted(range(len(candidates)), key=lambda i: (field not in named_fields(candidates[i], fields), i))
         for i in order:
             if attr in ("min", "max") and _borrowed(candidates[i], field, value, fields):
                 continue
