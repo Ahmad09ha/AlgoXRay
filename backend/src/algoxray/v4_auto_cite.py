@@ -23,7 +23,8 @@ import re
 
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
-                                 WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm)
+                                 WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm,
+                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
 _ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
@@ -35,7 +36,8 @@ _AT_LEAST = re.compile(r"\bat least\b|\bno (?:less|fewer|smaller) than\b|\bnot (
 CITABLE = ("min", "max", "alphabet", "choices", "length", "rows", "cols", "ones")
 # R4: an order stated about one list: in words, or between neighbours "a_i >= a_{i+1}".
 _PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\s*1\}?(?![\w}])")
-_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
+_PAIR_ORDER_PREV = re.compile(r"\b([A-Za-z])_?\{i\s*-\s*1\}\s*([\u2264<\u2265>])\s*\1_?\{?i\}?(?![\w{])")
+_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b|\bneither\b|\bnor\b|\bnever\b", re.I)
 _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
 _ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
 # R5: "followed by n lines of length n", "each of the next n lines contains a string of m
@@ -212,7 +214,8 @@ def _closed_chains(text, fields, lists=()):
         if len(terms) != 3 or any(op not in ("≤", "<") for op in ops):
             continue
         (_, lo), (_, mid), (_, hi) = terms
-        if not (_NUM_FULL.match(lo) and _NUM_FULL.match(hi)):
+        # R7: a bound written as exact arithmetic (10^6 - 1, 2^31 - 1) is that number (938B).
+        if _numeric(lo) is None or _numeric(hi) is None:
             continue
         low, high = _value(lo), _value(hi)
         if low is None or high is None:
@@ -275,6 +278,8 @@ def _single_field(term, fields, lists=()):
     idents = _idents(term.strip("|() "))
     if len(idents) != 1 or _NUM_FULL.match(term):
         return None
+    if not re.fullmatch(_ID, term.strip("|() ")):
+        return None  # R7: n-1, 2k, n+m are expressions of a field, not the field (1081C)
     found = _names(idents[0], fields, math=True)
     if not found and len(lists) == 1 and _INDEXED.fullmatch(idents[0]) and not _names(_base(idents[0]), fields):
         return next(iter(lists))
@@ -317,7 +322,7 @@ def chain_fields(text, fields, lists=()):
     out = set()
     for a, op, b in chain_links(text, fields):
         for x, y in ((a, b), (b, a)):
-            if _NUM_FULL.match(y):
+            if _numeric(y) is not None:
                 for member in x.split(GROUP_SEP):
                     f = _single_field(member, fields, lists)
                     if f:
@@ -578,7 +583,8 @@ def _stated_orders(statement, manifest, sentences, subj, fields):
         words = {w for w in ("sorted", "descending") if dict(WORDS)[w].search(t)}
         if words == {"sorted", "descending"} and not re.search(r"non-?decreasing|increasing order|ascending", t, re.I):
             words = {"descending"}  # "sorted in non-increasing order"
-        pairs = _PAIR_ORDER.findall(t)
+        # R7: "a_{i-1} < a_i" states the same neighbour order as "a_i < a_{i+1}" (1851D).
+        pairs = _PAIR_ORDER.findall(t) + _PAIR_ORDER_PREV.findall(t)
         flags = words | {"descending" if op in "≥>" else "sorted" for _, op in pairs}
         if len(flags) != 1:
             continue
@@ -646,7 +652,7 @@ def _stated_permutations(statement, manifest, sentences, subj, fields):
     notes, aliases = [], None
     for s, about in zip(sentences, subj):
         t = norm(s["text"])
-        if not dict(WORDS)["permutation"].search(t) or _NOT_ORDER.search(t):
+        if not stated(dict(WORDS)["permutation"], t) or _NOT_ORDER.search(t):
             continue
         named = set()
         for token in _idents(t):
@@ -754,7 +760,7 @@ def correct(statement, manifest):
             continue
         for terms, ops in _chains(s["text"]):
             # "1 <= w_i <= n": every element is bounded by an earlier integer.
-            if len(terms) == 3 and all(op == "\u2264" for op in ops) and _NUM_FULL.match(terms[0][1]):
+            if len(terms) == 3 and all(op == "\u2264" for op in ops) and _numeric(terms[0][1]) is not None:
                 lst = _single_field(terms[1][1], order, lists)
                 par = _single_field(terms[2][1], order)
                 if (lst and par and fields[lst].get("kind") == "ints" and fields[par].get("kind") == "int"
@@ -769,6 +775,11 @@ def correct(statement, manifest):
                      for x in a.split(GROUP_SEP) for y in b.split(GROUP_SEP)
                      if GROUP_SEP not in a or GROUP_SEP not in b]
             for a, op, b in pairs:
+                # R7: "k <= n-1" is the relation k < n (n gt k), never n ge k (1081C).
+                exact = linear_relation(a, op, b)
+                if exact is None:
+                    continue
+                a, op, b = exact
                 left, right = _single_field(a, order), _single_field(b, order)
                 if (not left or not right or left == right or op not in _OP_NAME
                         or fields[left].get("kind") != "int" or fields[right].get("kind") != "int"):
@@ -799,9 +810,21 @@ def correct(statement, manifest):
             target.pop("declared_max", None)
         notes.append("%s.length_from set to %s: the source describes %s as the length of the %s" % (target["name"], g, g, noun))
     for (s, about) in zip(sentences, subj):
-        if not s["inside"] or not _UNIQUE.search(s["text"]):
+        # R7: "No two prizes are located at the same position" says the same as "distinct",
+        # never "no two adjacent ..." (938B).
+        two = no_two(norm(s["text"])) if s["inside"] else None
+        distinct = s["inside"] and stated(_UNIQUE, norm(s["text"])) is not None
+        if not s["inside"] or not (distinct or two):
+            continue
+        # Checker R1: "no two X are equal" sets unique only on an integer list, never for text
+        # items, and only on the list the sentence names when it names one.
+        if not distinct and _STRINGY.search(two.group("noun")):
             continue
         lists = [n for n in about if fields[n].get("kind") == "ints" and not fields[n].get("unique")]
+        if not distinct:
+            named = named_fields(norm(s["text"]), list(fields))
+            if named:
+                lists = [n for n in lists if n in named]
         if len(lists) != 1:
             continue
         f = fields[lists[0]]
@@ -827,7 +850,7 @@ def _borrowed(text, field, value, fields):
         (own if f in linked else others).update((low, high))
     for a, op, b in chain_links(text, fields):
         for x, y in ((a, b), (b, a)):
-            if _NUM_FULL.match(y):
+            if _numeric(y) is not None:
                 for member in x.split(GROUP_SEP):
                     f = _single_field(member, fields)
                     if f:
@@ -894,7 +917,13 @@ def cite(statement, manifest, evidence):
         if attr == "choices":
             candidates = _choice_blocks(statement) + candidates
         value = next((f.get(attr) for f in manifest["fields"] if f["name"] == field), None)
-        if attr == "alphabet" and next(f for f in manifest["fields"] if f["name"] == field).get("kind") == "matrix":
+        own = next(f for f in manifest["fields"] if f["name"] == field)
+        if (attr == "alphabet" and own.get("kind") == "word"
+                and [f["name"] for f in manifest["fields"] if f.get("kind") in ("word", "matrix") and "alphabet" in f] == [field]):
+            # R7: with one string in the input, an Input sentence that states an alphabet
+            # ("each character is either "X", or "O"") is about it, though it names no field (400A).
+            candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates]
+        if attr == "alphabet" and own.get("kind") == "matrix":
             # R5: a grid's alphabet is stated in the grid sentences, which rarely name the field.
             candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates]
         if attr in ("length", "rows", "cols") and sum(1 for f in manifest["fields"] if f.get(attr) == value) == 1:
@@ -931,7 +960,11 @@ def cite(statement, manifest, evidence):
 
 def _offset_citations(statement, manifest, evidence):
     """R6: an uncited length_offset/count_offset is cited by the Input sentence stating that size."""
-    have = {(e.get("field"), e.get("attribute")) for e in evidence if type(e) is dict}
+    # R7: a citation counts only if it passes the literal check: the model's bare "-1" cites
+    # nothing, and the sentence "n - 1 positive number a_i" is then cited (1851D).
+    have = {(e.get("field"), e.get("attribute")) for e in evidence if type(e) is dict
+            and (e.get("attribute") not in ("length_offset", "count_offset") or
+                 (type(e.get("quote")) is str and _supports(statement, manifest, e.get("field"), e.get("attribute"), e["quote"])))}
     added = []
     for f in manifest["fields"]:
         for attr in ("length_offset", "count_offset"):

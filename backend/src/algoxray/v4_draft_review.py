@@ -27,6 +27,17 @@ def pair_count_bound(manifest,field):
     return None
 
 
+def bounding_offset(quote,field,fields):
+    """R7: (other field, offset) when the quote bounds `field` by another field with a constant:
+    "k <= n-1" and "k < n" give (n, -1), "k < n-1" gives (n, -2); else None."""
+    t=notation(quote).replace(" ","").replace("\u2212","-")
+    found=re.search(r"(?<![A-Za-z0-9_])"+re.escape(field)+r"(\u2264|<)([A-Za-z_][A-Za-z0-9_]*)(?:([-+])(\d{1,2}))?(?![A-Za-z0-9_(*/^\u00b7])",t)
+    if not found:return None
+    other=fields.get(found.group(2))
+    if other is None or other["name"]==field or other["kind"]!="int":return None
+    offset=(int(found.group(4))*(-1 if found.group(3)=="-" else 1) if found.group(3) else 0)-(found.group(1)=="<")
+    return (other,offset) if offset else None
+
 def bounding_field(quote,field,fields):
     """The other integer field that the quote names as this field's upper bound ("1 <= m <= n")."""
     t=notation(quote).replace(" ","")
@@ -149,6 +160,12 @@ _LISTED=re.compile(r"\b(?:numbers|digits|characters?|symbols?|letters)\s+([!-~](
 
 _PRODUCT=r"\s*(<|≤)\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:·|⋅|\\cdot|\*|×|\\times)\s*([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])"
 
+def chain_numbers(quote):
+    """R7: exact values of the numeric terms of the quote's comparison chains (10^6 - 1 is 999999)."""
+    from .v4_clause_coverage import _chain,_numeric,norm,_VAR_GROUP,GROUP_SEP
+    masked=_VAR_GROUP.sub(lambda m:m.group(1)+m.group(2).replace(",",GROUP_SEP),norm(quote))
+    return {v for terms,_ in _chain(masked) for _,term in terms if (v:=_numeric(term)) is not None}
+
 def product_bound(quote,field,fields):
     """R5: "k < n·m" / "k <= n \\cdot m": the largest k the product of two integer fields allows."""
     m=re.search(r"(?<![A-Za-z0-9_])"+re.escape(field)+_PRODUCT,notation(quote))
@@ -174,12 +191,26 @@ def listed_characters(quote):
     listed=_LISTED.search(notation(quote))
     return set(re.findall(r"(?<![!-~])[!-~](?![!-~])",re.sub(r"\b(?:and|or)\b|,"," ",listed.group(1)))) if listed else set()
 
+_CASE_LETTERS=r"\b%s (?:Latin|English) letters?\b"
+_CASE_WORDED=(r"\b(?:consist\w*|contain\w*|compos\w*|made (?:up )?of|only of|of only)\s+(?:of\s+)?(?:only\s+)?(?:the\s+)?(?:\w+\s+){0,2}?"
+              r"%s (?:(?:Latin|English) )?(?:alphabet )?(?:letters?|characters?)(?: of the (?:Latin|English) alphabet)?\b")
+
+def _case_letters(case,quote):
+    """R7: the whole alphabet of one case: "lowercase Latin letters", or a string that consists of
+    "lowercase letters (of the Latin alphabet)"; never a narrower range or listed letters."""
+    said=re.search(_CASE_LETTERS%case,quote,re.I) or re.search(_CASE_WORDED%case,quote,re.I)
+    return said is not None and not _NARROWED.search(quote)
+_NARROWED=re.compile(r"\bfirst\s+\w+\s+(?:\w+\s+){0,3}?(?:letters|characters)\b|\b(?:letters?|characters?)\s+(?:from|between)\b|\bexcept\b|\bother than\b"
+                     r"|\bvowels?\b|\bconsonants?\b|[\"'\u00ab\u201c][A-Za-z][\"'\u00bb\u201d]",re.I)
+
 def alphabet_supported(value, quote):
     # R5: "a binary string" is a string of the characters 0 and 1.
     if value in ("01","10") and re.search(r"\bbinary\s+(?:string|sequence|word|number)s?\b",quote,re.I):
         return True
-    lower=re.search(r"\b(?:lowercase|small) (?:Latin|English) letters?\b",quote,re.I) is not None
-    upper=re.search(r"\b(?:uppercase|capital) (?:Latin|English) letters?\b",quote,re.I) is not None
+    # R7: "lowercase letters of the Latin alphabet", "lowercase English letters", "small letters" (1492C);
+    # never with a narrower range or listed letters ("the first k lowercase letters", "'a' to 'e'").
+    lower=_case_letters(r"(?:lowercase|small)",quote)
+    upper=_case_letters(r"(?:uppercase|capital|large)",quote)
     mixed=re.search(r"\b(?:uppercase and lowercase|lowercase and uppercase) (?:Latin|English) letters\b",quote,re.I) is not None
     return ((value == string.ascii_lowercase and lower and not re.search(r"uppercase|capital",quote,re.I)) or
             (value == string.ascii_uppercase and upper and not re.search(r"lowercase|small",quote,re.I)) or
@@ -283,6 +314,10 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             # relation itself is recorded separately and reviewed.
             other=bounding_field(quote,field,fields)
             literal=value==other.get("declared_max",other["max"])
+        elif attr=="max" and found and fields[field]["kind"]=="int" and bounding_offset(quote,field,fields) is not None:
+            # R7: the maximum of "k <= n-1" (or "k < n") is the largest declared n minus one.
+            other,offset=bounding_offset(quote,field,fields)
+            literal=value==other.get("declared_max",other["max"])+offset
         elif attr in ("vertices_from","count_from") and found:
             literal=re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
         elif attr in ("length_offset","count_offset") and found:
@@ -358,7 +393,8 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             # "n natural numbers", "a positive integer n": the word is the lower bound.
             literal=True
         else:
-            literal=found and ((str(value) in literal_numbers(quote) or (attr in ("length","rows","cols") and str(value) in counted_numbers(quote)))
+            literal=found and ((str(value) in literal_numbers(quote) or (attr in ("length","rows","cols") and str(value) in counted_numbers(quote))
+                                or (attr in ("min","max") and value in chain_numbers(quote)))
                                if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
