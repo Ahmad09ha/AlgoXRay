@@ -157,6 +157,72 @@ def review_verified_state(data,state,provider,result):
 
 def evidence(data):
     """Derive observations only from the server's actual analysis response."""
+    result,events=_evidence(data)
+    if data.get("status")=="observed_mismatch" and len(result)==1:
+        # R7: without a usable trace the hints used to stop at the generic first line.
+        result.extend(structural_hints(data))
+    return result,events
+
+def _scalar(text):
+    token=text.strip()
+    return int(token) if re.fullmatch(r"[+-]?\d{1,40}",token) else None
+
+# R7 notes: positional comparisons hold only where outputs are compared token by token.
+POSITIONAL_POLICIES=("tokens","exact")
+TRACE_ROLES={"student":"تشغيل برنامجك","reference":"تشغيل الحل المرجعي"}
+TRACE_STATUSES={"timeout":"تجاوز حد الوقت","output_limit":"تجاوز حد الخرج","infrastructure_error":"تعذّر في بيئة التشغيل"}
+
+def _trace_note(data,trace):
+    if trace.get("events"):
+        return ""
+    reduction=data.get("reduction") or {}
+    roles=reduction.get("trace_unavailable_roles")
+    if type(roles) is not dict or not roles:
+        first=reduction.get("trace_unavailable")
+        roles={first["role"]:first.get("status")} if type(first) is dict and first.get("role") in TRACE_ROLES else {}
+    said=["%s مع التتبع: %s"%(TRACE_ROLES[role],TRACE_STATUSES.get(status,"لم يكتمل (%s)"%short(status,40)))
+          for role,status in roles.items() if role in TRACE_ROLES]
+    reason=" (المسجَّل: "+"؛ ".join(said)+")" if said else ""
+    return " لا يوجد تتبع مسجل لبرنامجك على هذا المدخل"+reason+"؛ جرّب مدخلاً أصغر بالبنية نفسها وتتبّعه."
+
+def structural_hints(data):
+    """R7: observations that need no trace: the output difference, the failure location and
+    the failing input's sizes. Each is read from the witness itself; none claims a cause."""
+    w=data.get("witness") or {}
+    student=w.get("student") or {}
+    out=[]
+    location=student.get("failure_location") or {}
+    lines=(data.get("student_source") or "").splitlines()
+    if student.get("status")=="exception" and type(location.get("line")) is int and 1<=location["line"]<=len(lines):
+        out.append(hint(2,"توقف برنامجك بالاستثناء "+short(student.get("detail") or "exception",60)+" في السطر "+str(location["line"])+": "
+                        +short(lines[location["line"]-1].strip())+". ما القيمة التي جعلت هذه العملية غير صالحة لهذا المدخل؟",line=location["line"]))
+    elif student.get("status")=="ok" and not w.get("judgment",{}).get("reference_output_is_example"):
+        expected=(w.get("reference") or {}).get("stdout","");actual=student.get("stdout","")
+        policy=(w.get("judgment") or {}).get("policy")
+        positional=policy in POSITIONAL_POLICIES
+        a,b=_scalar(actual),_scalar(expected)
+        if positional and a is not None and b is not None and a!=b:
+            out.append(hint(2,"خرج برنامجك "+("أكبر" if a>b else "أصغر")+" من المتوقع بمقدار "+short(abs(a-b),60)+". أي جزء من الحساب يمكن أن يضيف هذا الفرق أو ينقصه؟"))
+        else:
+            mine,theirs=actual.split(),expected.split()
+            # A different count is a difference under every token policy; a position is not
+            # for unordered or tolerance-compared outputs.
+            if len(mine)!=len(theirs) and policy in (*POSITIONAL_POLICIES,"unordered_tokens","float_tokens"):
+                out.append(hint(2,"عدد قيم الخرج مختلف: المتوقع "+str(len(theirs))+" وخرجك "+str(len(mine))+"."))
+            elif positional:
+                i=next((i for i,(x,y) in enumerate(zip(mine,theirs)) if x!=y),None)
+                if i is not None:
+                    out.append(hint(2,"أول اختلاف في القيمة رقم "+str(i+1)+" من الخرج: المتوقع «"+short(theirs[i],40)+"» وخرجك «"+short(mine[i],40)+"»."))
+    case=w.get("case") if type(w.get("case")) is dict else {}
+    if "cases" in case and type(case.get("cases")) is list:
+        sizes=["t = "+str(len(case["cases"]))]
+    else:
+        sizes=[k+" = "+str(v) for k,v in case.items() if type(v) is int][:6]
+    if sizes:
+        out.append(hint(3,"المدخل الفاشل: "+"، ".join(sizes)+"."+_trace_note(data,w.get("trace") or {})))
+    return out
+
+def _evidence(data):
     w=data.get("witness") or {}
     source=data.get("student_source","")
     events=[e for e in w.get("trace",{}).get("events",[]) if e.get("kind")=="line" and type(e.get("locals")) is dict and type(e.get("event_id")) is str]
@@ -225,8 +291,10 @@ def evidence(data):
     outputs=learning_repair.output_lines(source)
     pure={line for line,only in outputs.items() if only}
     e=next((by_id[x] for row in ranked for x in row.get("event_ids",[]) if x in by_id and by_id[x]["line"] not in pure),None)
+    last_recorded=False
     if e is None and events:
         e=events[-1]
+        last_recorded=True
         if e["line"] in pure:
             origin=learning_repair.value_source(source,events,e["line"])
             e=next((x for x in reversed(events) if x["line"]==origin),None) if origin else None
@@ -234,6 +302,11 @@ def evidence(data):
     if e:
         vals=[f"{k} = {short(v,55)}" for k,v in e["locals"].items() if type(v) in (int,str,bool,list)][:4]
         lines=source.splitlines()
+        if last_recorded and w.get("trace",{}).get("trace_status")=="truncated":
+            # R7: a cut trace stops wherever recording stopped; that line is no candidate.
+            if vals:result.append(hint(2,"قيم مرصودة عند آخر سطر سُجّل قبل أن يتوقف التتبع الجزئي (السطر "+str(e["line"])+"): "+"؛ ".join(vals)+".",event=e))
+            result.append(hint(3,"التتبع جزئي: توقف التسجيل عند السطر "+str(e["line"])+" قبل نهاية التشغيل، فهذا السطر ليس بالضرورة موضع الخطأ. تتبّع مدخلاً أصغر بالبنية نفسها حتى نهايته.",event=e))
+            return result,events
         if vals:result.append(hint(2,"قيم مرصودة قبل التنفيذ: "+"؛ ".join(vals)+".",event=e))
         if 1<=e["line"]<=len(lines):result.append(hint(3,"راجع السطر "+str(e["line"])+": "+short(lines[e["line"]-1].strip())+"؛ كيف يساهم في حساب الخرج؟",event=e,authority="candidate"))
     return result,events
