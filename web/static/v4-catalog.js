@@ -259,12 +259,13 @@ function render(data, mode) {
   text("trace-summary", events.length ? events.length + " حدثًا من حلّك · " +
     (witness.trace.trace_status === "truncated" ? "سجل الأحداث مقتطع" : "سجل الأحداث مكتمل") :
     "لا تتوفر أحداث تتبّع لهذه النتيجة.");
+  showTraceCut(witness, events, data);
   const profile = witness?.trace?.profile;
   text("trace-time", Number.isFinite(profile?.execution_wall_ns) ?
     "الزمن داخل العامل أثناء التتبّع · " + (profile.execution_wall_ns / 1e6).toFixed(3) + " ms" : "");
   window.CatalogVariableChart.reset();
   window.CatalogDiagrams.setInput(data.diagram, events, data.trace_tables, data.vertex_overlays, data.original_diagram);
-  window.CodeStory?.show(data.code_story, data.student_source);
+  window.CodeStory?.show(data.code_story, data.student_source, {traceStatus: witness?.trace?.trace_status});
   showEvent();
   window.CatalogPerformance.showAnalysis(data, witness, focusTrace);
   showEvidenceLinks(data);
@@ -274,6 +275,67 @@ function render(data, mode) {
   by("results").hidden = false;
   selectTab((mode === "trace" && events.length) || (data.diagram && !data.diagram.too_large && data.diagram.source !== "sample") ? "trace" : "judgment");
   window.StudentUX?.summary(data, witness);
+}
+
+// The guest records only the first trace_limit events (and at most ~180 KB of
+// snapshots) of each traced run, because tracing every line slows the run inside
+// its isolated worker budget. Say so, and say where the failure lies relative to
+// the recorded part. The verdict never depends on this log.
+function showTraceCut(witness, events, data) {
+  const note = by("trace-cut-note"), jump = by("trace-cut-last");
+  const cut = events.length > 0 && witness?.trace?.trace_status === "truncated";
+  note.hidden = jump.hidden = !cut;
+  if (!cut) {
+    note.textContent = "";
+    return;
+  }
+  const limit = data?.run_report?.parameters?.trace_limit;
+  const last = events[events.length - 1];
+  const parts = [Number.isInteger(limit) && events.length >= limit ?
+    "لماذا مقتطع؟ نسجّل أول " + limit + " حدثًا فقط من كل تشغيل متتبَّع." :
+    "لماذا مقتطع؟ توقّف السجل بعد " + events.length + " حدثًا لأن لقطات المتغيّرات بلغت حدّ الحجم."];
+  parts.push("تتبّع كل سطر يبطّئ حلّك داخل العامل المعزول، فنحدّ السجل ليبقى التشغيل ضمن ميزانيته الزمنية. الحكم مبني على خرج التشغيل الكامل، لا على هذا السجل.");
+  const failure = witness?.student?.failure_location;
+  if (witness?.kind === "exception" && Number.isInteger(failure?.line)) {
+    const seen = events.find(event => event.kind === "exception" && event.line === failure.line);
+    parts.push(seen ? "الاستثناء ظاهر في السجل عند " + seen.event_id + " (السطر " + failure.line + ")." :
+      "الاستثناء وقع في السطر " + failure.line + (failure.function && failure.function !== "<module>" ?
+        " داخل " + failure.function + "()" : "") + "، بعد آخر حدث مسجّل.");
+  } else {
+    parts.push("التشغيل استمر بعد آخر حدث مسجّل (" + last.event_id + "، السطر " + last.line +
+      ")، فما جرى بعده، ومنه نهاية البرنامج، غير معروض هنا.");
+  }
+  note.textContent = parts.join(" ");
+}
+
+function showLastRecordedEvent() {
+  const events = selectedWitness?.trace?.events ?? [];
+  if (!events.length) return;
+  selectTab("trace");
+  by("raw-trace").open = true;
+  by("step").value = events.length;
+  showEvent();
+  by("step").focus();
+}
+
+// AX-R4-001: a step re-renders the code story, tables and drawings, some of them
+// above the controls. Keep the control the student used where it was on screen,
+// so reading the values below is not interrupted. Only the window offset is
+// corrected; nothing is scrolled into view.
+function keepInPlace(anchor, update) {
+  const before = anchor?.getClientRects().length ? anchor.getBoundingClientRect().top : null;
+  update();
+  if (before === null || !anchor.isConnected || !anchor.getClientRects().length) return;
+  const shift = anchor.getBoundingClientRect().top - before;
+  if (Math.abs(shift) >= 1) window.scrollBy(0, shift);
+}
+
+function stepTo(anchor, change) {
+  window.CatalogDiagrams.touch();
+  keepInPlace(anchor, () => {
+    change();
+    showEvent();
+  });
 }
 
 function showEvent() {
@@ -292,6 +354,11 @@ function showEvent() {
   const sourceLine = event && current.student_source.split(/\r?\n/)[event.line - 1];
   text("active-line", sourceLine !== undefined && event ? event.line + "  " + sourceLine : "");
   text("locals", event ? JSON.stringify(event.locals, null, 2) : "");
+  const globals = Object.entries(event?.globals ?? {});
+  by("locals-scope").hidden = !event || event.function === "<module>";
+  text("locals-scope", event && event.function !== "<module>" ? "هذه متغيّرات الدالة " + event.function +
+    "() المحلية فقط. القوائم المعرّفة خارجها لا تظهر هنا؛ آخر لقطة لها في «حالة الجدول»." +
+    (globals.length ? " قيم عامة بسيطة مقروءة هنا: " + globals.map(([name, value]) => name + " = " + JSON.stringify(value)).join("، ") : "") : "");
   const rows = current?.array_indices?.[event?.event_id] ?? [];
   by("array-index-observations").hidden = !rows.length;
   by("array-index-values").replaceChildren(...rows.map(row => {
@@ -315,10 +382,8 @@ function showEvent() {
     entry.dataset.kind = item.kind;
     if (index === position) button.setAttribute("aria-current", "step");
     button.addEventListener("click", () => {
-      window.CatalogDiagrams.touch();
-      by("step").value = index + 1;
-      showEvent();
-      by("event-path").querySelector('[aria-current="step"]')?.focus();
+      stepTo(by("event-path"), () => { by("step").value = index + 1; });
+      by("event-path").querySelector('[aria-current="step"]')?.focus({preventScroll: true});
     });
     entry.append(button);
     by("event-path").append(entry);
@@ -812,9 +877,10 @@ by("performance-cancel").addEventListener("click", async () => {
     }
   }
 });
-by("step").addEventListener("input", () => { window.CatalogDiagrams.touch(); showEvent(); });
-by("previous-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepDown(); showEvent(); });
-by("next-event").addEventListener("click", () => { window.CatalogDiagrams.touch(); by("step").stepUp(); showEvent(); });
+by("step").addEventListener("input", () => stepTo(by("step"), () => {}));
+by("previous-event").addEventListener("click", () => stepTo(by("previous-event"), () => by("step").stepDown()));
+by("next-event").addEventListener("click", () => stepTo(by("next-event"), () => by("step").stepUp()));
+by("trace-cut-last").addEventListener("click", showLastRecordedEvent);
 by("diagram-choice").addEventListener("change", () => { window.CatalogDiagrams.touch(); showEvent(); });
 by("diagram-recommendation").addEventListener("click", () => { if (window.CatalogDiagrams.applySuggestion()) showEvent(); });
 by("next-hint").addEventListener("click", () => { shownHints++; showHints(); });

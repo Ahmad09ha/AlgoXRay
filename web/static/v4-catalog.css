@@ -153,6 +153,10 @@
 #levels meter::-moz-meter-bar { background: var(--workspace-accent); }
 #counters, .trace-meta p, #event-label { margin-bottom: 6px; font-size: .84rem; }
 .trace-meta { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--workspace-muted); }
+/* Why the trace log is cut, and where the failure is relative to it. */
+.trace-cut { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 6px; }
+.trace-cut p { margin: 0; flex: 1 1 320px; font-size: .84rem; color: var(--workspace-muted); }
+#locals-scope { margin: 4px 0 8px; font-size: .82rem; color: var(--workspace-muted); }
 #event-path { display: flex; gap: clamp(9px, 4vw, 28px); max-width: 570px; }
 #event-path li { flex: 1 1 0; min-width: 0; position: relative; }
 #event-path li + li::before { content: "→"; position: absolute; right: 100%; top: 50%; width: clamp(9px, 4vw, 28px); transform: translateY(-50%); text-align: center; color: var(--workspace-muted); }
