@@ -110,7 +110,8 @@ function table(headers, rows, widths) {
   });
 }
 const outcome = (j) => ({ journey_passed: "full pipeline", draft_needs_review: "stopped at understanding", authoring_failed: "stopped at understanding",
-  preparation_incomplete: "stopped at preparation", wrong_domain: "wrong domain caught", false_accusation: "correct solution not confirmed" }[j.status] || j.status);
+  preparation_incomplete: "stopped at preparation", wrong_domain: "wrong domain caught", false_accusation: "correct solution not confirmed",
+  correct_inconclusive: "correct solution inconclusive (no accusation)" }[j.status] || j.status);
 
 const journeyRows = journeys.map((j) => {
   const w = j.student_wrong || {};

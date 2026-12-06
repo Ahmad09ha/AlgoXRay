@@ -23,6 +23,28 @@ MAX_OUTPUT = 1024 * 1024
 LARGE_PIPE = 8 * 1024 * 1024
 STARTUP_SECONDS = 8
 BENCHMARK_READY = b"ALGOXRAY_BENCHMARK_READY\n"
+# `docker run` exits 125 when the error is with the Docker daemon itself
+# (container not created or not started), never with the program inside.
+DOCKER_DAEMON_EXIT = 125
+
+def transient_infrastructure(result):
+    """True only for a failure of the worker's own start, before any submitted code ran.
+
+    A retry is honest only when the program provably never started: in
+    benchmark mode the guest announces itself before it executes the source,
+    so a startup timeout or a daemon error (exit 125) with no announcement
+    carries no observation of the program. A program's own exception, wrong
+    output, timeout, output limit or kill (OOM, signal) is never transient,
+    nor is a missing Docker CLI, an unconfigured worker, an invalid guest
+    protocol or an unconfirmed container cleanup.
+    """
+    if type(result) is not dict or result.get("status") != "infrastructure_error":
+        return False
+    if result.get("detail") == "benchmark_worker_startup_timeout":
+        return True
+    return (result.get("exit_code") == DOCKER_DAEMON_EXIT and "detail" not in result
+            and result.get("requested_mode") == "benchmark_uninstrumented" and result.get("startup_ms") is None)
+
 # A static bootstrap, never interpolated with user source. No host bind mounts.
 GUEST = PROFILE_BOOTSTRAP + r'''
 import contextlib, hashlib, io, json, sys, time, math, itertools
