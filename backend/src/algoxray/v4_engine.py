@@ -3,7 +3,7 @@ import time
 from collections import Counter
 from .v4_contracts import validate_package,serialize,generate,smaller,equal,digest,complexity,parse_stdin
 from .v4_isolation import execute_stdio
-from .v4_shrinking import failure_signature
+from .v4_shrinking import failure_signature,coarse_candidates,vertex_compactions,small_cases,SMALL_INPUT_BYTES,LARGE_INPUT_BYTES
 from .v4_checker import judge_output
 from .v4_test_plan import LEVELS, plan, unique_proposals
 from .v4_run_report import RunLedger,BudgetExhausted,sha
@@ -15,6 +15,24 @@ from .v4_compare import rank
 from .v4_cfg import output_chain
 from .v4_guidance import hypothesis_cases,suggestions,classify_probe
 from .v4_provider import OllamaProvider,DIAGNOSIS_SCHEMA,check_hypotheses,check_facts,ProviderError,bounded_propose
+
+# R7: shrinking may use at most this share of the session; the rest is kept for replay and structure.
+SHRINK_SESSION_SHARE=.6
+# R7: wall time of one reduction probe at the scale of a large witness (two worker calls of
+# about 1.5 s each, start-up included). Shrinking a large original stops after the call
+# budget times this, even when its probes are cheap by size: each still pays worker start-up.
+PROBE_UNIT_SECONDS=3.0
+
+def traced_prefix(plain,traced,mark_key):
+    """AX-R2-001 / R7: a traced run that exceeded the worker limit still recorded its first events.
+
+    The verdict always comes from the plain run. The events are the prefix of a traced run of the
+    same source on the same input, kept as a truncated trace instead of an empty one."""
+    events=traced.get("events") if type(traced.get("events")) is list else []
+    out={**plain,"events":events,mark_key:"over_worker_limit_"+traced["status"]}
+    if events:
+        out.update(trace_status="truncated",trace_basis="prefix_of_traced_run_over_worker_limit")
+    return out
 
 def oracle(p,stdin,run,trace_limit=0,*,case=None,input_domain=None):
     first=run(p["reference"],stdin,trace_limit)
@@ -153,7 +171,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                 plain=({"status":"ok","stdout":cached["expected"],"events":[],"prepared_oracle":True} if cached is not None
                        else oracle(p,stdin,invoke,0,case=c))
                 if plain.get("status")=="ok":
-                    ref={**plain,"events":[],"reference_trace":"over_worker_limit_"+ref["status"]}
+                    ref=traced_prefix(plain,ref,"reference_trace")
                 elif plain.get("status")=="cancelled":
                     ref=plain
             if cached is not None and ref.get("status") == "ok" and ref.get("stdout") != cached["expected"]:
@@ -166,7 +184,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             # verdict comes from the plain run; only the explanation loses its trace.
             plain=invoke(source,stdin,0,role="student")
             if plain.get("status")!="cancelled":
-                actual={**plain,"events":[],"student_trace":"over_worker_limit_"+actual["status"]}
+                actual=traced_prefix(plain,actual,"student_trace")
         status=actual["status"]
         judgment=None
         if status=="cancelled":kind="cancelled"
@@ -201,6 +219,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             prepared_rows = {r["id"]: r for r in prepared["tests"]}
             core_ids = set(prepared["core"])
             ordered_ids = prepared["core"] + [key for key in prepared[prepared_suite] if key not in core_ids]
+            # R7: a student search stops at its first failure, so the smallest saved inputs go
+            # first and that failure is the smallest saved witness. Without a failure every
+            # planned test still runs; the order changes nothing else.
+            size = {r["id"]: len(r["stdin"].encode("utf-8")) for r in prepared["tests"]}
+            ordered_ids = sorted(ordered_ids, key=lambda key: size[key])
+            search["prepared_order"] = "ascending_input_size"
             proposals = ({"case": r["case"], "level": r["level"], "origin": "reference_derived",
                           "strategy": "prepared_saved", "prepared_test_id": r["id"]} for r in (prepared_rows[key] for key in ordered_ids))
         else:
@@ -293,47 +317,130 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     budget=reduce_calls
     accepted=[]
     skipped_unavailable=0
-    checked={digest(original["case"])}
+    # Inputs the search already ran did not fail with this signature (it stops at the first
+    # failure), so a reduction probe never repeats them.
+    checked={digest(original["case"]),*seen}
     stop_reason="budget_exhausted" if not budget else "signature_unavailable" if signature is None else "no_smaller_candidate"
+    # R7: the call budget is counted at the scale of the original witness. When the original
+    # input is large (> LARGE_INPUT_BYTES), a probe of a small input (<= SMALL_INPUT_BYTES)
+    # costs a quarter of a call and one of a medium input (<= LARGE_INPUT_BYTES) half a call,
+    # and the stage stops after reduce_calls * PROBE_UNIT_SECONDS of wall time; otherwise every
+    # probe costs one call, as before. Shrinking also stops before it would take the worker
+    # calls or session time that replay needs.
+    large_original=len(original["stdin"].encode("utf-8"))>LARGE_INPUT_BYTES
+    units=4*reduce_calls;spent=0;probes=0;strategies=Counter();halt=None;unaffordable=0
+    per_pair=2+("reference_alt" in p)
+    reserve=per_pair*(7+(4 if spectrum else 0))+4
+    shrink_deadline_ms=ledger.session_seconds*1000*SHRINK_SESSION_SHARE
+    time_cap_ms=ledger.elapsed()+reduce_calls*PROBE_UNIT_SECONDS*1000 if large_original else float("inf")
     def reduction_snapshot(reason):
         return {"original_complexity": complexity(m, original["case"]),
                 "reduced_complexity": complexity(m, found["case"]),
-                "signature": signature, "budget": budget, "probes": budget - reduce_calls,
+                "signature": signature, "budget": budget, "probes": probes,
                 "accepted": accepted, "stop_reason": reason,
                 "unavailable_reduction_probes": skipped_unavailable,
+                "budget_spent": spent/4, "strategies": dict(strategies),
+                "cost_model": {"unit": "one probe at the scale of the original witness",
+                               "small_probe_cost": .25 if large_original else 1,
+                               "medium_probe_cost": .5 if large_original else 1,
+                               "time_budget_seconds": reduce_calls*PROBE_UNIT_SECONDS if large_original else None,
+                               "small_input_bytes": SMALL_INPUT_BYTES, "large_input_bytes": LARGE_INPUT_BYTES},
                 "scope": "Smallest compatible witness observed within budget. Accepted transformations preserve the recorded failure signature."}
 
-    while reduce_calls > 0 and signature is not None:
-        improved = False
-        for c in smaller(m, found["case"]):
-            key = digest(c)
-            if key in checked:
-                continue
-            if reduce_calls <= 0:
-                break
-            ledger.check()
-            checked.add(key)
-            reduce_calls -= 1
-            candidate = pair(c)
-            if candidate["kind"] == "cancelled":
-                ledger.partial["reduction"] = reduction_snapshot("cancelled")
-                return {"status": "cancelled", "attempts": attempts}
-            if candidate["kind"] == "oracle_unavailable":
-                # A failed optional probe cannot erase the original observed failure.
-                # Do not accept it as a witness; the best remaining pair still needs replay.
-                skipped_unavailable += 1
-                continue
-            if failure_signature(candidate) == signature:
-                accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"]})
-                found = candidate
-                ledger.partial.update(witness=found, reduction=reduction_snapshot("replay_pending"))
-                improved = True
-                break
-        if not improved:
-            stop_reason = "budget_exhausted" if reduce_calls <= 0 else "no_smaller_candidate"
-            break
-    if signature is not None and reduce_calls <= 0:
-        stop_reason = "budget_exhausted"
+    def attempt(c, strategy):
+        """One reduction probe: accepted, rejected, skipped, unaffordable, stop or cancelled."""
+        nonlocal spent, probes, found, skipped_unavailable, halt, unaffordable
+        key = digest(c)
+        if key in checked:
+            return "skipped"
+        if strategy == "smaller":
+            stdin = serialize(m, c)
+        else:
+            # New strategies never reach a worker with an input that does not round-trip.
+            try:
+                stdin = serialize(m, c)
+                if parse_stdin(m, stdin) != c:
+                    return "skipped"
+            except ValueError:
+                return "skipped"
+            validated_inputs.add(stdin)
+        size = len(stdin.encode("utf-8"))
+        cost = 4 if not large_original or size > LARGE_INPUT_BYTES else 2 if size > SMALL_INPUT_BYTES else 1
+        if spent + cost > units:
+            unaffordable += 1
+            if units - spent < 1 or unaffordable >= 16:
+                halt = "budget_exhausted"
+                return "stop"
+            return "unaffordable"
+        if len(ledger.workers) + reserve + per_pair > ledger.max_executions:
+            halt = "worker_calls_reserved_for_replay"
+            return "stop"
+        if ledger.elapsed() >= shrink_deadline_ms:
+            halt = "session_time_reserved_for_replay"
+            return "stop"
+        if ledger.elapsed() >= time_cap_ms:
+            halt = "time_budget_exhausted"
+            return "stop"
+        ledger.check()
+        checked.add(key)
+        spent += cost; probes += 1; unaffordable = 0; strategies[strategy] += 1
+        candidate = pair(c)
+        if candidate["kind"] == "cancelled":
+            return "cancelled"
+        if candidate["kind"] == "oracle_unavailable":
+            # A failed optional probe cannot erase the original observed failure.
+            # Do not accept it as a witness; the best remaining pair still needs replay.
+            skipped_unavailable += 1
+            return "rejected"
+        if failure_signature(candidate) != signature:
+            return "rejected"
+        accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"], "strategy": strategy})
+        found = candidate
+        ledger.partial.update(witness=found, reduction=reduction_snapshot("replay_pending"))
+        return "accepted"
+
+    def greedy(candidates_of):
+        """First-accept descent restarted from each accepted witness: None, stop or cancelled."""
+        while True:
+            improved = False
+            for c, strategy in candidates_of(found["case"]):
+                outcome = attempt(c, strategy)
+                if outcome in ("stop", "cancelled"):
+                    return outcome
+                if outcome == "accepted":
+                    improved = True
+                    break
+            if not improved:
+                return None
+
+    outcome = None
+    if signature is not None and units:
+        if catalog_search and case is None and len(found["stdin"].encode("utf-8")) > SMALL_INPUT_BYTES:
+            # R7: right after a large failure, a few small generated inputs: cheap probes that
+            # often give a small witness with the same failure signature.
+            for c in small_cases(m, seed ^ 0x5EED, 3):
+                outcome = attempt(c, "small_generated")
+                if outcome in ("stop", "cancelled", "accepted"):
+                    break
+            if outcome not in ("stop", "cancelled"):
+                outcome = None
+        if outcome is None and len(original["stdin"].encode("utf-8")) > SMALL_INPUT_BYTES:
+            # Big legal steps (delta debugging) for a large original, then the fine-grained
+            # reducer. A small original goes to the fine reducer directly, as before.
+            outcome = greedy(lambda c: ((x, "coarse") for x in coarse_candidates(m, c)))
+        if outcome is None:
+            # Unnamed graph vertices are dropped first at every size (a single probe); then smaller().
+            def fine(c):
+                for x in vertex_compactions(m, c):
+                    yield x, "vertex_compaction"
+                for x in smaller(m, c):
+                    yield x, "smaller"
+            outcome = greedy(fine)
+    if outcome == "cancelled":
+        ledger.partial["reduction"] = reduction_snapshot("cancelled")
+        return {"status": "cancelled", "attempts": attempts}
+    if signature is not None and units:
+        stop_reason = halt or ("budget_exhausted" if spent >= units else "no_smaller_candidate")
     reduction = reduction_snapshot(stop_reason)
     def identity(x):
         student=x.get("student",{})

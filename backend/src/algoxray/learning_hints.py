@@ -157,6 +157,53 @@ def review_verified_state(data,state,provider,result):
 
 def evidence(data):
     """Derive observations only from the server's actual analysis response."""
+    result,events=_evidence(data)
+    if data.get("status")=="observed_mismatch" and len(result)==1:
+        # R7: without a usable trace the hints used to stop at the generic first line.
+        result.extend(structural_hints(data))
+    return result,events
+
+def _scalar(text):
+    token=text.strip()
+    return int(token) if re.fullmatch(r"[+-]?\d{1,40}",token) else None
+
+def structural_hints(data):
+    """R7: observations that need no trace: the output difference, the failure location and
+    the failing input's sizes. Each is read from the witness itself; none claims a cause."""
+    w=data.get("witness") or {}
+    student=w.get("student") or {}
+    out=[]
+    location=student.get("failure_location") or {}
+    lines=(data.get("student_source") or "").splitlines()
+    if student.get("status")=="exception" and type(location.get("line")) is int and 1<=location["line"]<=len(lines):
+        out.append(hint(2,"توقف برنامجك بالاستثناء "+short(student.get("detail") or "exception",60)+" في السطر "+str(location["line"])+": "
+                        +short(lines[location["line"]-1].strip())+". ما القيمة التي جعلت هذه العملية غير صالحة لهذا المدخل؟",line=location["line"]))
+    elif student.get("status")=="ok" and not w.get("judgment",{}).get("reference_output_is_example"):
+        expected=(w.get("reference") or {}).get("stdout","");actual=student.get("stdout","")
+        a,b=_scalar(actual),_scalar(expected)
+        if a is not None and b is not None and a!=b:
+            out.append(hint(2,"خرج برنامجك "+("أكبر" if a>b else "أصغر")+" من المتوقع بمقدار "+short(abs(a-b),60)+". أي جزء من الحساب يمكن أن يضيف هذا الفرق أو ينقصه؟"))
+        else:
+            mine,theirs=actual.split(),expected.split()
+            if len(mine)!=len(theirs):
+                out.append(hint(2,"عدد قيم الخرج مختلف: المتوقع "+str(len(theirs))+" وخرجك "+str(len(mine))+"."))
+            else:
+                i=next((i for i,(x,y) in enumerate(zip(mine,theirs)) if x!=y),None)
+                if i is not None:
+                    out.append(hint(2,"أول اختلاف في القيمة رقم "+str(i+1)+" من الخرج: المتوقع «"+short(theirs[i],40)+"» وخرجك «"+short(mine[i],40)+"»."))
+    case=w.get("case") if type(w.get("case")) is dict else {}
+    sizes=[k+" = "+str(v) for k,v in case.items() if type(v) is int][:6]
+    if "cases" in case and type(case.get("cases")) is list:
+        sizes=["t = "+str(len(case["cases"]))]+sizes[:5]
+    if sizes:
+        trace=w.get("trace") or {}
+        unavailable=(data.get("reduction") or {}).get("trace_unavailable")
+        note=(" لم يُسجَّل تتبع لهذا المدخل لأن التشغيل مع التتبع تجاوز حد الوقت؛ جرّب مدخلاً أصغر بالبنية نفسها وتتبعه يدوياً." if unavailable and not trace.get("events")
+              else " لا يوجد تتبع مسجل لهذا المدخل؛ جرّب مدخلاً أصغر بالبنية نفسها." if not trace.get("events") else "")
+        out.append(hint(3,"المدخل الفاشل: "+"، ".join(sizes)+"."+note))
+    return out
+
+def _evidence(data):
     w=data.get("witness") or {}
     source=data.get("student_source","")
     events=[e for e in w.get("trace",{}).get("events",[]) if e.get("kind")=="line" and type(e.get("locals")) is dict and type(e.get("event_id")) is str]
