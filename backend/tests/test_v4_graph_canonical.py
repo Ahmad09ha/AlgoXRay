@@ -106,7 +106,8 @@ def test_counted_integer_rows_become_an_edge_list_when_every_sample_agrees():
 def test_an_order_between_endpoints_is_never_dropped_by_the_repair():
     quote = "1 ≤ x < y ≤ n"
     # R6: the counted rows are read as a record block (which states no order), never as an
-    # edge list; the order clause itself stays unmapped and blocks the draft.
+    # edge list; the order clause itself stays unmapped and blocks the draft. R7: a row relation
+    # x < y is not carried here: m may be 0, so n = 1 is legal and no row can then exist.
     draft = compile_ir(EDGE_ROW.replace("1 ≤ x, y ≤ n", quote), row_ir(quote), INTAKE)
     assert not any(f["kind"] == "edges" for f in draft["manifest"]["fields"])
     assert draft["compiler"]["status"] == "needs_review" and any(quote in b for b in draft["compiler"]["blockers"])
