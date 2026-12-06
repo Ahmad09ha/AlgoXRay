@@ -84,6 +84,16 @@ _NUM_FULL = re.compile(r"^\s*(?:%s)\s*$" % _NUM)
 # "1 <= v, u <= n": the commas of a variable group are not clause boundaries.
 _MEMBER = r"(?:%s|%s)" % (_ID, _ABS)  # R7: "1 <= |s|, |t| <= 20" is one group too
 _VAR_GROUP = re.compile(r"((?:^|(?<=[\s(,;]))(?:%s)\s*[\u2264<\u2265>])(\s*%s(?:\s*,\s*%s)+\s*)(?=[\u2264<\u2265>])" % (_NUM, _MEMBER, _MEMBER))
+# Checker round 5: "(x, y <= 100)" is a group too, though no number precedes it.
+_VAR_GROUP_HEAD = re.compile(r"((?:^|(?<=[(;]))\s*)(%s(?:\s*,\s*%s)+\s*)(?=[\u2264<\u2265>])" % (_MEMBER, _MEMBER))
+
+
+def mask_groups(text):
+    """Commas of variable groups before a comparison become GROUP_SEP (same length)."""
+    text = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), text)
+    return _VAR_GROUP_HEAD.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), text)
+
+
 _SPLIT = re.compile(r";|(?<!guaranteed),|:(?=\s)|(?<![0-9)])\s+(?:and|but|while|whereas)\s+(?![0-9(])")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"\u00ab(])")
 _RESTATE = re.compile(r"^(?:that is|i\.\s?e\.?|in other words|more formally|formally|this (?:particularly |also )?means(?: that)?)\b", re.I)
@@ -548,8 +558,10 @@ def show(text):
 # Checker round 3: "x and y are even", "a, b and c are distinct", "both x and y are positive":
 # the coordinated subject stays one clause, so the property holds for every field of it.
 AND_SEP = "\x01\x01\x01"
-_COORD_SUBJECT = re.compile(r"(?<![\w'])(?:both\s+)?%s(?:\s*,\s*%s)*\s*,?\s+and\s+%s(?=\s+(?:are|must|should|have to)\b)"
-                            % (_ID, _ID, _ID), re.I)
+_COORD_SUBJECT = re.compile(r"(?<![\w'])(?:(?:both|all|each of)\s+)?%s(?:\s*,\s*%s)*(?:\s*,?\s+and\s+%s|\s*,\s*%s)"
+                            r"(?:\s+(?:both|all|each))?(?=\s+(?:are|must|should|have to)\b)" % (_ID, _ID, _ID, _ID), re.I)
+# "x is even and so is y": the predicate of the clause before holds for y too.
+_SO_IS = re.compile(r"^(?:and\s+)?so\s+(?:is|are|does|do|must)\s+(.+?)\s*$", re.I)
 
 
 def _segments(text, offset):
@@ -578,7 +590,7 @@ def _segments(text, offset):
 
 
 def _clauses(segment, offset):
-    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), segment)
+    masked = mask_groups(segment)
     # R7: a comma inside a subscript (a_{i,j}) does not end a clause (1703E).
     masked = re.sub(r"\{[^{}]*\}", lambda m: m.group(0).replace(",", GROUP_SEP), masked)
     masked = _COORD_SUBJECT.sub(lambda m: m.group(0).replace(",", GROUP_SEP).replace(" and ", " " + AND_SEP + " "), masked)
@@ -998,6 +1010,9 @@ def _word_atom(mf, word, start, end, graph):
             # it names no field, the one list its sentence is about), never about text items.
             text = mf.flat[start:end]
             two = no_two(text)
+            wide = input_wide(mf, text) if two else None
+            if wide:
+                return mf.constraint_at(start, end, wide, every=True)
             if not mf.edges and two and not _STRINGY.search(two.group("noun")):
                 named = {f for f in mf.prose_named(text) if mf.fields[f].get("kind") == "ints"}
                 lists = named or (mf.sentence_lists(text) if not mf.prose_named(text) else set())
@@ -1007,6 +1022,9 @@ def _word_atom(mf, word, start, end, graph):
         # Checker round 3: distinctness of the fields the clause names: unique on that very list,
         # or "x != y" for every pair of named integers; never an unrelated unique list.
         text = mf.flat[start:end]
+        wide = input_wide(mf, text)
+        if wide:
+            return mf.constraint_at(start, end, wide, every=True)  # one list's unique is not all of them
         named = mf.prose_named(text) - mf.edge_names
         sub = start
         for coordinated in _COORD_SUBJECT.finditer(text):
@@ -1065,7 +1083,7 @@ def _verbal(mf, start, end, text=""):
 # removed; a range-implied property (positive, non-negative, "0 or 1", integer) maps by the range;
 # anything left is a property that only a constraint naming every field can state.
 _PRED_VERB = re.compile(r"\b(?:is|are|must be|should be|has to be|have to be|divides|divide)\b", re.I)
-_SUBJECT_IDS = re.compile(r"((?:%s)(?:\s*(?:,|and|\x00|\x01\x01\x01)\s*(?:%s))*)\s*$" % (_ID, _ID))
+_SUBJECT_IDS = re.compile(r"((?:%s)(?:\s*(?:,|and|\x00|\x01\x01\x01)\s*(?:%s))*)(?:\s+(?:both|all|each))?\s*$" % (_ID, _ID))
 _LISTY = re.compile(r"\b(?:numbers|integers|values|elements|array|sequence|list|permutation)\s*$", re.I)
 _TEXTY = re.compile(r"\b(?:string|word|text|password|name)\s*$", re.I)
 _DEFINITION = re.compile(r"^(?:the|its|their|this|these|those|given|denoted|called|defined|described|written|used|read|"
@@ -1109,6 +1127,20 @@ def _asserts(mf, span, forms):
         if any(x in forms for x in members):
             return True
     return False
+
+
+_INPUT_WIDE = re.compile(r"\bin the (?:whole |entire )?input\b|\ball (?:the )?(?:given )?(?:numbers|integers|values|elements)\b|"
+                         r"\ball given\b|\bevery (?:number|integer|value)\b", re.I)
+
+
+def input_wide(mf, text):
+    """Checker round 5: integer fields an input-wide clause ("all numbers in the input are
+    distinct") is about, when it names no field and there are several of them; else None."""
+    if not _INPUT_WIDE.search(text) or mf.prose_named(text):
+        return None
+    sizes = {f.get(k) for f in mf.manifest["fields"] for k in ("length_from", "count_from", "rows_from", "cols_from", "vertices_from")}
+    found = sorted(f for f, v in mf.fields.items() if v.get("kind") == "ints" or (v.get("kind") == "int" and f not in sizes))
+    return found if len(found) > 1 else None
 
 
 def _within(mf, fields, low, high):
@@ -1323,7 +1355,7 @@ def _atoms(mf, at, text, graph):
             expr = {"mod": [{"ref": name}, 2]}
             exact = ({"eq": [expr, remainder]}, {"eq": [remainder, expr]},
                      {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
-            covered = any(predicate in exact and mf.covers(spans, *whole) for predicate, spans in mf.constraints)
+            covered = _asserts(mf, whole, list(exact))  # also a member of "all"
             atoms.append({"kind": "parity", "text": parity[0], "mapped_by": "constraint" if covered else None})
     for m in _ADJ_PARITY.finditer(text):
         word, name = m.group(1).lower(), m.group(2).lower()
@@ -1334,7 +1366,7 @@ def _atoms(mf, at, text, graph):
         exact = ({"eq": [expr, remainder]}, {"eq": [remainder, expr]},
                  {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
         span = (at + m.start(), at + m.end())
-        covered = any(predicate in exact and mf.covers(spans, *span) for predicate, spans in mf.constraints)
+        covered = _asserts(mf, span, list(exact))
         atoms.append({"kind": "parity", "text": m.group(0), "mapped_by": "constraint" if covered else None})
     # Checker G1/D3: properties of fields, also alongside other atoms ("a power of two not exceeding 1024").
     for said, fields, by, begin, *need in _predicate(mf, text, atoms):
@@ -1354,6 +1386,17 @@ def _atoms(mf, at, text, graph):
     return atoms
 
 
+def _so_atoms(mf, so, last, graph):
+    """Checker round 5: "x is even and so is y" states the clause before for y: its atoms are
+    read again with y as the subject, inside the same sentence; unread, it blocks."""
+    at, body, _ = last
+    verb = _PRED_VERB.search(body)
+    subject = _SUBJECT_IDS.search(body[:verb.start()]) if verb else None
+    begin = at + (subject.start(1) if subject else verb.start() if verb else 0)  # the span starts at the first subject
+    atoms = _atoms(mf, begin, so.group(1) + " " + body[verb.start():], graph) if verb else []
+    return atoms or [{"kind": "predicate", "text": show(so.group(0)), "mapped_by": None}]
+
+
 def clause_coverage(statement, manifest, evidence, checks, constraints=(), repeat_quote=""):
     """Map every constraint-bearing source clause to the manifest.
 
@@ -1370,6 +1413,7 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
     primary = previous = None  # last bearing clause / last clause of any kind
     pending = False            # a bare "that is" was just read
     restating_sentence = None  # sentence in which a restatement marker was read
+    last_clause = []           # (start, text, sentence end) of the clauses read so far
     for at, text, _inside, sentence_end in found:
         lead = _MARKER_PREFIX.match(text)
         body_at, body = (at + lead.end(), text[lead.end():]) if lead and lead.end() < len(text) else (at, text)
@@ -1384,7 +1428,13 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
         if _ORACLE.search(body):
             oracle.append(show(text))
             continue
-        atoms = _atoms(mf, body_at, body, graph)
+        so = _SO_IS.match(body.strip())
+        before = [c for c in last_clause if c[2] == sentence_end and _PRED_VERB.search(c[1])]
+        if so and before:
+            atoms = _so_atoms(mf, so, before[-1], graph)
+        else:
+            atoms = _atoms(mf, body_at, body, graph)
+        last_clause.append((body_at, body, sentence_end))
         if not atoms and _MARKER.search(text) and not _NOT_GUARANTEED.search(text):
             # A guarantee without formal content extends to the end of its
             # sentence ("..., no word contained ..."); only a constraint or an
