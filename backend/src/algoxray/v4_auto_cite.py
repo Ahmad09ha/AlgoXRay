@@ -388,8 +388,43 @@ def length_gaps(statement, manifest):
     return gaps
 
 
-_POSITIONAL = r"\b(?:i|j|k)-?th\s+(?:character|letter|symbol|digit)\b"
-_COUNT_OF = r"(?<![A-Za-z0-9_])%s\b[^.;\n]{0,40}?\bthe\s+(?:total\s+)?number\s+of\s+([a-z]+s)\b"
+_POSITIONAL = r"\b(?:i|j|k)-?th\s+(?:character|letter|symbol|digit)\b|\b(?:character|letter|symbol|digit)\s+(?:at|in)\s+(?:the\s+)?position\s+(?:i|j|k)\b"
+# "<g> ... the number of <nouns>", "there are <g> <nouns>", "the number of <nouns> <g>"
+_COUNT_FORMS = (r"(?<![A-Za-z0-9_])%s\b[^.;\n]{0,40}?\bthe\s+(?:total\s+)?number\s+of\s+([a-z]+s)\b",
+                r"\bthere\s+(?:are|were|will\s+be)\s+%s\s+([a-z]+s)\b",
+                r"\bthe\s+(?:total\s+)?number\s+of\s+([a-z]+s)\s*,?\s*%s(?![A-Za-z0-9_])")
+# Counts of characters, lines or values say nothing about one character per item.
+_GENERIC_NOUNS = {"letters", "characters", "symbols", "digits", "lines", "integers", "numbers",
+                  "words", "strings", "tokens", "queries", "operations", "test", "tests", "cases", "elements"}
+
+
+def _noun_forms(noun):
+    stems = {noun}
+    if noun.endswith("ies"):
+        stems.add(noun[:-3] + "y")
+    elif noun.endswith("es"):
+        stems.update({noun[:-2], noun[:-1]})
+    elif noun.endswith("s"):
+        stems.add(noun[:-1])
+    return r"\b(?:%s)\b" % "|".join(sorted(map(re.escape, stems), key=len, reverse=True))
+
+
+def _sample_lengths_agree(statement, manifest, word, count):
+    """False only when a published sample shows |word| != count (then the rule does not apply)."""
+    try:
+        from .problem_engine_v3 import extract_samples
+        from .v4_contracts import parse_stdin
+        samples = extract_samples(statement)
+    except Exception:
+        return True
+    for sample in samples or []:
+        try:
+            case = parse_stdin(manifest, sample["stdin"])
+        except Exception:
+            continue
+        if type(case.get(word)) is str and type(case.get(count)) is int and len(case[word]) != case[count]:
+            return False
+    return True
 
 
 def positional_length_gaps(statement, manifest):
@@ -400,19 +435,39 @@ def positional_length_gaps(statement, manifest):
     sentences = [s["text"] for s in source_sentences(statement) if s["inside"]]
     fields = manifest.get("fields", [])
     words = [f for f in fields if f.get("kind") == "word" and f.get("length_from") is None]
+    all_words = [f for f in fields if f.get("kind") == "word"]
     counts = [f["name"] for f in fields if f.get("kind") == "int"]
     gaps = []
     for f in words:
         name = r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(f["name"])
-        about = [t for t in sentences if re.search(name, t)]
-        if not any(re.search(_POSITIONAL, t, re.I) for t in about):
+        # With a single string in the input, "the string" / "this string" refers to it.
+        alias = r"|\b(?:a|the|this|that|given)\s+(?:string|line)\b" if len(all_words) == 1 else ""
+        about = [t for t in sentences if re.search(name + alias, t, re.I if alias else 0)]
+        # "string s of length n": the length is stated outright.
+        stated = None
+        for g in counts:
+            pattern = r"\b(?:string|word|line)\s+%s\s+(?:of|with)\s+(?:the\s+)?length\s+(?:exactly\s+)?%s(?![A-Za-z0-9_])" % (re.escape(f["name"]), re.escape(g))
+            stated = next((t for t in sentences if re.search(pattern, t, re.I)), None)
+            if stated:
+                gaps.append("Not represented: «%s» (%s has length %s: set length_from: %s on %s)" % (stated[:200], f["name"], g, g, f["name"]))
+                break
+        if stated:
+            continue
+        indexed = r"(?<![A-Za-z0-9_])%s_\{?[ij]\}?(?![A-Za-z0-9_])" % re.escape(f["name"])
+        if not any(re.search(_POSITIONAL, t, re.I) or re.search(indexed, t) for t in about):
             continue
         found = None
         for g in counts:
             for t in sentences:
-                m = re.search(_COUNT_OF % re.escape(g), t, re.I)
-                if m and any(u is not t and re.search(r"\b%s\b" % re.escape(m.group(1)), u, re.I) for u in about):
-                    found = (g, m.group(1).lower(), t)
+                for form in _COUNT_FORMS:
+                    m = re.search(form % re.escape(g), t, re.I)
+                    if not m or m.group(1).lower() in _GENERIC_NOUNS:
+                        continue
+                    noun = _noun_forms(m.group(1).lower())
+                    if any(u is not t and re.search(noun, u, re.I) for u in about) and _sample_lengths_agree(statement, manifest, f["name"], g):
+                        found = (g, m.group(1).lower(), t)
+                        break
+                if found:
                     break
             if found:
                 break
