@@ -257,8 +257,7 @@ def test_dependent_word_grammar_source_and_all_generation_paths():
         for update in ({"length_from":name},{"length_from":"unknown"},{"min":0}):
             wrong=copy.deepcopy(m);wrong["fields"][1].update(update)
             with pytest.raises(ValueError):validate_manifest(wrong)
-    # Do not erase constraints in an unknown source variant.
-    text=dependent_word_statements()[0][0].replace("Latin letters.","Latin letters. The strings contain distinct letters.")
+    # Unknown source variants: see test_variants_and_dropped_constraints_are_not_validated_without_templates.
 
 
 def test_structured_domains_roundtrip_generation_and_shrinking():
@@ -579,3 +578,52 @@ def test_large_short_token_rows_preserve_leading_zero():
         with pytest.raises(ValueError):parse_stdin(m,raw)
     bad=copy.deepcopy(m);bad["fields"][0].update(min=3,max=3,choices=["001","100"])
     with pytest.raises(ValueError,match="repeat"):validate_manifest(bad)
+
+
+def not_validated(statement,ir):
+    """R6: a source variant the frozen IR does not describe must not come out validated."""
+    try:d=compile_ir(statement,ir,{"samples":extract_samples(statement)})
+    except CompileError as exc:return "rejected: "+str(exc)
+    assert d["compiler"]["status"]!="draft_validated",(statement[:80],d["compiler"])
+    return d["compiler"]["blockers"]
+
+def drop_attribute(ir,attribute):
+    bad=copy.deepcopy(ir)
+    for row in bad["rows"]:
+        for f in row:f.pop(attribute,None)
+    bad["evidence"]=[e for e in bad["evidence"] if e["attribute"]!=attribute]
+    return bad
+
+def test_variants_and_dropped_constraints_are_not_validated_without_templates():
+    # R6: these used to be refused by explicit_unsupported (a template gate). General rules must keep them in review.
+    words=dependent_word_statements()
+    same=words[0][0]
+    not_validated(same.replace("Latin letters.","Latin letters. The strings contain distinct letters."),legacy_ir(same))
+    stones=words[1][0]
+    # A string with one character per counted item: dropping length_from must block (checker finding C1).
+    for source in (stones,stones.replace("\nOutput"," Adjacent stones may share a color.\nOutput",1)):
+        blockers=not_validated(source,drop_attribute(legacy_ir(stones),"length_from"))
+        assert any("length_from: n on s" in b for b in blockers),blockers
+    # The full draft stays validated: the rule only fires when the dependency is missing.
+    d=compile_ir(stones,legacy_ir(stones),{"samples":extract_samples(stones)})
+    assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+    matrix=("Input\nThe input consists of five lines, each line contains five integers: the j-th integer in the i-th line of the input represents the element of the matrix that is located on the intersection of the i-th row and the j-th column. It is guaranteed that the matrix consists of 24 zeroes and a single number one.\nOutput\nPrint the answer.\nExamples\nInput\n1 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\nOutput\n4")
+    expr=("Input\nThe first line contains a non-empty string s - the sum Xenia needs to count. String s contains no spaces. It only contains digits and characters \"+\". Besides, string s is a correct sum of numbers 1, 2 and 3. String s is at most 100 characters long.\nOutput\nPrint the answer.\nExamples\nInput\n3+2+1\nOutput\n1+2+3")
+    # (A "25 zeroes and a single one" variant contradicts the 5x5 shape itself; the exact-one draft is its only reading.)
+    not_validated(matrix.replace("24 zeroes and a single number one","23 zeroes and two numbers one"),legacy_ir(matrix))
+    not_validated(expr.replace("String s is at most","String s has distinct terms. String s is at most"),legacy_ir(expr))
+    positive=("You are given an integer number $$$n$$$.\nTanya will subtract one from it $$$k$$$ times.\n"
+       "if the last digit of the number is non-zero, she decreases the number by one;\n"
+       "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit).\n"
+       "It is guaranteed that the result will be positive integer number.\n"
+       "Input\nThe first line of the input contains two integer numbers $$$n$$$ and $$$k$$$ ($$$2 \\le n \\le 10^9$$$, $$$1 \\le k \\le 50$$$) - the number from which Tanya will subtract and the number of subtractions correspondingly.\n"
+       "Output\nPrint the answer.\nExamples\nInput\n512 4\nOutput\n50")
+    not_validated(positive.replace("divides the number by 10","divides the number by 2"),legacy_ir(positive))
+    tram=("The tram is empty before it arrives at the first stop. Note that at each stop all exiting passengers exit before any entering passenger enters the tram.\n"
+        "Input\nThe first line contains a single number n (2 <= n <= 1000) - the number of the tram's stops.\n"
+        "Then n lines follow, each contains two integers ai and bi (0 <= ai, bi <= 1000) - the number of passengers that exits the tram at the i-th stop, and the number of passengers that enter the tram at the i-th stop. The stops are given from the first to the last stop in the order of tram's movement.\n"
+        "The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop. More formally, . This particularly means that a1 = 0.\n"
+        "At the last stop, all the passengers exit the tram and it becomes empty. More formally, .\n"
+        "No passenger will enter the train at the last stop. That is, bn = 0.\n"
+        "Output\nPrint the answer.\nExamples\nInput\n4\n0 3\n2 5\n4 2\n4 0\nOutput\n6")
+    not_validated(tram.replace("No passenger will enter","Some passenger will enter"),legacy_ir(tram))

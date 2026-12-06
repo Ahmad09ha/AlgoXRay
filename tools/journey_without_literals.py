@@ -78,6 +78,10 @@ class Finder(importlib.abc.MetaPathFinder):
 
 
 def main():
+    # R6: the templates and literal review exceptions were deleted from the engine, so the
+    # ordinary journey is now the journey without literals. Kept for the R4/R5 record only.
+    if not (SRC / "algoxray" / "problem_engine_source.py").exists():
+        raise SystemExit("Obsolete since R6: literal rules were removed; run tools/verify_dynamic_journey.py directly.")
     sys.meta_path.insert(0, Finder())
     sys.path.insert(0, str(SRC))
     from algoxray import problem_engine_v3 as engine

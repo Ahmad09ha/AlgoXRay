@@ -16,11 +16,12 @@ def main():
   if d.name.startswith("."):continue
   q=json.loads(d.read_text(encoding="utf-8"))
   if "manifest" in q:domains["stored:"+d.stem]=(q["manifest"],q.get("test_plan",{}).get("patterns",{}))
-  # R6: the three large source drafts were compiled from source templates that are
-  # removed; their manifests are frozen (tools/differential_large_manifests.json, made
-  # with the last template code) so this snapshot still checks the generator alone.
-  for key,m in sorted(json.loads((ROOT/"tools"/"differential_large_manifests.json").read_text(encoding="utf-8")).items()):
-   domains[key]=(m,{})
+ # R6: the three large source drafts were compiled from source templates that are
+ # removed; their manifests are frozen (tools/differential_large_manifests.json, made
+ # with the last template code) so this snapshot still checks the generator alone.
+ # --sources is kept for command-line compatibility and is no longer read.
+ for key,m in sorted(json.loads((ROOT/"tools"/"differential_large_manifests.json").read_text(encoding="utf-8")).items()):
+  domains[key]=(m,{})
  rows={}
  def record(m,c):
   raw=serialize(m,c);assert parse_stdin(m,raw)==c
