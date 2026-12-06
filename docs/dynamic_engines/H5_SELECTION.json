@@ -1,0 +1,478 @@
+{
+ "seed": 20261207,
+ "group": "H5",
+ "ratings": [
+  800,
+  900,
+  1000,
+  1100,
+  1200,
+  1300,
+  1400,
+  1500
+ ],
+ "per_rating": 5,
+ "excluded_tags": [
+  "*special",
+  "constructive algorithms",
+  "interactive"
+ ],
+ "excluded_used": 268,
+ "pool": {
+  "1400": 311,
+  "1100": 327,
+  "800": 832,
+  "1000": 302,
+  "1200": 316,
+  "1300": 339,
+  "1500": 337,
+  "900": 263
+ },
+ "problems": [
+  {
+   "id": "1794C",
+   "rating": 1300,
+   "name": "Scoring Subsequences",
+   "tags": [
+    "binary search",
+    "greedy",
+    "math",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1794/C",
+   "group": "H5"
+  },
+  {
+   "id": "1199A",
+   "rating": 1000,
+   "name": "City Day",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1199/A",
+   "group": "H5"
+  },
+  {
+   "id": "489C",
+   "rating": 1400,
+   "name": "Given Length and Sum of Digits...",
+   "tags": [
+    "dp",
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/489/C",
+   "group": "H5"
+  },
+  {
+   "id": "2094C",
+   "rating": 900,
+   "name": "Brr Brrr Patapim",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2094/C",
+   "group": "H5"
+  },
+  {
+   "id": "1482A",
+   "rating": 800,
+   "name": "Prison Break",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1482/A",
+   "group": "H5"
+  },
+  {
+   "id": "1955D",
+   "rating": 1400,
+   "name": "Inaccurate Subsequence Search",
+   "tags": [
+    "data structures",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1955/D",
+   "group": "H5"
+  },
+  {
+   "id": "926G",
+   "rating": 1500,
+   "name": "Large Bouquets",
+   "tags": [],
+   "url": "https://codeforces.com/problemset/problem/926/G",
+   "group": "H5"
+  },
+  {
+   "id": "260A",
+   "rating": 1400,
+   "name": "Adding Digits",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/260/A",
+   "group": "H5"
+  },
+  {
+   "id": "1066A",
+   "rating": 1100,
+   "name": "Vova and Train",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1066/A",
+   "group": "H5"
+  },
+  {
+   "id": "1291A",
+   "rating": 900,
+   "name": "Even But Not Even",
+   "tags": [
+    "greedy",
+    "math",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1291/A",
+   "group": "H5"
+  },
+  {
+   "id": "1443C",
+   "rating": 1400,
+   "name": "The Delivery Dilemma",
+   "tags": [
+    "binary search",
+    "greedy",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1443/C",
+   "group": "H5"
+  },
+  {
+   "id": "1353C",
+   "rating": 1000,
+   "name": "Board Moves",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1353/C",
+   "group": "H5"
+  },
+  {
+   "id": "2148C",
+   "rating": 900,
+   "name": "Pacer",
+   "tags": [
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2148/C",
+   "group": "H5"
+  },
+  {
+   "id": "1832B",
+   "rating": 1100,
+   "name": "Maximum Sum",
+   "tags": [
+    "brute force",
+    "sortings",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1832/B",
+   "group": "H5"
+  },
+  {
+   "id": "2194C",
+   "rating": 1300,
+   "name": "Secret message",
+   "tags": [
+    "bitmasks",
+    "brute force",
+    "dp",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2194/C",
+   "group": "H5"
+  },
+  {
+   "id": "1760E",
+   "rating": 1100,
+   "name": "Binary Inversions",
+   "tags": [
+    "data structures",
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1760/E",
+   "group": "H5"
+  },
+  {
+   "id": "630D",
+   "rating": 1100,
+   "name": "Hexagons!",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/630/D",
+   "group": "H5"
+  },
+  {
+   "id": "932B",
+   "rating": 1300,
+   "name": "Recursive Queries",
+   "tags": [
+    "binary search",
+    "data structures",
+    "dfs and similar"
+   ],
+   "url": "https://codeforces.com/problemset/problem/932/B",
+   "group": "H5"
+  },
+  {
+   "id": "798B",
+   "rating": 1300,
+   "name": "Mike and strings",
+   "tags": [
+    "brute force",
+    "dp",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/798/B",
+   "group": "H5"
+  },
+  {
+   "id": "149A",
+   "rating": 900,
+   "name": "Business trip",
+   "tags": [
+    "greedy",
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/149/A",
+   "group": "H5"
+  },
+  {
+   "id": "1369A",
+   "rating": 800,
+   "name": "FashionabLee",
+   "tags": [
+    "geometry",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1369/A",
+   "group": "H5"
+  },
+  {
+   "id": "1704C",
+   "rating": 1200,
+   "name": "Virus",
+   "tags": [
+    "greedy",
+    "implementation",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1704/C",
+   "group": "H5"
+  },
+  {
+   "id": "285B",
+   "rating": 1200,
+   "name": "Find Marble",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/285/B",
+   "group": "H5"
+  },
+  {
+   "id": "870C",
+   "rating": 1300,
+   "name": "Maximum splitting",
+   "tags": [
+    "dp",
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/870/C",
+   "group": "H5"
+  },
+  {
+   "id": "2005B1",
+   "rating": 1000,
+   "name": "The Strict Teacher (Easy Version)",
+   "tags": [
+    "greedy",
+    "math",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2005/B1",
+   "group": "H5"
+  },
+  {
+   "id": "514B",
+   "rating": 1400,
+   "name": "Han Solo and Lazer Gun",
+   "tags": [
+    "brute force",
+    "data structures",
+    "geometry",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/514/B",
+   "group": "H5"
+  },
+  {
+   "id": "1511A",
+   "rating": 800,
+   "name": "Review Site",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1511/A",
+   "group": "H5"
+  },
+  {
+   "id": "1362B",
+   "rating": 1200,
+   "name": "Johnny and His Hobbies",
+   "tags": [
+    "bitmasks",
+    "brute force"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1362/B",
+   "group": "H5"
+  },
+  {
+   "id": "985C",
+   "rating": 1500,
+   "name": "Liebig's Barrels",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/985/C",
+   "group": "H5"
+  },
+  {
+   "id": "366B",
+   "rating": 1200,
+   "name": "Dima and To-do List",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/366/B",
+   "group": "H5"
+  },
+  {
+   "id": "190C",
+   "rating": 1500,
+   "name": "STL",
+   "tags": [
+    "dfs and similar"
+   ],
+   "url": "https://codeforces.com/problemset/problem/190/C",
+   "group": "H5"
+  },
+  {
+   "id": "1730C",
+   "rating": 1200,
+   "name": "Minimum Notation",
+   "tags": [
+    "data structures",
+    "greedy",
+    "math",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1730/C",
+   "group": "H5"
+  },
+  {
+   "id": "753A",
+   "rating": 1000,
+   "name": "Santa Claus and Candies",
+   "tags": [
+    "dp",
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/753/A",
+   "group": "H5"
+  },
+  {
+   "id": "912A",
+   "rating": 800,
+   "name": "Tricky Alchemy",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/912/A",
+   "group": "H5"
+  },
+  {
+   "id": "187A",
+   "rating": 1500,
+   "name": "Permutations",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/187/A",
+   "group": "H5"
+  },
+  {
+   "id": "1059A",
+   "rating": 1000,
+   "name": "Cashier",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1059/A",
+   "group": "H5"
+  },
+  {
+   "id": "877B",
+   "rating": 1500,
+   "name": "Nikita and string",
+   "tags": [
+    "brute force",
+    "dp"
+   ],
+   "url": "https://codeforces.com/problemset/problem/877/B",
+   "group": "H5"
+  },
+  {
+   "id": "2210B",
+   "rating": 900,
+   "name": "Simply Sitting on Chairs",
+   "tags": [
+    "data structures",
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2210/B",
+   "group": "H5"
+  },
+  {
+   "id": "34A",
+   "rating": 800,
+   "name": "Reconnaissance 2",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/34/A",
+   "group": "H5"
+  },
+  {
+   "id": "987B",
+   "rating": 1100,
+   "name": "High School: Become Human",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/987/B",
+   "group": "H5"
+  }
+ ]
+}

@@ -29,6 +29,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    # R7: the same rules choose later held-out sets (H5, ...); every earlier set is excluded
+    # through the runs\sources* folders (an imported set always has one) and R5_SELECTION.json.
+    p.add_argument("--seed", type=int, default=SEED)
+    p.add_argument("--group", default="H4")
     a = p.parse_args()
     with urllib.request.urlopen("https://codeforces.com/api/problemset.problems", timeout=60) as r:
         data = json.loads(r.read().decode("utf-8"))
@@ -44,14 +48,18 @@ def main():
                 and not EXCLUDED_TAGS & set(q.get("tags", [])) and q.get("type") == "PROGRAMMING"):
             pool.setdefault(q["rating"], []).append({"id": pid, "rating": q["rating"], "name": q["name"], "tags": q.get("tags", []),
                                                      "url": "https://codeforces.com/problemset/problem/%s/%s" % (q["contestId"], q["index"]),
-                                                     "group": "H4"})
-    rng = random.Random(SEED)
+                                                     "group": a.group})
+    for extra in sorted((ROOT / "docs" / "dynamic_engines").glob("H*_SELECTION.json")):
+        used |= {q["id"].upper() for q in json.loads(extra.read_text(encoding="utf-8"))["problems"]}
+    for rating in pool:
+        pool[rating] = [q for q in pool[rating] if q["id"].upper() not in used]
+    rng = random.Random(a.seed)
     chosen = []
     for rating in RATINGS:
         chosen += rng.sample(sorted(pool[rating], key=lambda x: x["id"]), PER_RATING)
     rng.shuffle(chosen)
     a.output.parent.mkdir(parents=True, exist_ok=True)
-    a.output.write_text(json.dumps({"seed": SEED, "ratings": RATINGS, "per_rating": PER_RATING, "excluded_tags": sorted(EXCLUDED_TAGS),
+    a.output.write_text(json.dumps({"seed": a.seed, "group": a.group, "ratings": RATINGS, "per_rating": PER_RATING, "excluded_tags": sorted(EXCLUDED_TAGS),
                                     "excluded_used": len(used), "pool": {str(k): len(v) for k, v in pool.items()},
                                     "problems": chosen}, indent=1, ensure_ascii=False), encoding="utf-8")
     print("chosen", len(chosen), "excluded_used", len(used))
