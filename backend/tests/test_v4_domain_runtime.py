@@ -56,21 +56,30 @@ def test_transitive_correlations_and_list_constructibility():
     with pytest.raises(ValueError,match="Unique list"):validate_manifest(bad)
 
 def test_scalar_proof_against_exhaustive_small_domains():
-    rng=random.Random(2026);accepted=rejected=0
+    # R7: a declared value without a legal completion no longer rejects the manifest when the
+    # closure of the relations lets generation avoid it; validation stays exact either way.
+    rng=random.Random(2026);accepted=rejected=planned=0
     for _ in range(300):
         fs=[]
         for name in ("a","b","c","d"):
             lo=rng.randint(-2,2);fs.append(scalar(name,lo,rng.randint(lo,3)))
         rs=[rel(x["name"],y["name"],rng.choice(tuple(OPS))) for i,y in enumerate(fs) for x in fs[:i] if rng.random()<0.4]
         m=manifest(fs,rs);legal=legal_prefixes(fs,rs)
+        solutions=[dict(zip("abcd",v)) for v in itertools.product(*(range(f["min"],f["max"]+1) for f in fs))
+                   if all(OPS[r["op"]](dict(zip("abcd",v))[r["left"]],dict(zip("abcd",v))[r["right"]]) for r in rs)]
         if legal is None:
-            with pytest.raises(ValueError,match="constructible interval"):validate_manifest(m)
-            rejected+=1
+            if not solutions:
+                with pytest.raises(ValueError,match="constructible interval"):validate_manifest(m)
+                rejected+=1;continue
+            try:validate_manifest(m)
+            except ValueError:rejected+=1;continue
+            planned+=1
+            for c in generate(m,17,4):assert c in solutions
         else:
             validate_manifest(m);accepted+=1
             assert legal
             for c in generate(m,17,4):assert c in legal
-    assert accepted>40 and rejected>40
+    assert accepted>40 and rejected>20 and planned>20
 
 def test_list_proof_never_admits_an_impossible_prefix():
     rng=random.Random(991);admitted=rejected=0

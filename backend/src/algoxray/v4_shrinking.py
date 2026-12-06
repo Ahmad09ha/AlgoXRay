@@ -174,6 +174,13 @@ def candidates(manifest, case):
                 if "choices" in field:
                     yield from field["choices"]
                     return
+                if "char_counts" in field:
+                    # R7: keep the counted characters; drop or flatten the others.
+                    counts = field["char_counts"]
+                    free = [c for c in field["alphabet"] if c not in counts]
+                    yield "".join(c for c in v if c in counts)
+                    if free:
+                        yield "".join(c if c in counts else free[0] for c in v)
                 if "separator" in field:
                     sep=field["separator"];terms=v.split(sep)
                     for a,b in deletion_windows(len(terms),(low+2)//2):
@@ -209,6 +216,12 @@ def candidates(manifest, case):
                             for y in numeric_values(x,low,high):
                                 yield v[:i]+[row[:j]+[y]+row[j+1:]]+v[i+1:]
                 else:
+                    if "allowed" in field:
+                        # R7: the smallest-magnitude allowed value everywhere.
+                        from .v4_value_sets import snap
+                        t = snap(field["allowed"], target, low, high)
+                        if t is not None:
+                            yield [t] * len(v)
                     yield [target]*len(v)
                     for a,b in deletion_windows(len(v), 0):
                         yield v[:a]+[target]*(b-a)+v[b:]

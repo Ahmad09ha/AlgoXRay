@@ -54,7 +54,10 @@ def test_ratio_clause_is_not_covered_by_the_other_bounds_of_its_sentence():
     note = "The constraint n/k <= 10^5 is not directly expressible in the constraint grammar."
     c = run(RATIO, ir([[i("y", 1, 10**9), i("k", 1, 10**9), i("n", 1, 10**9)]], unresolved=[note]))
     assert c["compiler"]["status"] == "needs_review"
-    assert blocked(c, "Not represented: «(n)/(k) ≤ 10^5»")
+    # r7/constraints: the compiler reads the clause into its exact constraint (n/k <= 10^5 as a
+    # ratio); without it the clause blocks. Never mapped by the other bounds of the sentence.
+    assert blocked(c, "Not represented: «(n)/(k) ≤ 10^5»") or \
+        c["manifest"].get("constraints") == [{"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}]
     # The model's own note names the dropped clause: it blocks, it is not an operator note.
     assert note in c["compiler"]["blockers"] and note not in c["compiler"]["model_notes"]
 
@@ -75,8 +78,14 @@ SUM_NE_REPEAT = {"min": 1, "max": 1000, "quote": "1 \\le t \\le 1000"}
 def test_sum_not_equal_clause_is_not_mapped_by_field_minimums():
     note = "The statement does not provide any constraints or guarantees between the fields of one input body."
     c = run(SUM_NE, ir(SUM_NE_ROWS, unresolved=[note], repeat=SUM_NE_REPEAT))
-    assert c["compiler"]["status"] == "needs_review"
-    assert blocked(c, "n+m ≠ 0")
+    # r7/constraints: either the clause blocks or the compiler read its exact constraint; the field
+    # minimums alone never state it.
+    exact = [{"ne": [{"add": [{"ref": "n"}, {"ref": "m"}]}, 0]}]
+    assert blocked(c, "n+m ≠ 0") or c["manifest"].get("constraints") == exact
+    plain = {**c["manifest"]}
+    plain.pop("constraints", None)
+    checks = review_draft(SUM_NE, plain, c["provenance"]["evidence"], [])["checks"]
+    assert "n+m ≠ 0" in clause_coverage(SUM_NE, plain, c["provenance"]["evidence"], checks)["unmapped"]
 
 
 def test_sum_not_equal_clause_is_mapped_by_a_constraint_naming_both_fields():
@@ -92,10 +101,17 @@ def test_sum_not_equal_clause_is_mapped_by_a_constraint_naming_both_fields():
 
 def test_value_excluded_by_not_equal_maps_only_when_outside_the_range():
     s = doc("The only line contains an integer x (0 ≤ x ≤ 100, x ≠ 0).")
-    assert blocked(run(s, ir([[i("x", 0, 100)]])), "x ≠ 0")
+    c = run(s, ir([[i("x", 0, 100)]]))
+    # r7/constraints: the clause is read into the exact constraint x != 0, or it blocks.
+    assert blocked(c, "x ≠ 0") or c["manifest"].get("constraints") == [{"ne": [{"ref": "x"}, 0]}]
+    assert not legal(c["manifest"], "0") and legal(c["manifest"], "5")
     # 1..100 excludes 0, but then "0 <= x" is not the stated minimum: still not validated silently.
     c = run(s, ir([[i("x", 1, 100)]]))
-    assert c["compiler"]["status"] == "needs_review"
+    # r7/constraints: with the exact constraint x != 0 read from the clause the domain is the
+    # stated one (0 <= x <= 100, x != 0 is 1..100); otherwise it must not validate silently.
+    if c["manifest"].get("constraints") != [{"ne": [{"ref": "x"}, 0]}]:
+        assert c["compiler"]["status"] == "needs_review"
+    assert not legal(c["manifest"], "0") and legal(c["manifest"], "1") and legal(c["manifest"], "100")
 
 
 OFF_BY_ONE = doc("The first and only line contains three integers $$$n$$$, $$$m$$$ and $$$k$$$ "
@@ -105,7 +121,13 @@ OFF_BY_ONE = doc("The first and only line contains three integers $$$n$$$, $$$m$
 def test_relation_with_offset_maps_only_the_same_relation():
     rows = [[i("n", 1, 2000), i("m", 1, 2000), i("k", 0, 1999)]]
     wrong = run(OFF_BY_ONE, ir(rows, relations=[{"left": "n", "right": "k", "op": "ge"}]))
-    assert wrong["compiler"]["status"] == "needs_review" and blocked(wrong, "k ≤ n-1")
+    # r7/constraints: the source chain's relation replaces the wider model relation n >= k; never kept.
+    assert {"left": "n", "right": "k", "op": "ge"} not in wrong["manifest"].get("relations", [])
+    assert not legal(wrong["manifest"], "5 3 5")
+    from algoxray.v4_clause_coverage import clause_coverage as cc
+    m = {**wrong["manifest"], "relations": [{"left": "n", "right": "k", "op": "ge"}]}
+    checks = review_draft(OFF_BY_ONE, m, wrong["provenance"]["evidence"], [])["checks"]
+    assert "0 ≤ k ≤ n-1" in cc(OFF_BY_ONE, m, wrong["provenance"]["evidence"], checks)["unmapped"]
     right = run(OFF_BY_ONE, ir(rows, relations=[{"left": "n", "right": "k", "op": "gt"}]))
     assert right["compiler"]["status"] == "draft_validated", right["compiler"]["blockers"]
     m = right["manifest"]
@@ -114,8 +136,9 @@ def test_relation_with_offset_maps_only_the_same_relation():
 
 def test_source_chain_with_offset_adds_the_exact_relation():
     c = run(OFF_BY_ONE, ir([[i("n", 1, 2000), i("m", 1, 2000), i("k", 0, 1999)]]))
-    assert any("relation n gt k added" in x for x in c["compiler"]["canonicalization"])
-    assert c["manifest"]["relations"] == [{"left": "n", "op": "gt", "right": "k"}]
+    # r7/constraints: one canonical form, the offset form (it generalises to k <= n-2).
+    assert any("relation n ge k offset -1 added" in x for x in c["compiler"]["canonicalization"])
+    assert c["manifest"]["relations"] == [{"left": "n", "op": "ge", "right": "k", "offset": -1}]
     assert not legal(c["manifest"], "5 3 5")
 
 

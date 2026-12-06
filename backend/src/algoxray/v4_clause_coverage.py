@@ -46,6 +46,9 @@ def _pre(text):
     t = re.sub(r"\\gt(?![A-Za-z])", ">", t)
     # A subscript is one identifier: a_{i + 1} is written like a_{i+1}.
     t = re.sub(r"_\{([^{}]{1,12})\}", lambda m: "_{" + m.group(1).replace(" ", "") + "}", t)
+    # R7: a TeX fraction is a quotient: \frac{n}{k} is n/k ((a+b)/(c) when a part is not one token).
+    t = re.sub(r"\\[dt]?frac\s*\{([^{}]{1,24})\}\s*\{([^{}]{1,24})\}",
+               lambda m: "/".join(x.strip() if re.fullmatch(r"\s*[A-Za-z0-9_]+\s*", x) else "(" + x.strip() + ")" for x in m.groups()), t)
     t = re.sub(r"\\cdot|\\times|\u22c5|\u00d7|\u2219", "\u00b7", t)
     return t.replace("\u2212", "-")
 
@@ -526,9 +529,16 @@ def predicate_forms(mf, predicate):
     if k == "all" and type(v) is list:
         return set().union(*(predicate_forms(mf, x) for x in v)) if v else set()
     if k in ("le", "lt", "ge", "gt", "eq", "ne") and type(v) is list and len(v) == 2:
-        a, b = _pred_poly(mf, v[0]), _pred_poly(mf, v[1])
+        # R7: an exact quotient operand {"ratio": [p, q]} with a positive denominator is p/q.
+        def side(e):
+            if type(e) is dict and set(e) == {"ratio"} and type(e["ratio"]) is list and len(e["ratio"]) == 2:
+                n, d = _pred_poly(mf, e["ratio"][0]), _pred_poly(mf, e["ratio"][1])
+                return (n, d) if n is not None and d is not None and _positive(mf, d) else None
+            p = _pred_poly(mf, e)
+            return (p, {(): 1}) if p is not None else None
+        a, b = side(v[0]), side(v[1])
         if a is not None and b is not None:
-            return {_normal(_padd(a, _pneg(b)), k)}
+            return {_normal(_padd(_pmul(a[0], b[1]), _pneg(_pmul(b[0], a[1]))), k)}
     return set()
 
 
@@ -824,6 +834,274 @@ class _Manifest:
         return None
 
 
+# ---- R7 (r7/constraints): mappings of the clauses that the R7 constraint kinds state ----
+# Each maps a clause only to the attribute that states it exactly; anything unread maps nothing.
+
+def _word_total(mf, value, context):
+    """"their total length doesn't exceed 1000" over a repeated body of one word: the repeat
+    total of that word's length with exactly this bound."""
+    body = mf.manifest["fields"]
+    total = (mf.repeat or {}).get("total")
+    if (len(body) != 1 or body[0].get("kind") != "word" or not any(x.lower() in ("length", "lengths") for x in context)
+            or type(total) is not dict or total.get("of") != body[0]["name"] or total.get("max") != value):
+        return None
+    return "repeat.total"
+
+
+def _implied_value(mf, field, attr, value):
+    """The clause's number is the scalar's bound before the relations narrowed it exactly
+    ("1 <= a, b", "a > b": a.min 2 is implied by 1 and the relation)."""
+    f = mf.fields.get(field)
+    if not f or f.get("kind") != "int" or attr not in ("min", "max") or not mf.relations:
+        return False
+    from .v4_domain_proof import implied_bound
+    current = f.get("declared_max", f.get("max")) if attr == "max" else f.get("min")
+    return value != current and implied_bound(mf.manifest, field, attr, value) == current
+
+
+def relation_form(r):
+    """Exact normal form of a declared scalar relation (left + offset op right), comparable with
+    clause_form: "k <= n-1", "k < n", {n, k, gt} and {n, k, ge, offset -1} are one form."""
+    if (type(r) is not dict or r.get("op") not in ("le", "lt", "ge", "gt", "eq", "ne") or type(r.get("offset", 0)) is not int
+            or type(r.get("left")) is not str or type(r.get("right")) is not str):
+        return None
+    poly = _padd(_padd({(r["left"],): 1}, {(r["right"],): -1}), _pconst(r.get("offset", 0)))
+    return _normal(poly, r["op"])
+
+
+def _relation_by_form(mf, left, op, right):
+    form = clause_form(mf, left, op, right)
+    if form is None:
+        return None
+    for r in mf.relations:
+        if relation_form(r) == form:
+            return "relation %s %s %s%s" % (r["left"], r["op"], r["right"], " offset %+d" % r["offset"] if r.get("offset") else "")
+    return None
+
+
+_ROW_TERM = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*?)_?(?:\{([ij])\}|([ij]))'*\s*(?:([-+])\s*(\d{1,18}))?\s*")
+
+
+def row_term(term, columns):
+    """(column, index letter, constant) for "l_i", "r_{i} + 1" over the columns of one block; None for
+    anything else, in particular a shifted index (l_{i+1}, r_{i-1}): that relates two different rows."""
+    m = _ROW_TERM.fullmatch(term.strip("() "))
+    if not m or m.group(1) not in columns:
+        return None
+    return m.group(1), m.group(2) or m.group(3), (int(m.group(5)) * (-1 if m.group(4) == "-" else 1)) if m.group(4) else 0
+
+
+def _row_relation(mf, left, op, right):
+    """"l_i <= r_i" between two columns of one record block, same row (same index): its row relation."""
+    if op not in _OPNAME:
+        return None
+    for f in mf.manifest["fields"]:
+        cols = [c.get("name") for c in f.get("columns") or [] if type(c) is dict] if f.get("kind") == "records" else []
+        a, b = row_term(left, cols), row_term(right, cols)
+        if not a or not b or a[1] != b[1] or a[0] == b[0]:
+            continue
+        form = _normal(_padd(_padd({(a[0],): 1}, {(b[0],): -1}), _pconst(a[2] - b[2])), _OPNAME[op])
+        for r in f.get("relations") or []:
+            if relation_form(r) == form:
+                return "%s.relations %s %s %s" % (f["name"], r["left"], r["op"], r["right"])
+    return None
+
+
+def _records_flag(mf, flag, start):
+    """A record block or column flag maps an order/distinct clause only when the source rule reads
+    that clause as being about exactly that block or column (v4_auto_cite.record_order_target)."""
+    blocks = [f for f in mf.manifest["fields"] if f.get("kind") == "records"]
+    if not blocks or not mf.statement:
+        return None
+    from .v4_auto_cite import record_order_target
+    head = mf.flat.rfind(". ", 0, start)
+    sentence = mf.flat[head + 2 if head >= 0 else 0:]
+    sentence = sentence[:sentence.find(". ") + 1 or None]
+    target = record_order_target(mf.statement, mf.manifest, sentence)
+    if target is None:
+        return None
+    block, column = target
+    f = next(x for x in blocks if x["name"] == block)
+    holder = f if column is None else next(c for c in f["columns"] if c["name"] == column)
+    return "%s.%s" % (column or block, flag) if holder.get(flag) else None
+
+
+def _expression_bound(op, term):
+    """A comparison of a number with a combination of fields, or a "not equal": a constraint states it."""
+    return op == "≠" or _compound(term)
+
+
+# "four distinct integers a, b, c, d", "pairwise distinct numbers x, y and z"
+_GROUP_ID = r"[A-Za-z][A-Za-z0-9]*(?:_\{[^{}\s]{1,12}\}|_[A-Za-z0-9]{1,6})?"
+DISTINCT_GROUP = re.compile(r"\b(?:pairwise\s+)?(?:distinct|different)\s+(?:[\w-]+\s+){0,2}?(?:integers|numbers|values)\s+("
+                            + _GROUP_ID + r"(?:\s*,\s*" + _GROUP_ID + r")*(?:\s*,?\s+and\s+" + _GROUP_ID + r")?)(?![\w{])", re.I)
+
+
+def distinct_group(text):
+    """The names a "distinct integers a, b, c" phrase lists (at least two), else []."""
+    m = DISTINCT_GROUP.search(text)
+    if not m or negated(text, m):
+        return []
+    names = [x for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", m.group(1)) if x]
+    return names if len(names) >= 2 else []
+
+
+def _distinct_scalars(mf, start):
+    """"distinct integers a, b, c, d" over scalars: every pair has a ne (or strict) relation.
+    None when the clause lists no group of integer scalars, False when such a group is not stated."""
+    names = distinct_group(mf.flat[start:start + 400].split(". ")[0])
+    fields = [mf.named([x]) for x in names]
+    if not names or any(len(f) != 1 for f in fields):
+        return None
+    fields = [next(iter(f)) for f in fields]
+    if len(set(fields)) != len(fields) or any(mf.fields[f].get("kind") != "int" for f in fields):
+        return None
+    pairs = {(r.get("left"), r.get("right")) for r in mf.relations
+             if type(r) is dict and r.get("op") in ("ne", "lt", "gt") and not r.get("offset")}
+    if all((x, y) in pairs or (y, x) in pairs for i, x in enumerate(fields) for y in fields[i + 1:]):
+        return "relations ne " + " ".join(fields)
+    return False
+
+
+_CHRONOLOGICAL = re.compile(r"\bin (?:a |the )?chronological order\b", re.I)
+_ALT = r"(?!(?:and|but|that|there|which|so)\b)(?:an?\s+)?[\w-]+"
+_ELEMENT_SET = re.compile(r"\b([A-Za-z][A-Za-z0-9]*_?\{?[ij]\}?)\s+(?:is|are)\s+(?:always\s+)?(?:either\s+)?"
+                          r"(" + _ALT + r"(?:\s*,\s*" + _ALT + r")*(?:\s*,?\s*or\s+" + _ALT + r")*)", re.I)
+_CONDITIONAL = re.compile(r"\b(?:if|when|whenever|unless|then|where|while|otherwise|such that|so that)\b", re.I)
+_ALL_ELEMENTS = re.compile(r"\bguaranteed\b|\bit is known\b|\byou may assume\b|\b(?:each|every|all|any)\b", re.I)
+_SET_WORDS = {"zero": ("value", 0), "one": ("value", 1), "odd": ("residue", 1), "even": ("residue", 0)}
+
+
+def element_set(text):
+    """(element symbol, allowed spec) for "a_i is either zero or odd": every alternative must be
+    read (zero, one, odd, even or a number); a range word (positive, negative, non-negative), any
+    unread word, both parities or a conditional sentence give None."""
+    m = _ELEMENT_SET.search(text)
+    # A guarantee about every element ("it is guaranteed that", "each a_i"), never a description.
+    if not m or _CONDITIONAL.search(text[:m.start()]) or not _ALL_ELEMENTS.search(text[:m.start()]) or negated(text, m):
+        return None
+    alternatives = [x.strip() for x in re.split(r"\s*,\s*(?:or\s+)?|\s+or\s+", m.group(2)) if x.strip()]
+    residues, values = set(), set()
+    for x in alternatives:
+        x = re.sub(r"^(?:an?|the)\s+", "", x.lower())
+        if x in _SET_WORDS:
+            kind, v = _SET_WORDS[x]
+            (residues if kind == "residue" else values).add(v)
+        elif re.fullmatch(r"-?\d{1,18}", x):
+            values.add(int(x))
+        else:
+            return None
+    if residues == {0, 1} or not alternatives:
+        return None
+    spec = {}
+    if residues:
+        spec.update(mod=2, residues=sorted(residues))
+    if values:
+        spec["values"] = sorted(values)
+    return m.group(1), spec
+
+
+def _element_set(mf, text):
+    """The list's "allowed" value set is exactly the one the clause names."""
+    found = element_set(text)
+    if not found:
+        return None
+    named = mf.named([found[0]])
+    f = mf.fields[next(iter(named))] if len(named) == 1 else None
+    if f and f.get("kind") == "ints" and f.get("allowed") == found[1]:
+        return "%s.allowed" % f["name"]
+    return None
+
+
+_QUOTED_CHAR = re.compile(r"[\"'«“‘]([!-~])[\"'»”’]")
+_EXACT_TIMES = re.compile(r"\bexactly\s+(once|twice|one|two|three|\d+)(?:\s+times?)?\b", re.I)
+_NUMBERS = {"once": 1, "one": 1, "twice": 2, "two": 2, "three": 3}
+_Q = r"[\"'«“‘][!-~][\"'»”’]"
+# "characters 'G' and 'T' appear (in this line) exactly once"
+_COUNT_SUBJECT = re.compile(r"\b(?:characters?|letters?|symbols?)\s+(" + _Q + r"(?:\s*,\s*" + _Q + r")*(?:\s*,?\s*and\s+" + _Q + r")?)\s+"
+                            r"(?:each\s+)?(?:appears?|occurs?)\s+(?:[\w-]+\s+){0,4}?exactly\s+(once|twice|\w+\s+times?)\b", re.I)
+# "exactly one character is 'B'", "exactly two characters 'G'", "exactly one 'G'"
+_COUNT_OBJECT = re.compile(r"\bexactly\s+(one|two|three|\d+)\s+(?:(?:characters?|letters?|symbols?|cells?)\s+(?:(?:is|are|equal\s+to)\s+)?)?(" + _Q + r")", re.I)
+
+
+def stated_counts(text):
+    """{character: count} that a sentence states, each count bound to its own character phrase;
+    None when the sentence states none or one this grammar cannot read exactly. A conjunct
+    ("..., and that '.' marks an empty cell") without a count is ignored; in a conjunct with a
+    count, every quoted character must be read ("exactly two 'G' and one 'T'" is not)."""
+    found = {}
+    for part in re.split(r"\b(?:and|but)\s+that\b|;", text):
+        if not _EXACT_TIMES.search(part):
+            continue
+        counts = _stated_counts_part(part)
+        if counts is None:
+            return None
+        for ch, k in counts.items():
+            if found.get(ch, k) != k:
+                return None
+            found[ch] = k
+    return found or None
+
+
+def _stated_counts_part(text):
+    found = {}
+    for m in _COUNT_SUBJECT.finditer(text):
+        word = m.group(2).lower().split()[0]
+        k = _NUMBERS.get(word) or (int(word) if word.isdigit() else None)
+        if k is None:
+            return None
+        for ch in _QUOTED_CHAR.findall(m.group(1)):
+            if found.get(ch, k) != k:
+                return None
+            found[ch] = k
+    for m in _COUNT_OBJECT.finditer(text):
+        word = m.group(1).lower()
+        k = _NUMBERS.get(word) or int(word)
+        ch = _QUOTED_CHAR.findall(m.group(2))[0]
+        if found.get(ch, k) != k:
+            return None
+        found[ch] = k
+    # Every "exactly" of the sentence must have been read; otherwise the reading may be partial.
+    if len(_EXACT_TIMES.findall(text)) > len(list(_COUNT_SUBJECT.finditer(text))) + len(list(_COUNT_OBJECT.finditer(text))):
+        return None
+    if set(_QUOTED_CHAR.findall(text)) - set(found):
+        return None
+    return found or None
+
+
+def _sentence_of(mf, start):
+    head = mf.flat.rfind(". ", 0, start)
+    sentence = mf.flat[head + 2 if head >= 0 else 0:]
+    return sentence[:sentence.find(". ") + 1 or None]
+
+
+def _char_counts_clause(mf, start):
+    """"characters 'G' and 'T' appear exactly once": a word's char_counts give each stated
+    character exactly its stated count."""
+    counts = stated_counts(_sentence_of(mf, start))
+    if not counts:
+        return None
+    for f in mf.manifest["fields"]:
+        declared = f.get("char_counts") if f.get("kind") == "word" else None
+        if type(declared) is dict and all(declared.get(c) == k for c, k in counts.items()):
+            return "%s.char_counts" % f["name"]
+    return None
+
+
+_SUBSEQUENCE = re.compile(r"\b(?:string\s+)?([A-Za-z]\w*)\s+is\s+an?\s+subsequence\s+of\s+(?:the\s+)?(?:string\s+)?([A-Za-z]\w*)\b", re.I)
+
+
+def _subsequence_clause(mf, text):
+    """"t is a subsequence of s": word t declares subsequence_of s."""
+    m = _SUBSEQUENCE.search(text)
+    if not m or negated(text, m):
+        return None
+    t, s = mf.named([m.group(1)]), mf.named([m.group(2)])
+    if len(t) == 1 and len(s) == 1 and mf.fields[next(iter(t))].get("subsequence_of") == next(iter(s)):
+        return "%s.subsequence_of" % next(iter(t))
+    return None
+
+
 def _number_atom(mf, value, start, end, names, aggregate, across, context=(), form=None, span=None):
     if aggregate:
         # A total over all cases is the repeat total (DE-16); within one body, a constraint.
@@ -832,7 +1110,7 @@ def _number_atom(mf, value, start, end, names, aggregate, across, context=(), fo
             for item in (total if type(total) is list else [total]):
                 if type(item) is dict and item.get("max") == value and item.get("of") in mf.named(list(names) + list(context)):
                     return "repeat.total"
-            return None
+            return _word_total(mf, value, context)
         for predicate, spans in mf.constraints:
             if mf.covers(spans, start, end) and "sum" in json.dumps(predicate):
                 return "constraint"
@@ -840,7 +1118,7 @@ def _number_atom(mf, value, start, end, names, aggregate, across, context=(), fo
     named = mf.named(names) - mf.edge_names
     found = {}
     for field, attr, spans in mf.evidence:
-        if not mf.covers(spans, start, end) or value not in mf.values(field, attr):
+        if not mf.covers(spans, start, end) or (value not in mf.values(field, attr) and not _implied_value(mf, field, attr, value)):
             continue
         if named and field not in named and field not in mf.edge_names:
             continue
@@ -933,7 +1211,8 @@ def _relation(mf, left, op, right, start, end):
         e = next((e for e in mf.edges if e.get("simple") or e.get("tree") or e.get("acyclic")), None)
         if e and not (lf | rf) - mf.edge_names:
             return "%s.%s" % (e["name"], next(k for k in ("simple", "tree", "acyclic") if e.get(k)))
-        return _relation_constraint(mf, left, op, right, start, end, ln + rn)
+        return (_relation_by_form(mf, left, op, right) or _row_relation(mf, left, op, right)
+                or _relation_constraint(mf, left, op, right, start, end, ln + rn))
     # m <= n(n-1)/2 over the edge list's vertex count.
     for e in mf.edges:
         n, m = e.get("vertices_from"), e.get("count_from")
@@ -942,13 +1221,11 @@ def _relation(mf, left, op, right, start, end):
                 return "constraint"
     if len(lf) == 1 and len(rf) == 1 and len(ln) == 1 and len(rn) == 1:
         a, b = next(iter(lf)), next(iter(rf))
-        # R7: a relation states only the same comparison: "k <= n-1" is k < n, never n >= k (1081C).
-        exact = linear_relation(left, op, right)
-        if exact and mf.named([exact[0]]) == {a} and mf.named([exact[2]]) == {b}:
-            rel = exact[1]
-            for r in mf.relations:
-                if (r.get("left"), r.get("right"), r.get("op")) in ((a, b, _REL.get(rel)), (b, a, _REL.get(_FLIP[rel]))):
-                    return "relation %s %s %s" % (r["left"], r["op"], r["right"])
+        # R7: a relation states only the same comparison, compared as exact normal forms with its
+        # offset: "k <= n-1" is {n, k, gt} or {n, k, ge, offset -1}, never n >= k (1081C).
+        by = _relation_by_form(mf, left, op, right) or _row_relation(mf, left, op, right)
+        if by:
+            return by
         fa, fb = mf.fields[a], mf.fields[b]
         for lst, par, rel, bound in ((fa, fb, op, right), (fb, fa, _FLIP[op], left)):
             if lst.get("kind") == "ints" and par.get("kind") == "int":
@@ -1007,6 +1284,10 @@ def _word_atom(mf, word, start, end, graph):
         # Checker round 3: distinctness of the fields the clause names: unique on that very list,
         # or "x != y" for every pair of named integers; never an unrelated unique list.
         text = mf.flat[start:end]
+        # R7: "four distinct integers a, b, c, d": the group the sentence lists, by pairwise relations.
+        group = _distinct_scalars(mf, start) if word == "unique" else None
+        if group is not None:
+            return group or mf.constraint_at(start, end)
         named = mf.prose_named(text) - mf.edge_names
         sub = start
         for coordinated in _COORD_SUBJECT.finditer(text):
@@ -1017,7 +1298,9 @@ def _word_atom(mf, word, start, end, graph):
         scalars = {f for f in named if mf.fields[f].get("kind") == "int"}
         if word == "unique" and not lists and len(scalars) >= 2:
             pairs = [(x, y) for i, x in enumerate(sorted(scalars)) for y in sorted(scalars)[i + 1:]]
-            if all(mf.constraint_form(sub, end, _normal({(x,): 1, (y,): -1}, "ne")) for x, y in pairs):
+            # R7: a declared ne relation states "x != y" in the same exact normal form.
+            if all(mf.constraint_form(sub, end, _normal({(x,): 1, (y,): -1}, "ne"))
+                   or any(relation_form(r) == _normal({(x,): 1, (y,): -1}, "ne") for r in mf.relations) for x, y in pairs):
                 return "constraint"
             return None
         if not lists and scalars:
@@ -1034,11 +1317,17 @@ def _word_atom(mf, word, start, end, graph):
             return mf.constraint_at(start, end, [f], every=True) or mf.legacy_at(start, end)
         if word == "unique" and e and not lists:
             return "%s.simple" % e["name"]
-        return mf.constraint_at(start, end, sorted(named), every=True) or mf.legacy_at(start, end)
+        return ((_records_flag(mf, "unique", start) if word == "unique" else None)
+                or mf.constraint_at(start, end, sorted(named), every=True) or mf.legacy_at(start, end))
     if word in ("sorted", "descending"):
-        f = mf.ints(word)
-        return ("%s.%s" % (f, word)) if f else mf.constraint_at(start, end)
-    return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+        f = _list_flag(mf, word)
+        return ("%s.%s" % (f, word)) if f else (_records_flag(mf, word, start) or mf.constraint_at(start, end))
+    return mf.constraint_at(start, end) or mf.legacy_at(start, end) or (_char_counts_clause(mf, start) if word == "exactly" else None)
+
+
+def _list_flag(mf, flag):
+    """An integer list (not a record column) with this flag; record columns go through _records_flag."""
+    return next((f["name"] for f in mf.fields.values() if f.get("kind") == "ints" and f.get(flag) and "column_of" not in f), None)
 
 
 def _verbal(mf, start, end, text=""):
@@ -1314,8 +1603,16 @@ def _atoms(mf, at, text, graph):
     if REPEAT_NEG.search(text) and not any(a["kind"] == "unique" for a in atoms):
         atoms.append({"kind": "unique", "text": REPEAT_NEG.search(text).group(0), "mapped_by": _word_atom(mf, "unique", *whole, graph)})
     if exists:
-        atoms.append({"kind": "existence", "text": exists.group(0), "mapped_by": mf.constraint_at(*whole) or mf.legacy_at(*whole)})
+        atoms.append({"kind": "existence", "text": exists.group(0),
+                      "mapped_by": mf.constraint_at(*whole) or mf.legacy_at(*whole) or _subsequence_clause(mf, text)})
     parity = _SCALAR_PARITY.fullmatch(text)
+    for m in _CHRONOLOGICAL.finditer(text):
+        # R7: "given in chronological order" is an order of the items (a sorted column, list or rows).
+        if not re.search(r"\bnot\b|n't\b", text):
+            atoms.append({"kind": "sorted", "text": m.group(0), "mapped_by": _word_atom(mf, "sorted", *whole, graph)})
+    if element_set(text):
+        # R7: "each a_i is either zero or odd": a value set of every element of a list.
+        atoms.append({"kind": "element_set", "text": _ELEMENT_SET.search(text).group(0), "mapped_by": _element_set(mf, text)})
     if parity:
         name, word = (part.lower() for part in parity.groups())
         if mf.fields.get(name, {}).get("kind") == "int":
@@ -1349,6 +1646,11 @@ def _atoms(mf, at, text, graph):
             # A field whose syntax is a verified legacy attribute (a separated sum "1+2+3") states
             # the property of its own words; those attributes stay under manual semantic review.
             by = next(("%s.%s" % (f, a) for f, a, _ in mf.evidence if a in _LEGACY_SYNTAX and f in fields), None)
+        if by is None and element_set(text):
+            # R7: "each a_i is either zero or odd": the list's value set, exactly the stated one.
+            by = _element_set(mf, text)
+        if by is None:
+            by = _subsequence_clause(mf, said)  # R7: "t is a subsequence of s"
         parity = bool(need[0]) and any(f.get("mod", [None, 0])[1] == 2 for x in need[0] for f in x.get(next(iter(x)), []) if type(f) is dict)
         atoms.append({"kind": "parity" if parity else "predicate", "text": show(said[:80]), "mapped_by": by})
     return atoms
@@ -1390,7 +1692,8 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
             # sentence ("..., no word contained ..."); only a constraint or an
             # exact legacy quotation covering it can state it.
             spans = [(body_at, body_at + len(body))] + ([(body_at, sentence_end)] if sentence_end > body_at + len(body) else [])
-            by = next((x for a, b in spans for x in (mf.constraint_at(a, b), mf.legacy_at(a, b)) if x), None)
+            by = (next((x for a, b in spans for x in (mf.constraint_at(a, b), mf.legacy_at(a, b)) if x), None)
+                  or _char_counts_clause(mf, body_at) or _subsequence_clause(mf, body))
             atoms = [{"kind": "guarantee", "text": show(body[:80]), "mapped_by": by}]
         bare = _RESTATE.fullmatch(text.strip(" .")) is not None
         if bare or _RESTATE.match(text):
@@ -1465,7 +1768,8 @@ def repair_hint(atom, has_edges, clause=""):
     if kind in ("tree", "connected", "acyclic", "directed", "simple"):
         return "set %s: true on the edge list and cite this sentence" % kind
     if kind in ("unique", "permutation"):
-        return "set unique: true on the list (a permutation also needs min 1 and max_from n)"
+        return ("set unique: true on the list (a permutation also needs min 1 and max_from n); separate integers on one line "
+                "are distinct by relations {left, right, op: \"ne\"} between every pair")
     if kind in ("sorted", "descending"):
         return "set %s: true on the list" % kind
     if kind not in ("bound", "aggregate", "relation") and re.search(r"\b(?:evenness|parity|odd|even)\b", text + " " + clause, re.I):

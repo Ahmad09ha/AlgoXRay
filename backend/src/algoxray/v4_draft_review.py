@@ -1,7 +1,8 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
 ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
-       "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset")
+       "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset",
+       "allowed","char_counts","subsequence_of")
 # Source wording that states each graph guarantee (checked case-insensitively).
 GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bat most one(?:\s+[\w-]+){1,3}\s+(?:connect(?:s|ing)?|between)\b|\bappears? at most once\b|\b(?:each|every) (?:unordered )?pair (?:is |are )?(?:listed|given|written|specified) at most once\b|\bno edge connects? (?:a |the )?(?:node|vertex) (?:with|to) itself\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
 
@@ -27,6 +28,41 @@ def pair_count_bound(manifest,field):
     return None
 
 
+_PARITY_WORDS={"odd":r"\bodd\b","even":r"\beven\b"}
+
+def allowed_stated(value,quote):
+    """R7: the quotation names exactly this value set: parity words ("either zero or odd"),
+    "divisible by K" / "multiple of K" for residue 0, and zero; nothing it leaves out."""
+    if type(value) is not dict or not ("mod" in value or value.get("values")):return False
+    from .v4_clause_coverage import element_set,norm
+    found=element_set(norm(quote))
+    if found is not None:return found[1]==value  # Checker 1: the whole disjunction, read exactly
+    q=notation(quote).lower();ok=True
+    if "mod" in value:
+        m,rs=value["mod"],value.get("residues")
+        if type(rs) is not list or type(m) is not int:return False
+        if rs==[0] and m>2 and "values" not in value:
+            ok=re.search(r"\b(?:divisible by|multiples? of)\s+"+str(m)+r"\b",q) is not None
+        else:ok=False
+    else:ok=False
+    return ok
+
+_TIMES={1:r"exactly once|exactly one\b",2:r"exactly twice|exactly two\b"}
+
+def counts_stated(value,quote):
+    """R7: the quotation states exactly these counts, each bound to its own character phrase."""
+    if type(value) is not dict or not value or any(type(k) is not int for k in value.values()):return False
+    from .v4_clause_coverage import stated_counts,norm
+    return stated_counts(norm(quote))==value
+
+def relation_implied(manifest,f,attr,value,quote):
+    """R7: a scalar min/max that is the tight bound the declared relations imply from a
+    number the quotation states ("1 <= a, b <= 1000, a > b": a.min 2; "k <= n-1", n <= 2000: k.max 1999)."""
+    if attr not in ("min","max") or f.get("kind")!="int" or type(value) is not int or not manifest.get("relations"):return False
+    from .v4_domain_proof import implied_bound
+    for x in literal_numbers(quote):
+        if re.fullmatch(r"[-+]?\d+",x) and int(x)!=value and implied_bound(manifest,f["name"],attr,int(x))==value:return True
+    return False
 def bounding_offset(quote,field,fields):
     """R7: (other field, offset) when the quote bounds `field` by another field with a constant:
     "k <= n-1" and "k < n" give (n, -1), "k < n-1" gives (n, -2); else None."""
@@ -64,6 +100,7 @@ MANUAL_REVIEWS=(
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
     "Manual semantic review: record rows, their count and column order.",
     "Manual semantic review: list and row counts with an offset.",
+    "Manual semantic review: element value sets and exact character counts.",
 )
 
 _SPACES=re.compile(r"[\s\u00a0\u2002-\u200b\u202f\u205f\u3000]+")
@@ -356,6 +393,13 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             literal=type(value) is int and str(value) in ones_counts(quote)
         elif attr=="separator" and found:
             literal=quote=='characters "'+value+'"' or quote=='separator "'+value+'"'
+        elif attr=="allowed" and found:
+            literal=allowed_stated(value,quote)
+        elif attr=="char_counts" and found:
+            literal=counts_stated(value,quote)
+        elif attr=="subsequence_of" and found:
+            # R7: only the word itself proves the relation; "a beautiful sequence exists" needs review.
+            literal=re.search(r"\bsubsequence\b",quote,re.I) is not None and re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote)) is not None
         elif fields[field].get("ones") is not None and found and attr in ("min","max","rows","cols"):
             # A 0/1 grid described by counts: "five lines, each line contains five integers";
             # "consists of 24 zeroes and a single number one" bounds its values to 0..1.
@@ -396,6 +440,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             literal=found and ((str(value) in literal_numbers(quote) or (attr in ("length","rows","cols") and str(value) in counted_numbers(quote))
                                 or (attr in ("min","max") and value in chain_numbers(quote)))
                                if type(value) is int else str(value) in quote or (attr=="alphabet" and alphabet_supported(value,quote)))
+            if not literal:literal=found and relation_implied(manifest,fields[field],attr,value,quote)
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
@@ -410,6 +455,7 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if any(f["kind"]=="edges" for f in manifest["fields"]):pending.append("Manual semantic review: graph edges, numbering and graph guarantees.")
         if columns:pending.append("Manual semantic review: record rows, their count and column order.")
         if any("length_offset" in f or "count_offset" in f for f in manifest["fields"]):pending.append("Manual semantic review: list and row counts with an offset.")
+        if any("allowed" in f or "char_counts" in f or "subsequence_of" in f for f in manifest["fields"]):pending.append("Manual semantic review: element value sets and exact character counts.")
         if any("declared_max" in f for f in manifest["fields"]) or "declared_max" in (manifest.get("repeat") or {}):
             pending.append("Manual semantic review: tests are generated below the declared size bounds (worker capacity).")
         if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in list(manifest["fields"])+columns):
@@ -480,14 +526,27 @@ def field_schema(version=1):
                                              min_from={"type":"string"}, max_from={"type":"string"}, max_from_factor={"type":"integer","minimum":1,"maximum":16})
                 # R6: "n-1 integers" is length_from n with length_offset -1.
                 if "length_from" in variant["properties"]:variant["properties"]["length_offset"]={"type":"integer","minimum":-3,"maximum":3}
+                # R7: an element value set (accepted when a draft declares it; see v4_value_sets).
+                variant["properties"]["allowed"]={"type":"object"}
+        # R7: exact character counts and subsequences of a word with an alphabet (accepted, not offered).
+        variants.append({"type":"object","properties":{"name":name,"kind":{"const":"word"},"min":number,"max":number,"alphabet":{"type":"string"},
+                                                       "length_from":{"type":"string"},"char_counts":{"type":"object"},"subsequence_of":{"type":"string"}},
+                         "required":["name","kind","min","max","alphabet"],"additionalProperties":False,
+                         "anyOf":[{"required":["char_counts"]},{"required":["subsequence_of"]}]})
         variants.append(records_schema())
     return {"oneOf":variants}
 
 def records_schema():
-    """R6: a block of count_from rows, each the same integer columns (min/max are derived)."""
+    """R6: a block of count_from rows, each the same integer columns (min/max are derived).
+    R7: optional column/block order and distinctness flags and row relations (v4_records)."""
     name={"type":"string","pattern":"^[a-z][a-z0-9_]{0,30}$"};number={"type":"integer"}
-    column={"type":"object","properties":{"name":name,"kind":{"const":"int"},"min":number,"max":number,"min_from":{"type":"string"},"max_from":{"type":"string"}},
+    flag={"type":"boolean"}
+    column={"type":"object","properties":{"name":name,"kind":{"const":"int"},"min":number,"max":number,"min_from":{"type":"string"},"max_from":{"type":"string"},
+                                          "sorted":flag,"descending":flag,"unique":flag},
             "required":["name","kind","min","max"],"additionalProperties":False}
+    relation={"type":"object","properties":{"left":{"type":"string"},"right":{"type":"string"},"op":{"enum":["le","lt","ge","gt","eq","ne"]},"offset":{"type":"integer"}},
+              "required":["left","right","op"],"additionalProperties":False}
     return {"type":"object","properties":{"name":name,"kind":{"const":"records"},"min":number,"max":number,"count_from":{"type":"string"},
-            "count_offset":{"type":"integer","minimum":-3,"maximum":3},"columns":{"type":"array","minItems":1,"maxItems":16,"items":column}},
+            "count_offset":{"type":"integer","minimum":-3,"maximum":3},"columns":{"type":"array","minItems":1,"maxItems":16,"items":column},
+            "sorted":flag,"descending":flag,"unique":flag,"relations":{"type":"array","minItems":1,"maxItems":16,"items":relation}},
             "required":["name","kind","count_from","columns"],"additionalProperties":False}

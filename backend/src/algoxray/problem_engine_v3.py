@@ -50,6 +50,9 @@ def core_field_schema():
     def variant(kind,required,optional=None):
         props={"name":name,"kind":{"const":kind},"min":number,"max":number,**required,**(optional or {})}
         return {"type":"object","properties":props,"required":["name","kind","min","max",*required],"additionalProperties":False}
+    # R7: "allowed", "char_counts" and "subsequence_of" are not offered to constrained decoding: with
+    # them the local model rewrote unrelated list lengths (length 1 with min_from n). The source rules
+    # derive them from the statement, and a draft that does declare them is accepted (field_schema(2)).
     flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label}
     digits={"type":"string","pattern":"^[1-9][0-9]{0,39}$"}
     variants=[variant("int",{}),
@@ -81,12 +84,14 @@ def schema(core=False):
     return obj({
         "rows":arr(arr(fields,16,1),16,1),
         "repeat":obj({"min":integer,"max":integer,"quote":text(600)}),
-        "relations":arr(obj({"left":text(31),"right":text(31),"op":{"enum":["le","lt","ge","gt","eq"]}}),16),
+        # R7: "ne" and an optional integer offset (left + offset op right: "k <= n-1" is n, k, ge, -1).
+        "relations":arr(obj({"left":text(31),"right":text(31),"op":{"enum":["le","lt","ge","gt","eq","ne"]},"offset":integer},["left","right","op"]),16),
         "output":obj({"policy":{"enum":["tokens","exact","unordered_tokens","float_tokens"]},
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
         "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
-                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset"]},"quote":text(600)}),48),
+                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset",
+                                                                    "allowed","char_counts","subsequence_of"]},"quote":text(600)}),48),
         # Guarantees between fields of one input body, in the closed data-only
         # expression language (v4_domain_expr). The compiler verifies them.
         "constraints":arr(obj({"predicate":{"type":"object"},"quote":text(600)}),16),
@@ -157,6 +162,16 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         # R6: a record block's min/max are the envelope of its columns.
         _records_envelope(f)
         # A closed set of words fixes its own length range.
+        # R7: single characters offered as "choices" of a word longer than one character are its
+        # alphabet ("a string of length n of '.', '#', 'G' and 'T'"), not a set of one-letter tokens.
+        if (f.get("kind")=="word" and type(f.get("choices")) is list and len(f["choices"])>=2 and type(f.get("max")) is int and f["max"]>1
+                and all(type(x) is str and len(x)==1 for x in f["choices"])
+                # Checker (suspected): only when a published sample has a token of two or more of these characters.
+                and any(len(tok)>=2 and set(tok)<=set(f["choices"]) for sample in (intake or {}).get("samples",[])
+                        for tok in str(sample.get("stdin","")).split())):
+            f["alphabet"]="".join(dict.fromkeys(f.pop("choices")))
+            canonical_notes.append("%s choices %s read as the alphabet of a word of length %s..%s"%(f["name"],f["alphabet"],f.get("min"),f["max"]))
+            ir={**ir,"evidence":[e for e in ir.get("evidence") or [] if not (type(e) is dict and e.get("field")==f["name"] and e.get("attribute")=="choices")]}
         if f.get("kind")=="word" and type(f.get("choices")) is list and f["choices"] and all(type(x) is str for x in f["choices"]):
             span=(min(map(len,f["choices"])),max(map(len,f["choices"])))
             if (f.get("min"),f.get("max"))!=span:
@@ -190,7 +205,7 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         for i,c in enumerate(items):
             # The compiler proves syntax, domains and constructibility; it
             # cannot prove that the predicate means what the sentence says.
-            if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
+            if type(c["quote"]) is not str or not c["quote"].strip() or not constraint_quote_found(c["quote"],statement):
                 pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
             canonical_notes.append("constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
     # Derive explicit graph guarantees before validating the model's shape.
@@ -212,6 +227,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # about the same field (numeric chain, word length bound, "distinct").
     from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
     had={f["name"]:set(f) for f in manifest["fields"]}
+    # R7: optional guarantees that no source sentence states are removed first (copied examples).
+    from .v4_auto_cite import prune_unstated
+    canonical_notes.extend(prune_unstated(statement,manifest))
     canonical_notes.extend(correct_from_source(statement,manifest))
     # R5: a citation of an attribute the source correction removed (a grid's fixed rows
     # replaced by rows_from) cites nothing any more; only those are dropped.
@@ -260,6 +278,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         if repaired is not None:
             manifest,evidence,note=repaired
             canonical_notes.append(note)
+            # R7: a record block made by the repair takes the order its source sentence states.
+            from .v4_auto_cite import stated_record_orders
+            canonical_notes.extend(stated_record_orders(statement,manifest))
             added,note=cite_dependent_lengths(statement,manifest,evidence)
             if added:
                 evidence=evidence+added;canonical_notes.append(note)
@@ -290,6 +311,24 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
                     try:review=review_draft(statement,manifest,evidence,pending)
                     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
     if issues:raise CompileError("sample_mismatch","; ".join(issues+layout_hints(manifest,intake,issues)))
+    # R7: a comparison over a combination of integer scalars ("n + m != 0", "n/k <= 10^5")
+    # is read into the exact constraint it writes, quoted by that comparison; on the final
+    # structure only, and only when the manifest stays valid and every sample satisfies it.
+    from .v4_auto_cite import stated_expressions
+    try:written=stated_expressions(statement,manifest,[c.get("predicate") for c in ir.get("constraints") or [] if type(c) is dict],
+                                   [c.get("quote") for c in ir.get("constraints") or [] if type(c) is dict])
+    except (ValueError,TypeError,KeyError):written=[]
+    if written and len(manifest.get("constraints") or [])+len(written)<=16:
+        trial={**manifest,"constraints":list(manifest.get("constraints") or [])+[deepcopy(c["predicate"]) for c in written]}
+        try:
+            validate_manifest(trial)
+            if sample_issues(trial,intake):raise ValueError("a published sample violates the comparison as read")
+            # Checker 5: a guarantee generation cannot satisfy is dropped (the clause keeps blocking).
+            for index,level in enumerate(LEVELS[1:]):validate_case(trial,construct(trial,0xA103+index,level))
+        except (ValueError,TypeError,KeyError,OverflowError):pass
+        else:
+            manifest=trial;ir={**ir,"constraints":list(ir.get("constraints") or [])+written}
+            canonical_notes.extend("constraint read from the source comparison: %s"%c["quote"] for c in written)
     checks=[]
     for index,level in enumerate(LEVELS[1:]):
         try:
@@ -336,6 +375,13 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
                         "canonicalization":canonical_notes,"clause_coverage":public(coverage),"model_notes":model_notes}}
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
+
+def constraint_quote_found(quote,statement):
+    """R7: a constraint quotation is in the source, up to typography (TeX dollars, \\le, \\frac{n}{k} as n/k)."""
+    if quote in statement:return True
+    from .v4_clause_coverage import norm,normalized_source
+    q=norm(quote).strip()
+    return len(q)>=3 and re.search(r"(?<![0-9A-Za-z])"+re.escape(q)+r"(?![0-9A-Za-z])",normalized_source(statement).replace("\n"," ")) is not None
 
 def _records_envelope(f):
     cols=f.get("columns") if f.get("kind")=="records" else None
@@ -500,12 +546,21 @@ def _as_records(m,ev,line,count,offset,statement):
         if any(n in by_name and n!=lst["name"] for n in names):raise ValueError("Column name taken")
         columns=[{"name":n,"kind":"int","min":lst["min"],"max":lst["max"],**{a:lst[a] for a in ("min_from","max_from") if a in lst}} for n in names]
         copied={lst["name"]:names}
+    elif (2<=len(row)<=16 and all(f["kind"]=="ints" and f.get("length_from")==count and f.get("length_offset",0)==offset
+                                  and not set(f)-{"name","kind","min","max","length_from","length_offset","min_from","max_from"} for f in row)):
+        # R7: k lists of the same length q written side by side ("l" and "r" of q queries)
+        # are the k columns of q rows when every sample has q such lines.
+        columns=[{"name":f["name"],"kind":"int","min":f["min"],"max":f["max"],**{a:f[a] for a in ("min_from","max_from") if a in f}} for f in row];copied={}
     else:raise ValueError("Not a line of integer columns")
-    gone=set(line);kept=[]
+    gone=set(line);kept=[];row_relations=[]
     for r in m.get("relations",[]):
         if not {r.get("left"),r.get("right")}&gone:kept.append(r);continue
+        names=[x["name"] for x in columns]
+        if copied=={} and r.get("left") in names and r.get("right") in names:
+            # R7: a relation between two columns of the line holds in every row (a row relation).
+            row_relations.append(dict(r));continue
         col=next((x for x in columns if x["name"]==r.get("right")),None);left=by_name.get(r.get("left"))
-        if col is None or left is None or left["kind"]!="int" or order.index(left["name"])>=at or r.get("op") not in ("ge","le"):
+        if col is None or left is None or left["kind"]!="int" or order.index(left["name"])>=at or r.get("op") not in ("ge","le") or r.get("offset"):
             raise ValueError("A relation about the line cannot be stated by a record block")
         key="max_from" if r["op"]=="ge" else "min_from"
         if col.get(key,left["name"])!=left["name"]:raise ValueError("Conflicting column bounds")
@@ -518,6 +573,14 @@ def _as_records(m,ev,line,count,offset,statement):
     name=next(x for x in ("rows","records",line[0]+"_rows",line[0]+"_records") if x not in taken)
     rec={"name":name,"kind":"records","min":min(x["min"] for x in columns),"max":max(x["max"] for x in columns),"count_from":count,"columns":columns}
     if offset:rec["count_offset"]=offset
+    if row_relations:rec["relations"]=row_relations
+    if row_relations:
+        # R7: row relations the proof cannot admit (an empty block possible, n = 1 with q = 0)
+        # are not carried: the clause stays unmapped and blocks, as before R7.
+        from .v4_domain_proof import generation_bounds
+        trial=[rec if x["name"] in gone and x["name"]==line[0] else x for x in fields if x["name"] not in gone or x["name"]==line[0]]
+        try:generation_bounds([x for x in trial if x["kind"]!="edges"],kept)
+        except (ValueError,KeyError,TypeError):rec.pop("relations")
     out=[];placed=False
     for x in fields:
         if x["name"] in gone:
@@ -1526,8 +1589,11 @@ Field kinds:
   records = a block of lines with the same integer columns, on its own line group, one row per line ("each of the next m lines holds x_j and y_j"):
     {count_from = earlier int giving the number of lines, optional count_offset for "n-1 lines", columns = [{name, kind "int", min, max, optional min_from/max_from = earlier int}, ...]}.
     Cite each column's min/max by the column's own name. A list whose length is an earlier int plus a constant ("m-1 values c_2, ..., c_m") is ints with length_from m and length_offset -1.
+    Only when stated: sorted/descending/unique on a column (its values over the rows) or on the block (whole rows in order),
+    and block relations [{left, right, op}] between two columns of one row ("l_i <= r_i" is l le r).
 min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
 Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
+  A constant goes into offset (left + offset op right): "k <= n-1" is {left:"n",right:"k",op:"ge",offset:-1}. Distinct integers on one line: op "ne" for every pair.
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.
 constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
 as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
@@ -1540,6 +1606,7 @@ predicate grammar (JSON, nothing else is accepted):
     | {"prefix_min"|"prefix_max":{"of":"a"}} (smallest/largest running sum of list a over its nonempty prefixes)
     | {"prefix_min"|"prefix_max"|"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}} (running balance of word s; unlisted characters add 0)
   predicate: {"le"|"lt"|"ge"|"gt"|"eq"|"ne":[e,e]} | {"all"|"any":[p,...]} | {"not":p}
+    a comparison operand may also be the exact quotient {"ratio":[e,e]} ("n/k <= 10^5": {"le":[{"ratio":[{"ref":"n"},{"ref":"k"}]},100000]})
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
   example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
