@@ -25,7 +25,7 @@ import re
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
                                  WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm,
-                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY)
+                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY, REPEAT_NEG, _NOT_GUARANTEED)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
 _ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
@@ -822,7 +822,10 @@ def correct(statement, manifest):
                     left, right, name, offset = right, left, _OP_FLIP[name], -offset
                 rel = manifest.get("relations") or []
                 wanted = {"left": left, "op": name, "right": right, **({"offset": offset} if offset else {})}
-                if any(r == wanted for r in rel):
+                # One canonical form (with offset) is written; a relation of the draft with the same
+                # exact normal form ("n gt k" for "k <= n-1") is the same relation and stays.
+                from .v4_clause_coverage import relation_form
+                if any(type(r) is dict and relation_form(r) == relation_form(wanted) for r in rel):
                     continue
                 # R7: a model relation between the same two fields that the source contradicts
                 # (k <= n where the source says k <= n-1) is replaced by the source's own.
@@ -853,7 +856,9 @@ def correct(statement, manifest):
         # R7: "No two prizes are located at the same position" says the same as "distinct",
         # never "no two adjacent ..." (938B).
         two = no_two(norm(s["text"])) if s["inside"] else None
-        distinct = s["inside"] and stated(_UNIQUE, norm(s["text"])) is not None
+        # "the values are never repeated" states distinct values too (not under "not guaranteed").
+        distinct = s["inside"] and (stated(_UNIQUE, norm(s["text"])) is not None or
+                                    (REPEAT_NEG.search(norm(s["text"])) is not None and not _NOT_GUARANTEED.search(norm(s["text"]))))
         if not s["inside"] or not (distinct or two):
             continue
         # Checker R1: "no two X are equal" sets unique only on an integer list, never for text
@@ -962,16 +967,18 @@ def _parse_atom(tokens):
     return None, tokens
 
 
-def stated_expressions(statement, manifest, declared=()):
+def stated_expressions(statement, manifest, declared=(), quotes=()):
     """R7: "n + m != 0", "n/k <= 10^5", "k1 + k2 <= 10^3": a comparison in an Input sentence
     whose one side combines integer scalars of one body becomes the exact constraint it
     writes, quoted by that comparison. Totals over test cases and anything the small
-    grammar cannot read exactly are left alone. Returns [{"predicate", "quote"}]."""
+    grammar cannot read exactly are left alone, and so is a comparison that a constraint of
+    the draft already quotes (coverage then judges that constraint). Returns [{"predicate", "quote"}]."""
     from .v4_clause_coverage import _expression_bound, _ACROSS_CASES
     from .v4_domain_constraints import field_env
     from .v4_domain_expr import compile_pred, ExprError
     scalars = {f["name"] for f in manifest["fields"] if f.get("kind") == "int"}
     found, seen = [], {json.dumps(p, sort_keys=True) for p in declared}
+    quoted = [norm(q) for q in quotes if type(q) is str and q.strip()]
     for s in source_sentences(statement):
         if not s["inside"] or _AGGREGATE.search(s["text"]) or _ACROSS_CASES.search(s["text"]):
             continue
@@ -987,6 +994,8 @@ def stated_expressions(statement, manifest, declared=()):
                     continue  # "k <= n - 1" between two fields is a relation with an offset
                 left, right = _expression(a, scalars), _expression(b, scalars)
                 if left is None or right is None or (type(left) is dict and "ratio" in left and type(right) is dict and "ratio" in right):
+                    continue
+                if any("%s %s %s" % (a, op, b) in q or (a in q and b in q and op in q) for q in quoted):
                     continue
                 predicate = {_EXPR_OPS[op]: [left, right]}
                 key = json.dumps(predicate, sort_keys=True)

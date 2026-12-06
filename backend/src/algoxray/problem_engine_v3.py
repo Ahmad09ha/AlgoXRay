@@ -315,7 +315,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # is read into the exact constraint it writes, quoted by that comparison; on the final
     # structure only, and only when the manifest stays valid and every sample satisfies it.
     from .v4_auto_cite import stated_expressions
-    try:written=stated_expressions(statement,manifest,[c.get("predicate") for c in ir.get("constraints") or [] if type(c) is dict])
+    try:written=stated_expressions(statement,manifest,[c.get("predicate") for c in ir.get("constraints") or [] if type(c) is dict],
+                                   [c.get("quote") for c in ir.get("constraints") or [] if type(c) is dict])
     except (ValueError,TypeError,KeyError):written=[]
     if written and len(manifest.get("constraints") or [])+len(written)<=16:
         trial={**manifest,"constraints":list(manifest.get("constraints") or [])+[deepcopy(c["predicate"]) for c in written]}

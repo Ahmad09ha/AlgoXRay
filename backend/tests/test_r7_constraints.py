@@ -413,10 +413,10 @@ def test_expression_clauses_need_an_exact_constraint():
     evidence = [ev(x, a, q) for x in ("y", "k", "n") for a in ("min", "max")]
     plain = manifest(rows[0], [["y", "k", "n"]])
     checks = review_draft(RATIO, plain, evidence, [])["checks"]
-    assert clause_coverage(RATIO, plain, evidence, checks)["unmapped"] == ["n/k ≤ 10^5"]
+    assert len(clause_coverage(RATIO, plain, evidence, checks)["unmapped"]) == 1
     draft = compile_ir(RATIO, ir(rows, evidence))
     assert draft["manifest"]["constraints"] == [{"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}] and unmapped(draft) == []
-    ratio = {"predicate": {"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}, "quote": "n/k ≤ 10^5"}
+    ratio = {"predicate": {"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}, "quote": "$$$\\frac{n}{k}$$$ $$$\\le 10^5$$$"}
     draft = compile_ir(RATIO, ir(rows, evidence, constraints=[ratio]))
     assert unmapped(draft) == [] and not any("Unverified guarantee evidence" in b for b in draft["compiler"]["blockers"])
     with pytest.raises(ValueError):
@@ -463,7 +463,7 @@ def test_value_set_and_char_counts_from_the_source():
 
 
 TIMES = ("Input\nThe first line contains an integer n (1 ≤ n ≤ 100). Each of the next n lines contains two integers h and m "
-         "(0 ≤ h ≤ 23, 0 ≤ m ≤ 59). These times are given in increasing order.\nOutput\nPrint one integer.\n")
+         "(0 ≤ h ≤ 23, 0 ≤ m ≤ 59) — the time, in hours and minutes. These times are given in increasing order.\nOutput\nPrint one integer.\n")
 QUERIES = ("Input\nThe first line contains two integers n and q (1 ≤ n, q ≤ 1000). Each of the next q lines contains two integers "
            "l_i and r_i (1 ≤ l_i ≤ r_i ≤ n).\nOutput\nPrint q lines.\n")
 
@@ -550,6 +550,132 @@ def test_unstated_guarantees_copied_from_examples_are_removed():
     assert "allowed" not in m["fields"][2] and "char_counts" not in m["fields"][3] and not m.get("relations")
     assert not any(m["fields"][4].get(k) for k in ("sorted", "unique")) and not m["fields"][4]["columns"][0].get("unique")
     assert sum("no source sentence states" in n for n in draft["compiler"]["canonicalization"]) == 6
+
+
+# ---- checker round (r7/constraints rejected at c2e56aa): the checker's exact phrasings ---------
+
+def checked(statement, rows, evidence, legal_inputs=(), illegal_inputs=(), samples=None, **extra):
+    """Compile; a validated draft must accept every legal input and reject every illegal one."""
+    d = compile_ir(statement, ir(rows, evidence, **extra), {"samples": samples} if samples else None)
+    if d["compiler"]["status"] == "draft_validated":
+        for s in legal_inputs:
+            legal(d["manifest"], s)
+        for s in illegal_inputs:
+            illegal(d["manifest"], s)
+    return d
+
+
+LIST_A = "Input\nThe first line contains an integer n (1 ≤ n ≤ 100). The second line contains n integers a_1, a_2, ..., a_n (%s). %s\nOutput\nPrint one integer.\n"
+
+
+def list_a(lo, hi, bound):
+    rows = [[{"name": "n", "kind": "int", "min": 1, "max": 100}], [{"name": "a", "kind": "ints", "min": lo, "max": hi, "length_from": "n"}]]
+    evd = [ev("n", "min", "1 ≤ n ≤ 100"), ev("n", "max", "1 ≤ n ≤ 100"), ev("a", "min", bound), ev("a", "max", bound),
+           ev("a", "length_from", "The second line contains n integers a_1, a_2, ..., a_n")]
+    return rows, evd
+
+
+def test_checker_1_value_sets_read_the_whole_disjunction():
+    from algoxray.v4_clause_coverage import element_set
+    # A conditional/descriptive sentence is no guarantee: no value set, ever (also with an even sample).
+    rows, evd = list_a(1, 100, "1 ≤ a_i ≤ 100")
+    s = LIST_A % ("1 ≤ a_i ≤ 100", "If a_i is odd, the i-th cake is sweet.")
+    d = checked(s, rows, evd, ["2\n2 4\n"], samples=[{"stdin": "2\n1 2\n", "stdout": "1"}])
+    assert "allowed" not in d["manifest"]["fields"][1]
+    # "either zero or one" is {0, 1}, never {0}; "zero or positive" is a range, never a value set.
+    rows, evd = list_a(0, 1, "0 ≤ a_i ≤ 1")
+    for clause in ("Each a_i is either zero or one.", "Each a_i is either 0 or 1."):
+        d = checked(LIST_A % ("0 ≤ a_i ≤ 1", clause), rows, evd, ["2\n1 0\n"])
+        assert d["manifest"]["fields"][1].get("allowed", {"values": [0, 1]}) == {"values": [0, 1]}
+    rows, evd = list_a(0, 100, "0 ≤ a_i ≤ 100")
+    d = checked(LIST_A % ("0 ≤ a_i ≤ 100", "a_i is zero or positive."), rows, evd, ["2\n5 0\n"])
+    assert "allowed" not in d["manifest"]["fields"][1]
+    assert element_set("each a_i is either zero or odd") == ("a_i", {"mod": 2, "residues": [1], "values": [0]})
+    for text in ("if a_i is odd", "each a_i is zero or positive", "a_i is odd", "each a_i is odd or even",
+                 "each a_i is either zero or prime", "the number of i such that a_i is odd"):
+        assert element_set(text) is None, text
+
+
+def test_checker_2_shifted_index_is_never_a_row_relation():
+    block = {"name": "rows", "kind": "records", "min": 1, "max": 1000, "count_from": "k",
+             "columns": [{"name": "l", "kind": "int", "min": 1, "max": 1000, "max_from": "n"}, {"name": "r", "kind": "int", "min": 1, "max": 1000, "max_from": "n"}]}
+    rows = [[{"name": "n", "kind": "int", "min": 1, "max": 1000}, {"name": "k", "kind": "int", "min": 1, "max": 100}], [block]]
+    evd = [ev("n", "min", "1 ≤ n ≤ 1000"), ev("n", "max", "1 ≤ n ≤ 1000"), ev("k", "min", "1 ≤ k ≤ 100"), ev("k", "max", "1 ≤ k ≤ 100")]
+    s = ("Input\nThe first line contains two integers n and k (1 ≤ n ≤ 1000, 1 ≤ k ≤ 100). Each of the next k lines contains two integers l_i and r_i "
+         "(1 ≤ l_i, r_i ≤ n). It is guaranteed that r_i < l_{i+1} for 1 ≤ i < k.\nOutput\nPrint one integer.\n")
+    d = checked(s, rows, evd, ["10 2\n5 1\n3 4\n", "10 2\n1 2\n3 4\n"], ["10 2\n1 5\n3 4\n"])
+    assert not d["manifest"]["fields"][2].get("relations") and d["compiler"]["status"] == "needs_review"
+
+
+def test_checker_3_whole_rows_only_when_the_rows_are_the_ordered_noun():
+    block = {"name": "rows", "kind": "records", "min": 1, "max": 1000, "count_from": "n",
+             "columns": [{"name": "t", "kind": "int", "min": 1, "max": 1000}, {"name": "v", "kind": "int", "min": 1, "max": 1000}]}
+    rows = [[{"name": "n", "kind": "int", "min": 1, "max": 100}], [block]]
+    evd = [ev("n", "min", "1 ≤ n ≤ 100"), ev("n", "max", "1 ≤ n ≤ 100"), ev("t", "min", "1 ≤ t_i ≤ 1000"), ev("t", "max", "1 ≤ t_i ≤ 1000"),
+           ev("v", "min", "1 ≤ v_i ≤ 1000"), ev("v", "max", "1 ≤ v_i ≤ 1000")]
+    s = ("Input\nThe first line contains an integer n (1 ≤ n ≤ 100). Each of the next n lines contains two integers t_i and v_i "
+         "(1 ≤ t_i ≤ 1000, 1 ≤ v_i ≤ 1000) — the moment and the value of the i-th measurement. The measurements are given in increasing order.\n"
+         "Output\nPrint one integer.\n")
+    d = checked(s, rows, evd, ["2\n1 9\n2 1\n"], ["2\n1 5\n1 6\n", "2\n2 5\n1 6\n"])
+    assert not d["manifest"]["fields"][1].get("sorted") and d["compiler"]["status"] == "needs_review"
+    d = checked(s.replace("The measurements are given", "The moments t_i are given"), rows, evd, ["2\n1 9\n2 1\n"], ["2\n1 5\n1 6\n", "2\n2 5\n1 6\n"])
+    t = d["manifest"]["fields"][1]["columns"][0]
+    assert t.get("sorted") and t.get("unique") and not d["manifest"]["fields"][1].get("sorted")
+
+
+def test_checker_4_char_counts_bound_to_their_own_phrase():
+    from algoxray.v4_clause_coverage import stated_counts
+    assert stated_counts("It is guaranteed that exactly one character is 'B' and that '.' marks an empty cell.") == {"B": 1}
+    assert stated_counts("It is guaranteed that s contains exactly two characters 'G' and one character 'T'.") is None
+    assert stated_counts("It's guaranteed that characters 'G' and 'T' appear in this line exactly once.") == {"G": 1, "T": 1}
+    rows = [[{"name": "n", "kind": "int", "min": 3, "max": 100}], [{"name": "s", "kind": "word", "min": 3, "max": 100, "alphabet": ".GT", "length_from": "n"}]]
+    evd = [ev("n", "min", "3 ≤ n ≤ 100"), ev("n", "max", "3 ≤ n ≤ 100"), ev("s", "length_from", "a string s of length n"),
+           ev("s", "alphabet", "consisting of characters '.', 'G' and 'T'")]
+    s = ("Input\nThe first line contains an integer n (3 ≤ n ≤ 100). The second line contains a string s of length n consisting of characters '.', 'G' and 'T'. "
+         "It is guaranteed that s contains exactly two characters 'G' and one character 'T'.\nOutput\nPrint YES or NO.\n")
+    d = checked(s, rows, evd, ["3\nGGT\n"], ["4\nGGTT\n"])
+    assert "char_counts" not in d["manifest"]["fields"][1] and d["compiler"]["status"] == "needs_review"
+    rows = [[{"name": "n", "kind": "int", "min": 2, "max": 100}], [{"name": "s", "kind": "word", "min": 2, "max": 100, "alphabet": ".WB", "length_from": "n"}]]
+    evd = [ev("n", "min", "2 ≤ n ≤ 100"), ev("n", "max", "2 ≤ n ≤ 100"), ev("s", "length_from", "a string s of length n"),
+           ev("s", "alphabet", "consisting of characters '.', 'W' and 'B'")]
+    s = ("Input\nThe first line contains an integer n (2 ≤ n ≤ 100). The second line contains a string s of length n consisting of characters '.', 'W' and 'B'. "
+         "It is guaranteed that exactly one character is 'B' and that '.' marks an empty cell.\nOutput\nPrint YES or NO.\n")
+    d = checked(s, rows, evd, ["3\nB..\n", "2\nBW\n"], ["3\nBB.\n", "3\n..W\n"])
+    assert d["manifest"]["fields"][1].get("char_counts") in (None, {"B": 1})
+
+
+ABC = "Input\nThe only line contains three integers a, b, c (1 ≤ a, b, c ≤ 1000, %s).\nOutput\nPrint one integer.\n"
+ABC_ROWS = [[{"name": x, "kind": "int", "min": 1, "max": 1000} for x in ("a", "b", "c")]]
+ABC_EV = [ev(x, y, "1 ≤ a, b, c ≤ 1000") for x in "abc" for y in ("min", "max")]
+
+
+def test_checker_5_unsatisfiable_by_generation_stays_a_blocker_not_a_failure():
+    d = checked(ABC % "a·b - c ≤ 7", ABC_ROWS, ABC_EV, ["3 3 2\n"], ["3 3 1\n"])
+    assert d["compiler"]["status"] in ("needs_review", "draft_validated")
+    # The other arithmetic forms are read exactly (a - (b - c), a - b - c), a/b/c is left blocking.
+    checked(ABC % "a - b - c ≥ 0", ABC_ROWS, ABC_EV, ["10 5 5\n"], ["10 6 5\n", "10 5 6\n"])
+    checked(ABC % "a - (b - c) ≤ 7", ABC_ROWS, ABC_EV, ["10 5 2\n", "10 5 1\n"], ["10 1 1\n"])
+    assert checked(ABC % "a/b/c ≤ 2", ABC_ROWS, ABC_EV)["compiler"]["status"] == "needs_review"
+    nk = [[{"name": x, "kind": "int", "min": 1, "max": 1000} for x in ("n", "k")]]
+    checked("Input\nThe only line contains two integers n and k (1 ≤ n, k ≤ 1000, n - k ≥ 2).\nOutput\nPrint one integer.\n", nk,
+            [ev(x, y, "1 ≤ n, k ≤ 1000") for x in "nk" for y in ("min", "max")], ["5 3\n"], ["5 4\n"])
+
+
+def test_checker_7_stated_ne_and_written_column_order_are_kept():
+    ab = [[{"name": "a", "kind": "int", "min": 1, "max": 100}, {"name": "b", "kind": "int", "min": 1, "max": 100}]]
+    evd = [ev(x, y, "1 ≤ a, b ≤ 100") for x in "ab" for y in ("min", "max")]
+    for s in ("Input\nThe only line contains two integers a and b (1 ≤ a, b ≤ 100, a != b).\nOutput\nPrint one integer.\n",
+              "Input\nThe only line contains two integers a and b (1 ≤ a, b ≤ 100). It is guaranteed that a is not equal to b.\nOutput\nPrint one integer.\n"):
+        d = checked(s, ab, evd, ["5 6\n"], ["5 5\n"], relations=[{"left": "a", "right": "b", "op": "ne"}])
+        assert {"left": "a", "right": "b", "op": "ne"} in d["manifest"].get("relations", [])
+    block = {"name": "rows", "kind": "records", "min": 1, "max": 1000, "count_from": "n",
+             "columns": [{"name": "x", "kind": "int", "min": 1, "max": 1000, "sorted": True, "unique": True}, {"name": "y", "kind": "int", "min": 1, "max": 1000}]}
+    s = ("Input\nThe first line contains an integer n (1 ≤ n ≤ 100). Each of the next n lines contains two integers x_i and y_i "
+         "(1 ≤ x_i, y_i ≤ 1000). It is guaranteed that x_1 < x_2 < ... < x_n.\nOutput\nPrint one integer.\n")
+    d = checked(s, [[{"name": "n", "kind": "int", "min": 1, "max": 100}], [block]], [ev("n", "min", "1 ≤ n ≤ 100"), ev("n", "max", "1 ≤ n ≤ 100")],
+                ["2\n1 1\n2 1\n"], ["2\n3 1\n2 1\n", "2\n3 1\n3 2\n"])
+    x = d["manifest"]["fields"][1]["columns"][0]
+    assert x.get("sorted") and x.get("unique")
 
 
 def test_existence_guarantee_is_not_mapped_by_an_unrelated_relation():

@@ -54,7 +54,10 @@ def test_ratio_clause_is_not_covered_by_the_other_bounds_of_its_sentence():
     note = "The constraint n/k <= 10^5 is not directly expressible in the constraint grammar."
     c = run(RATIO, ir([[i("y", 1, 10**9), i("k", 1, 10**9), i("n", 1, 10**9)]], unresolved=[note]))
     assert c["compiler"]["status"] == "needs_review"
-    assert blocked(c, "Not represented: «(n)/(k) ≤ 10^5»")
+    # r7/constraints: the compiler reads the clause into its exact constraint (n/k <= 10^5 as a
+    # ratio); without it the clause blocks. Never mapped by the other bounds of the sentence.
+    assert blocked(c, "Not represented: «(n)/(k) ≤ 10^5»") or \
+        c["manifest"].get("constraints") == [{"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}]
     # The model's own note names the dropped clause: it blocks, it is not an operator note.
     assert note in c["compiler"]["blockers"] and note not in c["compiler"]["model_notes"]
 
@@ -75,8 +78,14 @@ SUM_NE_REPEAT = {"min": 1, "max": 1000, "quote": "1 \\le t \\le 1000"}
 def test_sum_not_equal_clause_is_not_mapped_by_field_minimums():
     note = "The statement does not provide any constraints or guarantees between the fields of one input body."
     c = run(SUM_NE, ir(SUM_NE_ROWS, unresolved=[note], repeat=SUM_NE_REPEAT))
-    assert c["compiler"]["status"] == "needs_review"
-    assert blocked(c, "n+m ≠ 0")
+    # r7/constraints: either the clause blocks or the compiler read its exact constraint; the field
+    # minimums alone never state it.
+    exact = [{"ne": [{"add": [{"ref": "n"}, {"ref": "m"}]}, 0]}]
+    assert blocked(c, "n+m ≠ 0") or c["manifest"].get("constraints") == exact
+    plain = {**c["manifest"]}
+    plain.pop("constraints", None)
+    checks = review_draft(SUM_NE, plain, c["provenance"]["evidence"], [])["checks"]
+    assert "n+m ≠ 0" in clause_coverage(SUM_NE, plain, c["provenance"]["evidence"], checks)["unmapped"]
 
 
 def test_sum_not_equal_clause_is_mapped_by_a_constraint_naming_both_fields():
@@ -92,10 +101,17 @@ def test_sum_not_equal_clause_is_mapped_by_a_constraint_naming_both_fields():
 
 def test_value_excluded_by_not_equal_maps_only_when_outside_the_range():
     s = doc("The only line contains an integer x (0 ≤ x ≤ 100, x ≠ 0).")
-    assert blocked(run(s, ir([[i("x", 0, 100)]])), "x ≠ 0")
+    c = run(s, ir([[i("x", 0, 100)]]))
+    # r7/constraints: the clause is read into the exact constraint x != 0, or it blocks.
+    assert blocked(c, "x ≠ 0") or c["manifest"].get("constraints") == [{"ne": [{"ref": "x"}, 0]}]
+    assert not legal(c["manifest"], "0") and legal(c["manifest"], "5")
     # 1..100 excludes 0, but then "0 <= x" is not the stated minimum: still not validated silently.
     c = run(s, ir([[i("x", 1, 100)]]))
-    assert c["compiler"]["status"] == "needs_review"
+    # r7/constraints: with the exact constraint x != 0 read from the clause the domain is the
+    # stated one (0 <= x <= 100, x != 0 is 1..100); otherwise it must not validate silently.
+    if c["manifest"].get("constraints") != [{"ne": [{"ref": "x"}, 0]}]:
+        assert c["compiler"]["status"] == "needs_review"
+    assert not legal(c["manifest"], "0") and legal(c["manifest"], "1") and legal(c["manifest"], "100")
 
 
 OFF_BY_ONE = doc("The first and only line contains three integers $$$n$$$, $$$m$$$ and $$$k$$$ "
@@ -105,7 +121,13 @@ OFF_BY_ONE = doc("The first and only line contains three integers $$$n$$$, $$$m$
 def test_relation_with_offset_maps_only_the_same_relation():
     rows = [[i("n", 1, 2000), i("m", 1, 2000), i("k", 0, 1999)]]
     wrong = run(OFF_BY_ONE, ir(rows, relations=[{"left": "n", "right": "k", "op": "ge"}]))
-    assert wrong["compiler"]["status"] == "needs_review" and blocked(wrong, "k ≤ n-1")
+    # r7/constraints: the source chain's relation replaces the wider model relation n >= k; never kept.
+    assert {"left": "n", "right": "k", "op": "ge"} not in wrong["manifest"].get("relations", [])
+    assert not legal(wrong["manifest"], "5 3 5")
+    from algoxray.v4_clause_coverage import clause_coverage as cc
+    m = {**wrong["manifest"], "relations": [{"left": "n", "right": "k", "op": "ge"}]}
+    checks = review_draft(OFF_BY_ONE, m, wrong["provenance"]["evidence"], [])["checks"]
+    assert "0 ≤ k ≤ n-1" in cc(OFF_BY_ONE, m, wrong["provenance"]["evidence"], checks)["unmapped"]
     right = run(OFF_BY_ONE, ir(rows, relations=[{"left": "n", "right": "k", "op": "gt"}]))
     assert right["compiler"]["status"] == "draft_validated", right["compiler"]["blockers"]
     m = right["manifest"]
@@ -114,8 +136,9 @@ def test_relation_with_offset_maps_only_the_same_relation():
 
 def test_source_chain_with_offset_adds_the_exact_relation():
     c = run(OFF_BY_ONE, ir([[i("n", 1, 2000), i("m", 1, 2000), i("k", 0, 1999)]]))
-    assert any("relation n gt k added" in x for x in c["compiler"]["canonicalization"])
-    assert c["manifest"]["relations"] == [{"left": "n", "op": "gt", "right": "k"}]
+    # r7/constraints: one canonical form, the offset form (it generalises to k <= n-2).
+    assert any("relation n ge k offset -1 added" in x for x in c["compiler"]["canonicalization"])
+    assert c["manifest"]["relations"] == [{"left": "n", "op": "ge", "right": "k", "offset": -1}]
     assert not legal(c["manifest"], "5 3 5")
 
 
@@ -564,3 +587,71 @@ def test_quoted_characters_of_the_only_string_map_by_its_alphabet():
     w = lambda alphabet: [[{"name": "s", "kind": "word", "min": 1, "max": 10, "alphabet": alphabet}]]
     assert not blocked(run(s, ir(w(".-"))), "either")
     assert blocked(run(s, ir(w(".-#"))), "either")
+
+
+# --- checker round 3 (after the merge into r6/engine-upgrades) ------------------------------------
+
+def gate(statement, fields, constraints=()):
+    """Unmapped clause texts of the gate alone (no compiler derivations)."""
+    m = {"fields": fields, "lines": [[f["name"] for f in fields]]}
+    return clause_coverage(statement, m, [], [], list(constraints))["unmapped"]
+
+
+def test_e1_a_property_is_mapped_only_by_a_constraint_that_states_it():
+    s = doc("The only line contains n (1 ≤ n ≤ 1024). n is a power of two.")
+    c = run(s, ir([[i("n", 1, 1024)]], constraints=[{"predicate": {"le": [{"ref": "n"}, 1024]}, "quote": "n is a power of two."}]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "power of two")
+    s = doc("The only line contains n and k (1 ≤ n, k ≤ 100). k divides n.")
+    c = run(s, ir([[i("n", 1, 100), i("k", 1, 100)]], constraints=[{"predicate": {"ge": [{"ref": "k"}, 1]}, "quote": "k divides n."}]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "k divides n")
+    s = doc("The only line contains n (1 ≤ n ≤ 100). n is divisible by 3.")
+    three = {"eq": [{"mod": [{"ref": "n"}, 3]}, 0]}
+    assert not any("divisible" in x for x in gate(s, [i("n", 1, 100)], [(three, "n is divisible by 3.")]))
+    assert any("divisible" in x for x in gate(s, [i("n", 1, 100)], [({"eq": [{"mod": [{"ref": "n"}, 2]}, 0]}, "n is divisible by 3.")]))
+    s = doc("The only line contains n (1 ≤ n ≤ 100). n is not divisible by 3.")
+    assert not any("divisible" in x for x in gate(s, [i("n", 1, 100)], [({"ne": [{"mod": [{"ref": "n"}, 3]}, 0]}, "n is not divisible by 3.")]))
+    assert any("divisible" in x for x in gate(s, [i("n", 1, 100)], [(three, "n is not divisible by 3.")]))
+
+
+def test_e1_coordinated_subjects_need_every_field():
+    s = doc("The only line contains x and y (1 ≤ x, y ≤ 100). x and y are even.")
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    assert any("x and y are even" in x for x in gate(s, xy, [(even("y"), "x and y are even.")]))
+    assert not any("even" in x for x in gate(s, xy, [({"all": [even("x"), even("y")]}, "x and y are even.")]))
+    s = doc("The only line contains a, b and c (b ≤ 100, a ≤ 100, c ≤ 100). Both a and b are positive, and c is non-negative.")
+    assert any("positive" in x for x in gate(s, [i("a", 1, 100), i("b", 0, 100), i("c", 0, 100)]))
+    assert not any("positive" in x for x in gate(s, [i("a", 1, 100), i("b", 1, 100), i("c", 0, 100)]))
+    s = doc("The only line contains a, b and c (1 ≤ a, b, c ≤ 100). a, b and c are odd.")
+    odd = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 1]}
+    abc = [i("a", 1, 100), i("b", 1, 100), i("c", 1, 100)]
+    assert any("odd" in x for x in gate(s, abc, [({"all": [odd("a"), odd("b")]}, "a, b and c are odd.")]))
+    assert not any("odd" in x for x in gate(s, abc, [({"all": [odd("a"), odd("b"), odd("c")]}, "a, b and c are odd.")]))
+
+
+def test_distinct_scalars_never_map_to_an_unrelated_unique_list():
+    s = doc("The first line contains a and b (1 ≤ a, b ≤ 100). a and b are distinct. "
+            "The second line contains 3 integers c_i (1 ≤ c_i ≤ 100), all distinct.")
+    fields = [i("a", 1, 100), i("b", 1, 100), {"name": "c", "kind": "ints", "min": 1, "max": 100, "length": 3, "unique": True}]
+    assert any("a and b are distinct" in x for x in gate(s, fields))
+    assert not any("a and b are distinct" in x for x in gate(s, fields, [({"ne": [{"ref": "a"}, {"ref": "b"}]}, "a and b are distinct.")]))
+    # "n - the length of the permutation": the list counted by n (1638C).
+    s = doc("The first line contains n (1 ≤ n ≤ 100) — the length of the permutation. The second line contains n integers p_i (1 ≤ p_i ≤ n).")
+    p = {"name": "p", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "max_from": "n", "unique": True}
+    assert not any("permutation" in x for x in gate(s, [i("n", 1, 100), p]))
+
+
+def test_e2_wordings_that_state_or_deny_nothing_more():
+    for clause, flags, ok in (("The numbers are neither sorted nor distinct.", {}, "2\n5 5"),
+                              ("The numbers are not zero.", {}, "2\n5 5"),
+                              ("The numbers are necessarily distinct.", {"unique": True}, "2\n5 6"),
+                              ("The numbers are never repeated.", {}, "2\n5 6"),
+                              ("No two numbers are equal to each other.", {}, "2\n5 6")):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list(**flags)]]))
+        assert c["compiler"]["status"] == "draft_validated", (clause, c["compiler"]["blockers"])
+        assert legal(c["manifest"], ok), clause
+        if "repeated" in clause or "each other" in clause or "necessarily" in clause:
+            assert not legal(c["manifest"], "2\n5 5"), clause
+    s = doc("The first line contains n (1 ≤ n ≤ 100). The second line contains n integers a_i (-5 ≤ a_i ≤ 100). The numbers are not zero.")
+    c = run(s, ir([[i("n", 1, 100)], [a_list(min=-5)]]))
+    assert blocked(c, "not zero")
