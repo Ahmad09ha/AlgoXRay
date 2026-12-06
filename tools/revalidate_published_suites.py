@@ -45,7 +45,8 @@ def main():
         if a["engine_revision"]==engine_revision():
             validate_artifact(p,a,image)
         else:
-            revalidate(p,a,image,store,progress=lambda n,total:print(name,n,total,flush=True) if n==total or n%5==0 else None)
+            revalidate(p,a,image,store,progress=lambda n,total:print(name,n,total,flush=True) if n==total or n%5==0 else None,
+                       log=lambda event,name=name:print(json.dumps({"id":name,**event}),flush=True))
         results.append({"id":name,"tests":len(a["tests"]),"package":entry["key"],"artifact":entry["prepared_key"],"replay":"verified"})
         print(json.dumps(results[-1]),flush=True)
     if index!=json.loads(catalog.read_text(encoding="utf-8")):
