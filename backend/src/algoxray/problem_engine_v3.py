@@ -193,6 +193,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     canonical_notes.extend(parity_notes)
     ir,unequal_notes=unequal_constraints(statement,ir,manifest)
     canonical_notes.extend(unequal_notes)
+    ir,product_notes=product_constraints(statement,ir,manifest)
+    canonical_notes.extend(product_notes)
     if ir.get("constraints"):
         items=ir["constraints"]
         if type(items) is not list or any(type(c) is not dict or set(c)!={"predicate","quote"} for c in items):
@@ -222,7 +224,14 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # DE-15: an unsupported value is replaced only by an explicit source value
     # about the same field (numeric chain, word length bound, "distinct").
     from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
+    had={f["name"]:set(f) for f in manifest["fields"]}
     canonical_notes.extend(correct_from_source(statement,manifest))
+    # R5: a citation of an attribute the source correction removed (a grid's fixed rows
+    # replaced by rows_from) cites nothing any more; only those are dropped.
+    now={f["name"]:set(f) for f in manifest["fields"]}
+    gone={(n,a) for n,attrs in had.items() for a in attrs-now.get(n,set())}
+    if gone:
+        ir={**ir,"evidence":[e for e in (ir.get("evidence") or []) if not (type(e) is dict and (e.get("field"),e.get("attribute")) in gone)]}
     grid_evidence,grid_notes=binary_grid_from_counts(statement,manifest,ir.get("evidence") or [])
     if grid_notes:
         ir={**ir,"evidence":grid_evidence};canonical_notes.extend(grid_notes)
@@ -467,7 +476,11 @@ def _structural_edits(manifest,intake,evidence,statement=""):
             if len(head)!=1 or not re.fullmatch(r"\d+",head[0]) or int(head[0])<1 or (len(rows)-1)%int(head[0]):shapes=None;break
             shapes.add((len(rows)-1)//int(head[0]))
         used=any(first["name"] in (f.get("length_from"),f.get("min_from"),f.get("max_from"),f.get("rows_from"),f.get("cols_from")) for f in fields[1:])
-        if shapes and len(shapes)==1 and not used:
+        # R5: bodies of different sizes (a grid of n lines per case) still repeat when the
+        # source names the first value the number of test cases; the samples then decide.
+        told=any(re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])"%re.escape(first["name"]),s) for s in
+                 _input_sentences(statement,r"\bnumber of (?:test ?cases|testcases|tests|test sets|sets of input data)\b"))
+        if (shapes and len(shapes)==1 or told and samples and all(_sample_lines(s["stdin"])[0].split()[:1]==[_sample_lines(s["stdin"])[0].strip()] for s in samples)) and not used:
             def to_repeat(m,ev,c=first):
                 rest=[f for f in m["fields"] if f["name"]!=c["name"]]
                 lines=[[n for n in row if n!=c["name"]] for row in m["lines"]]
@@ -589,6 +602,30 @@ def _kind_evidence(manifest,evidence):
     ints={f["name"] for f in manifest["fields"] if f.get("kind")=="int"}
     return [e for e in evidence if not (type(e) is dict and e.get("field") in ints and e.get("attribute") in ("alphabet","choices","length","length_from","separator"))]
 
+def product_constraints(statement,ir,manifest):
+    """R5: "k < n·m" / "k ≤ n \\cdot m" between three integer fields is the exact constraint
+    lt|le(k, mul(n, m)), quoted verbatim from the Input section (like parity_constraints)."""
+    from .v4_draft_review import notation
+    section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
+    if not section:return ir,[]
+    ints={f["name"] for f in manifest["fields"] if f["kind"]=="int"}
+    have=[c for c in (ir.get("constraints") or []) if type(c) is dict]
+    added,notes=[],[]
+    pattern=(r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)\s*(<|≤|\\leq?(?![A-Za-z])|\\lt(?![A-Za-z]))\s*"
+             r"([A-Za-z][A-Za-z0-9_]*)\s*(?:·|⋅|\\cdot|\*|×|\\times)\s*([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])")
+    for m in re.finditer(pattern,section.group(1)):
+        k,op,a,b=m.group(1),m.group(2),m.group(3),m.group(4)
+        if not {k,a,b}<=ints or k in (a,b):continue
+        name="lt" if op in ("<","\\lt") else "le"
+        predicate={name:[{"ref":k},{"mul":[{"ref":a},{"ref":b}]}]}
+        if any(c.get("predicate")==predicate for c in have+added):continue
+        clause=notation(m.group(0))
+        if any(type(c.get("quote")) is str and (clause in notation(c["quote"]) or notation(c["quote"]) in clause) for c in have):continue
+        added.append({"predicate":predicate,"quote":m.group(0)})
+        notes.append("constraint %s %s %s*%s added: the source states %s"%(k,name,a,b,clause))
+    if not added:return ir,[]
+    return {**ir,"constraints":have+added},notes
+
 def unequal_constraints(statement,ir,manifest):
     """R5: "x ≠ y" (x \\ne y, x != y) between two integer fields is the exact constraint ne(x, y).
 
@@ -629,7 +666,7 @@ def parity_constraints(statement,ir,manifest):
     ints={f["name"] for f in manifest["fields"] if f["kind"]=="int"}
     have=[c for c in (ir.get("constraints") or []) if type(c) is dict]
     added,notes=[],[]
-    stated=[(m,m.group(2),m.group(3).lower()) for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\1 (?:is|must be) (odd|even)\b",section.group(1))]
+    stated=[(m,m.group(2),m.group(3).lower()) for m in re.finditer(r"(\${0,3})([A-Za-z][A-Za-z0-9_]*)\1 (?:is|must be)(?: always)? (odd|even)\b",section.group(1))]
     # "an even positive integer n" states the same parity as an adjective (1360C).
     stated+=[(m,m.group(3),m.group(1).lower()) for m in re.finditer(r"\b(odd|even)\s+(?:positive\s+|non-?negative\s+|natural\s+)?(?:integer|number)s?\s+(\${0,3})([A-Za-z][A-Za-z0-9_]*)\2",section.group(1))]
     for m,name,word in stated:

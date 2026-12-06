@@ -101,7 +101,7 @@ _CMP_NUM = re.compile(_CMP_WORD + r"\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 _RANGE_NUM = re.compile(r"\b(?:from|between)\s+(" + _BOUND_NUM + r")\s+(?:to|and)\s+(" + _BOUND_NUM + r")(?!\w|\.\d)", re.I)
 # "an even positive integer n": the parity is stated as an adjective (1360C).
 _ADJ_PARITY = re.compile(r"\b(odd|even)\s+(?:positive\s+|non-?negative\s+|natural\s+)?(?:integer|number)s?\s+([a-z][a-z0-9_]*)\b", re.I)
-_SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)\s+(odd|even)\s*[.)]*\s*", re.I)
+_SCALAR_PARITY = re.compile(r"\s*\(?\s*([a-z][a-z0-9_]*)\s+(?:is|must be)(?:\s+always)?\s+(odd|even)\s*[.)]*\s*", re.I)
 _AGGREGATE = re.compile(r"\bsum\b|\btotal\b|\u2211|\\sum", re.I)
 _ACROSS_CASES = re.compile(r"\b(?:all|every|each of the|overall) (?:test ?cases|cases|tests|queries|sets of input data)\b|\bin one (?:input|test)\b", re.I)
 _OUTPUT_TERMS = re.compile(r"\b(?:output|print|prints|printed|answers?|checker|special judge|any of them|interactive)\b", re.I)

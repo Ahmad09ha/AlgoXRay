@@ -21,7 +21,7 @@ that the source does not state. No problem ID, title or algorithm name is used.
 """
 import re
 
-from .v4_draft_review import notation, quote_in_source, review_draft
+from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
                                  WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm)
 
@@ -38,6 +38,55 @@ _PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\
 _NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
 _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
 _ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
+# R5: "followed by n lines of length n", "each of the next n lines contains a string of m
+# characters", "the next n lines contain m integers each": a grid of N rows of M cells.
+_GRID_LINES = re.compile(r"\b([A-Za-z]\w{0,3})\s+lines?\b[^.;]{0,60}?\b(?:of\s+length\s+|of\s+|contains?\s+(?:exactly\s+)?)"
+                         r"(?:a\s+string\s+of\s+)?([A-Za-z]\w{0,3})(?:\s+(?:characters|symbols|letters|digits|integers|numbers|cells)\b|(?=\s*[,.;(]))", re.I)
+
+
+def _grid_dimensions(sentences, fields):
+    """{(rows field, cols field): sentence} for the grid sentences of the Input."""
+    found = {}
+    ints = [n for n, f in fields.items() if f.get("kind") == "int"]
+    for s in sentences:
+        if not s["inside"]:
+            continue
+        for m in _GRID_LINES.finditer(norm(s["text"])):
+            rows, cols = _names(m.group(1), ints, math=True), _names(m.group(2), ints, math=True)
+            if len(rows) == 1 and len(cols) == 1:
+                found.setdefault((next(iter(rows)), next(iter(cols))), s["text"])
+    return found
+
+
+def _stated_grid(manifest, sentences, fields):
+    """R5: the one matrix of the draft takes the grid sentence's dimensions
+    (rows_from/cols_from) and its own line group; one grid sentence only."""
+    grids = [f for f in fields.values() if f.get("kind") == "matrix"]
+    dims = _grid_dimensions(sentences, fields)
+    if len(grids) != 1 or len(dims) != 1:
+        return []
+    g, (rows, cols) = grids[0], next(iter(dims))
+    order = [f["name"] for f in manifest["fields"]]
+    if order.index(rows) > order.index(g["name"]) or order.index(cols) > order.index(g["name"]):
+        return []
+    notes = []
+    if (g.get("rows_from"), g.get("cols_from")) != (rows, cols):
+        for k in ("rows", "cols", "rows_from", "cols_from"):
+            g.pop(k, None)
+        g["rows_from"], g["cols_from"] = rows, cols
+        notes.append("%s is %s rows of %s cells: the source describes the grid so" % (g["name"], rows, cols))
+    lines = manifest["lines"]
+    if any(g["name"] in line and len(line) > 1 for line in lines):
+        split = []
+        for line in lines:
+            if g["name"] in line and len(line) > 1:
+                at = line.index(g["name"])
+                split += [x for x in (line[:at], [g["name"]], line[at + 1:]) if x]
+            else:
+                split.append(line)
+        manifest["lines"] = split
+        notes.append("%s moved to its own lines: a grid occupies its own line group" % g["name"])
+    return notes
 
 
 def source_sentences(statement):
@@ -564,6 +613,15 @@ def correct(statement, manifest):
     notes += _stated_orders(statement, manifest, sentences, subj, fields)
     notes += _stated_permutations(statement, manifest, sentences, subj, fields)
     notes += _named_word_lengths(sentences, fields)
+    notes += _stated_grid(manifest, sentences, fields)
+    # R5: "k < n·m" bounds k by the product of the two declared maxima.
+    for name, f in fields.items():
+        if f.get("kind") != "int":
+            continue
+        bounds = {product_bound(s["text"], name, fields) for s in sentences if s["inside"]} - {None}
+        if len(bounds) == 1 and f.get("max") != next(iter(bounds)) and next(iter(bounds)) >= f["min"]:
+            notes.append("%s.max %s replaced by %d: the source bounds it by a product of two fields" % (name, f.get("max"), next(iter(bounds))))
+            f["max"] = next(iter(bounds))
     # R5: a character matrix stores indices into its alphabet; its bounds follow from it.
     for f in fields.values():
         if (f.get("kind") == "matrix" and type(f.get("alphabet")) is str and f["alphabet"]
@@ -714,12 +772,23 @@ def cite(statement, manifest, evidence):
                         added.append({"field": field, "attribute": "length_from", "quote": s["text"]})
                         break
             continue
+        if attr in ("rows_from", "cols_from"):
+            target = next(f for f in manifest["fields"] if f["name"] == field)
+            by = {f["name"]: f for f in manifest["fields"]}
+            for (rows, cols), text in _grid_dimensions(sentences, by).items():
+                if (target.get("rows_from"), target.get("cols_from")) == (rows, cols) and quote_in_source(text, statement):
+                    added.append({"field": field, "attribute": attr, "quote": text})
+                    break
+            continue
         if attr not in CITABLE:
             continue
         candidates = [s["text"] for s, about in zip(sentences, subj) if field in about]
         if attr == "choices":
             candidates = _choice_blocks(statement) + candidates
         value = next((f.get(attr) for f in manifest["fields"] if f["name"] == field), None)
+        if attr == "alphabet" and next(f for f in manifest["fields"] if f["name"] == field).get("kind") == "matrix":
+            # R5: a grid's alphabet is stated in the grid sentences, which rarely name the field.
+            candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates]
         if attr in ("length", "rows", "cols") and sum(1 for f in manifest["fields"] if f.get(attr) == value) == 1:
             # R4: "Then n lines contain three integers each" sizes the repeated line,
             # though it names only the count n; the size must be unique to this field.

@@ -123,6 +123,16 @@ _ONES=re.compile(r"\b(?:exactly\s+)?(a single|a|"+_NUMBER+r")\s+(?:numbers?\s+)?
 _ZEROES=re.compile(r"\b(?:zeroe?s|0s)\b",re.I)
 _LISTED=re.compile(r"\b(?:numbers|digits|characters?|symbols?|letters)\s+([!-~](?:\s*,\s*[!-~])*\s*,?\s+(?:and|or)\s+[!-~])(?![A-Za-z0-9])",re.I)
 
+_PRODUCT=r"\s*(<|≤)\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:·|⋅|\\cdot|\*|×|\\times)\s*([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])"
+
+def product_bound(quote,field,fields):
+    """R5: "k < n·m" / "k <= n \\cdot m": the largest k the product of two integer fields allows."""
+    m=re.search(r"(?<![A-Za-z0-9_])"+re.escape(field)+_PRODUCT,notation(quote))
+    if not m:return None
+    a,b=fields.get(m.group(2)),fields.get(m.group(3))
+    if not a or not b or a.get("kind")!="int" or b.get("kind")!="int":return None
+    return a.get("declared_max",a["max"])*b.get("declared_max",b["max"])-int(m.group(1)=="<")
+
 def count_value(word):
     word=word.lower()
     return 1 if word in ("a","a single") else NUMBER_WORDS.get(word) or int(word)
@@ -312,6 +322,9 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             # "m <= n(n-1)/2": the field maximum is that expression at the largest n.
             top=fields[pair_count_bound(manifest,field)].get("declared_max",fields[pair_count_bound(manifest,field)]["max"])
             literal=value==top*(top-1)//pair_count_divisor(quote,field,pair_count_bound(manifest,field))
+        elif attr=="max" and found and fields[field]["kind"]=="int" and product_bound(quote,field,fields) is not None:
+            # R5: "k < n·m": the maximum is the product of the declared maxima (minus one when strict).
+            literal=value==product_bound(quote,field,fields)
         elif attr=="max" and found and fields[field]["kind"]=="int" and bounding_field(quote,field,fields) is not None:
             # The maximum of "m <= n" is the largest declared n; the per-case
             # relation itself is recorded separately and reviewed.

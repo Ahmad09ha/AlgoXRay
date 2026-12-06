@@ -84,3 +84,49 @@ def test_end_to_end_unequal_pair_is_validated():
     x = compile_ir(s, {"rows": [ints("u", "v", high=9)], "output": {"policy": "tokens"}, "evidence": ev, "unresolved": []},
                    {"samples": [{"stdin": "1 2\n", "stdout": "3"}]})
     assert x["compiler"]["status"] == "draft_validated", x["compiler"]["blockers"]
+
+
+def test_named_string_of_n_characters_sets_its_length():
+    s = statement("The first line contains an integer m (1 ≤ m ≤ 40).", "The second line contains a string w of m characters.", "The third line contains a string z of m characters.")
+    m = {"schema_version": 2, "output": "tokens", "lines": [["m"], ["w"], ["z"]],
+         "fields": ints("m", high=40) + [{"name": x, "kind": "word", "min": 1, "max": 9999, "alphabet": "ab"} for x in ("w", "z")]}
+    correct(s, m)
+    assert [(f.get("length_from"), f["min"], f["max"]) for f in m["fields"][1:]] == [("m", 1, 40), ("m", 1, 40)]
+
+
+def test_binary_string_and_number_words():
+    from algoxray.v4_draft_review import alphabet_supported, counted_numbers
+    assert alphabet_supported("01", "a non-empty binary string s")
+    assert not alphabet_supported("012", "a non-empty binary string s")
+    assert counted_numbers("The line contains twenty-six integers.") == {"26"}
+    assert counted_numbers("seventeen values") == {"17"}
+
+
+def test_grid_sentence_sets_dimensions_and_own_lines():
+    s = statement("The first line contains two integers r and c (1 ≤ r, c ≤ 30).",
+                  'Each of the next r lines contains a string of c characters, each is either "x" or "o".')
+    m = {"schema_version": 2, "output": "tokens", "lines": [["r", "c", "board"]],
+         "fields": ints("r", "c", high=30) + [{"name": "board", "kind": "matrix", "min": 0, "max": 9, "rows": 1, "cols": 1, "alphabet": "xo"}]}
+    correct(s, m)
+    b = m["fields"][2]
+    assert (b.get("rows_from"), b.get("cols_from"), b["min"], b["max"]) == ("r", "c", 0, 1) and "rows" not in b
+    assert m["lines"] == [["r", "c"], ["board"]]
+    added, _ = cite(s, m, [])
+    assert {e["attribute"] for e in added if e["field"] == "board"} >= {"rows_from", "cols_from", "alphabet"}
+
+
+def test_product_of_two_fields_bounds_and_constrains():
+    from algoxray.problem_engine_v3 import product_constraints
+    s = statement("The only line contains three integers h, w and q (1 ≤ h, w ≤ 1000, 0 ≤ q < h·w).")
+    m = {"schema_version": 2, "output": "tokens", "lines": [["h", "w", "q"]], "fields": ints("h", "w", high=1000) + ints("q", low=0, high=5)}
+    correct(s, m)
+    assert m["fields"][2]["max"] == 999999
+    ir, notes = product_constraints(s, {"rows": []}, m)
+    assert ir["constraints"][0]["predicate"] == {"lt": [{"ref": "q"}, {"mul": [{"ref": "h"}, {"ref": "w"}]}]} and notes
+
+
+def test_always_even_is_a_parity_constraint():
+    from algoxray.problem_engine_v3 import parity_constraints
+    s = statement("The only line contains an integer h (2 ≤ h ≤ 100), h is always even.")
+    ir, notes = parity_constraints(s, {"rows": []}, {"fields": ints("h", high=100)})
+    assert ir["constraints"][0]["predicate"] == {"eq": [{"mod": [{"ref": "h"}, 2]}, 0]} and notes
