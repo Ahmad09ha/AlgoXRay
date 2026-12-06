@@ -310,3 +310,71 @@ def test_a_row_count_with_an_offset():
     assert parse_stdin(m, "3\n1 2\n3 4\n")[block["name"]] == [[1, 2], [3, 4]]
     for case in generate(m, 9, 6):
         assert len(case[block["name"]]) == case["n"] - 1 and parse_stdin(m, serialize(m, case)) == case
+
+
+# ---------------------------------------------------------------- checker findings (I1, I2)
+
+def parents_ir(offset=True, max_from=True, quote="1 ≤ p_i < i"):
+    p = {"name": "p", "kind": "ints", "min": 1, "max": 1000, "length_from": "n"}
+    if offset:
+        p["length_offset"] = -1
+    if max_from:
+        p["max_from"] = "n"
+    return {"rows": [[{"name": "n", "kind": "int", "min": 2, "max": 1000}], [p]], "output": {"policy": "tokens"}, "unresolved": [],
+            "evidence": [ev("n", "min", "2 ≤ n ≤ 1000"), ev("n", "max", "2 ≤ n ≤ 1000"), ev("p", "min", quote),
+                         ev("p", "max", "n-1 integers p_2, ..., p_n"), ev("p", "length_from", "n-1 integers")]}
+
+
+PARENT_SAMPLES = {"samples": [{"stdin": "3\n1 1", "stdout": "2"}, {"stdin": "4\n1 2 3", "stdout": "1"}]}
+
+
+@pytest.mark.parametrize("bound", ["(1 ≤ p_i < i)", "($$$1 \\le p_i \\lt i$$$)", "(1 ≤ p_{i} < i)", "(1 ≤ pi < i)",
+                                   "(p_i ≤ i - 1)", "; each p_i is positive and less than its index"])
+def test_a_bound_by_the_elements_own_index_is_never_validated(bound):
+    statement = ("Parents\nInput\nThe first line contains an integer n (2 ≤ n ≤ 1000).\n"
+                 "The second line contains n-1 integers p_2, ..., p_n " + bound + ".\nOutput\nPrint one integer.\n")
+    for ir in (parents_ir(), parents_ir(offset=False)):
+        draft = compile_ir(statement, ir, PARENT_SAMPLES)
+        assert draft["manifest"]["fields"][1]["length_offset"] == -1
+        assert draft["compiler"]["status"] == "needs_review", bound
+        assert any("Not represented" in b and ("i" in b or "index" in b) for b in draft["compiler"]["blockers"]), draft["compiler"]["blockers"]
+
+
+def test_an_index_range_still_maps_and_plain_offset_bounds_still_validate():
+    statement = ("Values\nInput\nThe first line contains an integer n (2 ≤ n ≤ 1000).\n"
+                 "The second line contains n-1 integers p_2, ..., p_n (1 ≤ p_i ≤ n), where 2 ≤ i ≤ n.\nOutput\nPrint one integer.\n")
+    draft = compile_ir(statement, parents_ir(quote="1 ≤ p_i ≤ n"), PARENT_SAMPLES)
+    assert draft["compiler"]["status"] == "draft_validated", draft["compiler"]["blockers"]
+
+
+KINGDOM = ("Kingdom\nThe kingdom has n cities connected by n-1 roads so that the road network is a tree.\n"
+           "Input\nThe first line contains an integer n (2 ≤ n ≤ 100).\n"
+           "Each of the next n-1 lines contains two integers u_i and v_i (1 ≤ u_i, v_i ≤ n).\nOutput\nPrint one integer.\n")
+ENDS = "1 ≤ u_i, v_i ≤ n"
+
+
+def kingdom_ir():
+    return {"rows": [[{"name": "n", "kind": "int", "min": 2, "max": 100}],
+                     [{"name": "u", "kind": "int", "min": 1, "max": 100}, {"name": "v", "kind": "int", "min": 1, "max": 100}]],
+            "output": {"policy": "tokens"}, "unresolved": [],
+            "evidence": [ev("n", "min", "2 ≤ n ≤ 100"), ev("n", "max", "2 ≤ n ≤ 100"), ev("u", "min", ENDS), ev("u", "max", ENDS),
+                         ev("v", "min", ENDS), ev("v", "max", ENDS)]}
+
+
+def test_rows_of_a_declared_structure_are_not_repaired_into_plain_records():
+    from algoxray.problem_engine_v3 import CompileError
+    samples = {"samples": [{"stdin": "3\n1 2\n2 3", "stdout": "1"}, {"stdin": "2\n2 1", "stdout": "0"}]}
+    with pytest.raises(CompileError, match="(?i)sample"):
+        compile_ir(KINGDOM, kingdom_ir(), samples)
+    # A model that proposes the record block itself is held for review with the structural sentence.
+    ir = kingdom_ir()
+    ir["rows"] = [ir["rows"][0], [{"name": "roads", "kind": "records", "count_from": "n", "count_offset": -1,
+                                   "columns": [{"name": "u", "kind": "int", "min": 1, "max": 100, "max_from": "n"},
+                                               {"name": "v", "kind": "int", "min": 1, "max": 100, "max_from": "n"}]}]]
+    draft = compile_ir(KINGDOM, ir, samples)
+    assert draft["compiler"]["status"] == "needs_review"
+    assert any("road network is a tree" in b for b in draft["compiler"]["blockers"]), draft["compiler"]["blockers"]
+    # Without any structure in the statement the same rows are ordinary records.
+    plain_statement = KINGDOM.replace("The kingdom has n cities connected by n-1 roads so that the road network is a tree.", "A survey of n towns.")
+    fixed = compile_ir(plain_statement, kingdom_ir(), samples)
+    assert fixed["manifest"]["fields"][1]["kind"] == "records"

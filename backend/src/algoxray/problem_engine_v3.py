@@ -265,6 +265,7 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
             cited,cite_notes=cite_from_source(statement,manifest,evidence)
             if cited:
                 evidence=prune_evidence(statement,manifest,evidence+cited);canonical_notes.extend(cite_notes)
+    pending.extend(x for x in structure_blockers(statement,manifest) if x not in pending)
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
@@ -494,6 +495,8 @@ def _as_records(m,ev,line,count,offset,statement):
     if any(re.search(r'"(?:ref|len|sum|min_of|max_of|distinct|of)": "%s"'%re.escape(n),json.dumps(p)) for p in m.get("constraints",[]) for n in gone):
         raise ValueError("A constraint about the line cannot be stated by a record block")
     taken=set(by_name)|{x["name"] for x in columns}
+    if _endpoint_pair(columns) and structure_sentences(statement):
+        raise ValueError("The rows may be edges of a structure the statement declares; left to the edge-list path")
     name=next(x for x in ("rows","records",line[0]+"_rows",line[0]+"_records") if x not in taken)
     rec={"name":name,"kind":"records","min":min(x["min"] for x in columns),"max":max(x["max"] for x in columns),"count_from":count,"columns":columns}
     if offset:rec["count_offset"]=offset
@@ -552,6 +555,30 @@ def _record_edits(manifest,statement,claimed=()):
             edits.append((to_records,"line %s read as a record block of %s%s rows: every published sample has that many such lines"%(
                 " ".join(line),c,"%+d"%off if off else "")))
     return edits
+
+# R6: wording that declares a graph-like structure over the input rows.
+_STRUCTURE=re.compile(r"\b(?:trees?|forests?|graphs?|edges?|cycles?|paths?|connected|connecting|connects|roads?|vertex|vertices|nodes?)\b",re.I)
+
+def structure_sentences(statement):
+    """Sentences before the Output heading (legend included) that declare a graph-like structure."""
+    head=re.search(r"(?m)^[ \t]*Output[ \t]*:?[ \t]*$",statement or "")
+    text=statement[:head.start()] if head else (statement or "")
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and _STRUCTURE.search(s)]
+
+def _endpoint_pair(columns):
+    """Two columns over the same 0- or 1-based range (u_i, v_i <= n): rows that may be edges."""
+    return any(a["min"]==b["min"] and a["min"] in (0,1) and a["max"]==b["max"] and a.get("max_from")==b.get("max_from")
+               for i,a in enumerate(columns) for b in columns[i+1:])
+
+def structure_blockers(statement,manifest):
+    """A record block whose rows look like edges of a structure the statement declares
+    states none of that structure (a tree, connectivity, no loops): it blocks."""
+    said=None;out=[]
+    for f in manifest["fields"]:
+        if f.get("kind")=="records" and _endpoint_pair(f["columns"]):
+            said=structure_sentences(statement) if said is None else said
+            if said:out.append(("Not represented: «%s» (the rows of %s may be edges of the structure this sentence declares: describe them as an edges field)"%(said[0][:200],f["name"]))[:400])
+    return out
 
 def _offset_edits(manifest,statement):
     """R6: a list of length_from n whose stated size is n-1 ("n-1 integers", "a_2, ..., a_n")."""
