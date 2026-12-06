@@ -384,6 +384,42 @@ def length_gaps(statement, manifest):
         target = _length_target(manifest, g, noun)
         if target is not None and target.get("length_from") != g:
             gaps.append("Not represented: \u00ab%s\u00bb (%s is the length of the %s: set length_from: %s on %s)" % (text[:200], g, noun, g, target["name"]))
+    gaps.extend(positional_length_gaps(statement, manifest))
+    return gaps
+
+
+_POSITIONAL = r"\b(?:i|j|k)-?th\s+(?:character|letter|symbol|digit)\b"
+_COUNT_OF = r"(?<![A-Za-z0-9_])%s\b[^.;\n]{0,40}?\bthe\s+(?:total\s+)?number\s+of\s+([a-z]+s)\b"
+
+
+def positional_length_gaps(statement, manifest):
+    """R6 (replaces a template gate): a string whose characters stand one-to-one for counted
+    items ("n - the number of stones" ... "string s represents the colors of the stones ...
+    the i-th character of s ...") has length n. Without length_from the generator and parser
+    would accept strings of any length, so the draft stays with review."""
+    sentences = [s["text"] for s in source_sentences(statement) if s["inside"]]
+    fields = manifest.get("fields", [])
+    words = [f for f in fields if f.get("kind") == "word" and f.get("length_from") is None]
+    counts = [f["name"] for f in fields if f.get("kind") == "int"]
+    gaps = []
+    for f in words:
+        name = r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(f["name"])
+        about = [t for t in sentences if re.search(name, t)]
+        if not any(re.search(_POSITIONAL, t, re.I) for t in about):
+            continue
+        found = None
+        for g in counts:
+            for t in sentences:
+                m = re.search(_COUNT_OF % re.escape(g), t, re.I)
+                if m and any(u is not t and re.search(r"\b%s\b" % re.escape(m.group(1)), u, re.I) for u in about):
+                    found = (g, m.group(1).lower(), t)
+                    break
+            if found:
+                break
+        if found:
+            g, noun, t = found
+            gaps.append("Not represented: «%s» (each character of %s stands for one of the %s counted by %s: set length_from: %s on %s)"
+                        % (t[:200], f["name"], noun, g, g, f["name"]))
     return gaps
 
 

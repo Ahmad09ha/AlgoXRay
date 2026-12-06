@@ -20,7 +20,7 @@ from .v4_checker import judge_output
 from .v4_contracts import digest, parse_stdin, serialize, validate_package, GrammarPlan
 from .v4_engine import oracle
 from .v4_guidance import hypothesis_cases, case_schema
-from .v4_isolation import MAX_SOURCE, configured_image, execute_stdio
+from .v4_isolation import MAX_SOURCE, configured_image, execute_stdio, transient_infrastructure
 from .v4_provider import OllamaProvider, ProviderError, bounded_propose, validated_result
 from .v4_run_report import sha
 from .v4_test_plan import LEVELS, construct, plan
@@ -77,6 +77,13 @@ class PreparationLimits:
 
 class StopPreparation(RuntimeError):
     pass
+
+
+# A worker that failed to start (never the program it runs) may be retried a
+# bounded number of times. Each retry is a new worker call against the same
+# call and wall budgets, and the pause before it is spent from the wall budget.
+INFRASTRUCTURE_RETRIES = 2
+INFRASTRUCTURE_RETRY_DELAYS = (1.0, 3.0)
 
 
 def engine_revision():
@@ -207,9 +214,39 @@ class Session:
         return self.limits.wall_seconds - (time.monotonic() - self.started)
 
     def execute(self, source, stdin, trace_limit=0, seconds=None):
+        """One observation of `source` on `stdin`, retrying only a worker that failed to start."""
+        retries = 0
+        while True:
+            result = self._attempt(source, stdin, seconds, retries)
+            if result.get("status") != "infrastructure_error":
+                if retries:
+                    result = {**result, "infrastructure_retries": retries}
+                return result
+            row = self.calls[-1]
+            if not transient_infrastructure(result) or retries >= INFRASTRUCTURE_RETRIES:
+                raise StopPreparation("worker_infrastructure_error")
+            delay = INFRASTRUCTURE_RETRY_DELAYS[min(retries, len(INFRASTRUCTURE_RETRY_DELAYS) - 1)]
+            try:
+                self.check(worker=True)
+                if self.remaining() <= delay:
+                    raise StopPreparation("wall_budget")
+            except StopPreparation as exc:
+                if str(exc) == "cancelled":
+                    raise
+                # No budget left to repeat the call: the honest reason is still the failure.
+                row["retry"] = "not_attempted_" + str(exc)
+                raise StopPreparation("worker_infrastructure_error") from None
+            row["retry"] = "retried"
+            if self.cancel.wait(delay):
+                raise StopPreparation("cancelled")
+            retries += 1
+
+    def _attempt(self, source, stdin, seconds, retry):
         self.check(worker=True)
         started = time.monotonic()
         row = {"source_sha256": sha(source), "input_sha256": sha(stdin)}
+        if retry:
+            row["retry_attempt"] = retry
         self.calls.append(row)
         try:
             result = self.run(source, stdin, trace_limit=0, mode="benchmark_uninstrumented",
@@ -218,14 +255,14 @@ class Session:
             row.update(status=result.get("status"), image_id=result.get("image_id"),
                        cleanup_confirmed=result.get("cleanup_confirmed"),
                        output_sha256=sha(result["stdout"]) if isinstance(result.get("stdout"), str) else None)
+            if result.get("status") == "infrastructure_error":
+                row.update({k: result[k] for k in ("detail", "exit_code") if type(result.get(k)) in (str, int)})
             if result.get("status") == "cancelled":
                 raise StopPreparation("cancelled")
             if result.get("image_id") != self.image or result.get("cleanup_confirmed") is not True:
                 raise StopPreparation("worker_evidence_unavailable")
             if result.get("source_sha256") != row["source_sha256"] or result.get("input_sha256") != row["input_sha256"]:
                 raise StopPreparation("worker_identity_mismatch")
-            if result.get("status") == "infrastructure_error":
-                raise StopPreparation("worker_infrastructure_error")
             return result
         except StopPreparation:
             raise

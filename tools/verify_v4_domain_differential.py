@@ -5,7 +5,6 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"backend/src"),str(ROOT/"results/private-deps")]
 from algoxray.v4_contracts import validate_manifest,generate,serialize,parse_stdin,digest,smaller
 from algoxray.v4_test_plan import construct
-from algoxray.problem_engine_v3 import source_candidate,compile_ir
 
 def main():
  p=argparse.ArgumentParser();p.add_argument("--data",type=Path,required=True);p.add_argument("--sources",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--compare",type=Path);a=p.parse_args()
@@ -17,13 +16,12 @@ def main():
   if d.name.startswith("."):continue
   q=json.loads(d.read_text(encoding="utf-8"))
   if "manifest" in q:domains["stored:"+d.stem]=(q["manifest"],q.get("test_plan",{}).get("patterns",{}))
- for d in sorted(a.sources.glob("*[AB].json")):
-  if d.stem not in ("344A","455A","580A"):continue
-  q=json.loads(d.read_text(encoding="utf-8"));ir=source_candidate(q["statement"])
-  assert ir
-  x=compile_ir(q["statement"],ir,q["intake"])
-  assert x["compiler"]["status"]=="draft_validated"
-  domains["large:"+d.stem]=(x["manifest"],{})
+ # R6: the three large source drafts were compiled from source templates that are
+ # removed; their manifests are frozen (tools/differential_large_manifests.json, made
+ # with the last template code) so this snapshot still checks the generator alone.
+ # --sources is kept for command-line compatibility and is no longer read.
+ for key,m in sorted(json.loads((ROOT/"tools"/"differential_large_manifests.json").read_text(encoding="utf-8")).items()):
+  domains[key]=(m,{})
  rows={}
  def record(m,c):
   raw=serialize(m,c);assert parse_stdin(m,raw)==c

@@ -73,6 +73,7 @@ window.CatalogDiagrams = (() => {
     const repeats = new Map();
     const pendingLabels = [];
     const copies = [], drawn = [];
+    let skipped = 0;
     const geometry = index => {
       const [a, b] = model.edges[index];
       const [x, y] = points.get(a);
@@ -94,6 +95,9 @@ window.CatalogDiagrams = (() => {
       return {d, mx, my, x, y, tx, ty};
     };
     for (const [index, [a, b]] of model.edges.entries()) {
+      // An edge to a vertex outside the drawn set would throw here and leave a
+      // half-drawn picture with no vertices; skip it and say so instead.
+      if (!points.has(a) || !points.has(b)) { skipped++; continue; }
       const pair = directed ? a + ":" + b : Math.min(a, b) + ":" + Math.max(a, b);
       const copy = repeats.get(pair) || 0;
       repeats.set(pair, copy + 1);
@@ -189,7 +193,12 @@ window.CatalogDiagrams = (() => {
       return [id, node];
     }));
     const incident = new Map(model.vertices.map(id => [id, []]));
-    model.edges.forEach(([a, b], index) => { incident.get(a)?.push(index); if (b !== a) incident.get(b)?.push(index); });
+    model.edges.forEach(([a, b], index) => {
+      if (!drawn[index]) return;
+      incident.get(a)?.push(index);
+      if (b !== a) incident.get(b)?.push(index);
+    });
+    target.dataset.skippedEdges = String(skipped);
     const place = (id, x, y) => {
       points.set(id, [x, y]);
       nodes.get(id).setAttribute("transform", `translate(${x} ${y})`);
@@ -805,6 +814,8 @@ window.CatalogDiagrams = (() => {
         const joiner = diagram.directed === false ? " — " : " → ";
         by("diagram-edge-list").textContent = diagram.edges.map(([a, b], i) => a + joiner + b +
           (Array.isArray(diagram.weights) && diagram.weights[i] !== undefined ? " · " + diagram.weights[i] : "")).join("\n") || "—";
+        const skipped = Number(graph.dataset.skippedEdges || 0);
+        if (skipped) by("diagram-edge-list").textContent += "\n\nتنبيه: " + skipped + " ضلعًا يشير إلى رأس خارج الرؤوس المرسومة، فلم يُرسم.";
       } else if (diagram.kind === "array") {
         const nodes = diagram.values.map((value, index) => {
           const cell = document.createElement("li");
@@ -855,15 +866,29 @@ window.CatalogDiagrams = (() => {
     if (panel.hidden) return;
     const binding = tables[Number(tableVariable.value)];
     const sample = events[position];
-    const rows = binding && tableRows(binding, sample);
+    // The latest complete snapshot at or before this step. Inside a called function
+    // (e.g. find() of a union-find) the caller's list is not among the locals, so the
+    // exact step has no snapshot; the last one before it is still the true state.
+    let at = -1, rows = null;
+    if (binding) {
+      for (let i = Math.min(position, events.length - 1); i >= 0; i--) {
+        rows = tableRows(binding, events[i]);
+        if (rows) { at = i; break; }
+      }
+    }
     const host = by("trace-table-grid"), caption = by("trace-table-caption");
     host.replaceChildren();
     if (!rows) {
-      caption.textContent = "لا توجد لقطة كاملة لهذا المتغيّر عند هذه الخطوة.";
+      const later = binding && events.slice(position + 1).some(entry => tableRows(binding, entry));
+      caption.textContent = binding && later ? "لم يُرصد " + binding.name + " بعد: أول لقطة كاملة له تأتي بعد هذه الخطوة." :
+        "لا توجد لقطة كاملة لهذا المتغيّر عند هذه الخطوة.";
       return;
     }
-    const prior = events.slice(0, position).reverse().find(entry => entry.frame_id === binding.frame_id);
-    const previous = tableRows(binding, prior);
+    const snapshot = events[at];
+    const exact = at === position;
+    // Changed cells are marked only for a snapshot taken at this very step.
+    const prior = exact ? events.slice(0, at).reverse().find(entry => entry.frame_id === binding.frame_id) : null;
+    const previous = prior ? tableRows(binding, prior) : null;
     const comparable = previous?.length === rows.length && previous[0]?.length === rows[0].length;
     const table = document.createElement("table");
     const header = table.createTHead().insertRow();
@@ -895,8 +920,15 @@ window.CatalogDiagrams = (() => {
       });
     });
     host.append(table);
-    caption.textContent = sample.event_id + " · السطر " + sample.line +
-      (comparable ? " · خلايا مختلفة عن اللقطة " + prior.event_id + ": " + changes : "");
+    if (exact) {
+      caption.textContent = snapshot.event_id + " · السطر " + snapshot.line +
+        (comparable ? " · خلايا مختلفة عن اللقطة " + prior.event_id + ": " + changes : "");
+    } else {
+      const where = sample && sample.frame_id !== binding.frame_id ?
+        "الخطوة الحالية (" + sample.event_id + ") داخل " + sample.function + "()، حيث لا يظهر " + binding.name + " بين متغيّراتها" :
+        "لا لقطة كاملة له عند الخطوة الحالية";
+      caption.textContent = "آخر لقطة لـ " + binding.name + " قبل هذه الخطوة: " + snapshot.event_id + " · السطر " + snapshot.line + " · " + where + ".";
+    }
   }
   tableVariable.addEventListener("change", () => paintTable(selectedEvents, selectedPosition));
   overlaySelect.addEventListener("change", () => render(selectedEvents, selectedPosition));

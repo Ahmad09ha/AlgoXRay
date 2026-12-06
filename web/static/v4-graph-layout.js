@@ -158,7 +158,9 @@ window.GraphLayout = (() => {
   }
 
   function automatic(model, width, height, margin) {
-    const vertices = model.vertices, edges = model.edges;
+    // Edges to a vertex outside the drawn set are not laid out (the drawing skips them too).
+    const vertices = model.vertices, known = new Set(vertices);
+    const edges = model.edges.filter(([a, b]) => known.has(a) && known.has(b));
     const n = vertices.length;
     if (n === 0) return {points: new Map(), width, height};
     if (n === 1) return {points: new Map([[vertices[0], [width / 2, height / 2]]]), width, height};

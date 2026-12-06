@@ -478,6 +478,34 @@ def save(out, pid, row):
         print(pid, row.get("stage"), row.get("status"), str(row.get("error", ""))[:200].encode("ascii", "backslashreplace").decode(), flush=True)
 
 
+def correct_solution_status(status):
+    """Journey status after checking the trusted reference as a student; None when it passed.
+
+    Only a witness against the correct solution (observed_mismatch) is a false
+    accusation. Anything else that is not "no witness found" (inconclusive:
+    a budget ran out or a run did not finish; unstable; oracle_unavailable;
+    cancelled) accuses nothing and is reported as correct_<status>: still a
+    failed journey, but not a false accusation.
+    """
+    if status == "no_witness_found":
+        return None
+    if status == "observed_mismatch":
+        return "false_accusation"
+    return "correct_" + str(status)
+
+
+def correct_check_summary(result):
+    """What ended the correct solution's check, so an inconclusive result can be told apart."""
+    report = result.get("run_report") or {}
+    summary = {"status": result["status"], "stop_reason": result.get("stop_reason") or report.get("stop_reason"),
+               "inconclusive_student_outcomes": result.get("inconclusive_student_outcomes") or {},
+               "physical_executions": report.get("physical_executions"), "elapsed_ms": report.get("elapsed_ms")}
+    search = result.get("search") or {}
+    if "prepared_planned" in search:
+        summary.update(prepared_planned=search["prepared_planned"], prepared_executed=search.get("unique_executed"))
+    return summary
+
+
 def source(pid, cache):
     path = cache / (pid + ".json")
     if path.exists():
@@ -604,9 +632,10 @@ def run_case(pid, out, cache, image, stop_after):
                       "verified_fix_at_fault": any(h.get("line") == fault_line and h.get("authority") == "witness_verified" for h in hints["learning_hints"])}
         step("student_correct")
         correct = check(spec["reference"], prepared=a)
-        r["student_correct"] = {"status": correct["status"]}
-        if correct["status"] != "no_witness_found":
-            r.update(status="false_accusation", error=correct["status"]); return r
+        r["student_correct"] = correct_check_summary(correct)
+        verdict = correct_solution_status(correct["status"])
+        if verdict is not None:
+            r.update(status=verdict, error=correct["status"]); return r
         step("benchmark")
         bench = benchmark_source(spec["reference"], [{"case": failing, "stdin": serialize(m, failing), "size": len(w["stdin"].split())}],
                                  repeats=2, package=pkg, total_seconds=45)

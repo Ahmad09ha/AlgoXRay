@@ -26,7 +26,7 @@ from .v4_graph import observed_graph
 from .v4_profiling import attach_profile
 from .v4_cache import CACHE
 from .v4_qwen_cloud import status as qwen_status
-from .v4_draft_review import review_draft,field_schema,repeated_word_draft,repeated_binary_rows_draft,repeated_token_draft,sample_issues,resolve_semantic_review,validate_provenance
+from .v4_draft_review import review_draft,field_schema,sample_issues,resolve_semantic_review,validate_provenance
 from .v4_spec_v2 import MAX_CASES
 from .v4_package_audit import audit_package
 from .v4_loop_observations import with_loops
@@ -576,10 +576,7 @@ def router_for(require_loopback,token):
                     if not {"manifest"}<=set(r)<={"manifest","evidence","unresolved"}:raise ValueError("Invalid draft envelope")
                     if type(r["manifest"]) is not dict:raise ValueError("Invalid manifest")
                     candidate={**r["manifest"],"statement":body.statement}
-                    recognized=(repeated_word_draft(body.statement,candidate) or repeated_binary_rows_draft(body.statement,candidate) or repeated_token_draft(body.statement,candidate)) if body.schema_version==2 else None
                     evidence,unresolved=r.get("evidence",[]),r.get("unresolved",[])
-                    if recognized:
-                        candidate,evidence=recognized
                     m=validate_manifest(candidate)
                     if m.get("schema_version",1)!=body.schema_version:raise ValueError("Draft schema version does not match requested grammar")
                     constraint_review=review_draft(body.statement,m,evidence,unresolved)
