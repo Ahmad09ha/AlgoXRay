@@ -204,7 +204,8 @@ def _chains(text):
     # which the normal form joins: it is blanked before the lines are joined.
     text = re.sub(r"(?m)^([ \t]*)[-−–](?=[ \t]+\d)", r"\1 ", text)
     flat = re.sub(r"([(\[,;≤<≥>=]\s*)-\s+(?=\d)", r"\1-", norm(text))
-    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), flat)
+    from .v4_clause_coverage import mask_groups
+    masked = mask_groups(flat)
     return _chain(masked)
 
 
@@ -857,6 +858,10 @@ def correct(statement, manifest):
         # never "no two adjacent ..." (938B).
         two = no_two(norm(s["text"])) if s["inside"] else None
         # "the values are never repeated" states distinct values too (not under "not guaranteed").
+        from .v4_clause_coverage import _INPUT_WIDE
+        if (s["inside"] and _INPUT_WIDE.search(s["text"]) and not named_fields(norm(s["text"]), list(fields))
+                and sum(1 for f in fields.values() if f.get("kind") == "ints") > 1):
+            continue  # checker round 5: "all numbers in the input are distinct" is not one list's unique
         distinct = s["inside"] and (stated(_UNIQUE, norm(s["text"])) is not None or
                                     (REPEAT_NEG.search(norm(s["text"])) is not None and not _NOT_GUARANTEED.search(norm(s["text"]))))
         if not s["inside"] or not (distinct or two):

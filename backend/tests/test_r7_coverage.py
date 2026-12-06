@@ -655,3 +655,110 @@ def test_e2_wordings_that_state_or_deny_nothing_more():
     s = doc("The first line contains n (1 ≤ n ≤ 100). The second line contains n integers a_i (-5 ≤ a_i ≤ 100). The numbers are not zero.")
     c = run(s, ir([[i("n", 1, 100)], [a_list(min=-5)]]))
     assert blocked(c, "not zero")
+
+
+# --- checker round 5 ------------------------------------------------------------------------------
+
+def test_da_shared_predicate_over_every_coordinated_field():
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    for inp, quote in (("The only line contains x and y (1 ≤ x, y ≤ 100, x, y are even).", "1 ≤ x, y ≤ 100, x, y are even"),
+                       ("The only line contains x and y (1 ≤ x, y ≤ 100). x and y both are even.", "x and y both are even."),
+                       ("The only line contains x and y (1 ≤ x, y ≤ 100). x is even and so is y.", "x is even and so is y.")):
+        s = doc(inp)
+        assert any("even" in u or "so is y" in u for u in gate(s, xy, [(even("y"), quote)])), inp
+        assert any("even" in u or "so is y" in u for u in gate(s, xy, [(even("x"), quote)])), inp
+        assert not any("even" in u or "so is y" in u for u in gate(s, xy, [({"all": [even("x"), even("y")]}, quote)])), inp
+        # The compiled draft: only y's parity in the draft never validates.
+        c = run(s, ir([xy], constraints=[{"predicate": even("y"), "quote": quote}]))
+        assert c["compiler"]["status"] == "needs_review" or not legal(c["manifest"], "3 4"), inp
+
+
+def test_db_input_wide_distinctness_needs_every_list():
+    s = doc("The first line contains n and m (1 ≤ n, m ≤ 100). The second line contains n integers a_i (1 ≤ a_i ≤ 100). "
+            "The third line contains m integers b_i (1 ≤ b_i ≤ 100). All numbers in the input are distinct.")
+    a = {"name": "a", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "unique": True}
+    b = {"name": "b", "kind": "ints", "min": 1, "max": 100, "length_from": "m", "unique": True}
+    c = run(s, ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "All numbers in the input are distinct")
+    for clause in ("All the given numbers are distinct.", "No two numbers in the input are equal."):
+        c = run(s.replace("All numbers in the input are distinct.", clause), ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+        assert c["compiler"]["status"] == "needs_review", clause
+    # One list only: "all the given numbers" is that list.
+    s1 = doc(LIST + "All the given numbers are distinct.")
+    c = run(s1, ir([[i("n", 1, 100)], [a_list()]]))
+    assert c["compiler"]["status"] == "draft_validated", c["compiler"]["blockers"]
+    assert not legal(c["manifest"], "2\n5 5")
+
+
+def test_group_of_fields_without_a_leading_number_is_cited():
+    s = doc("The only line contains x and y (x, y ≤ 100, x ≥ 1, y ≥ 1).")
+    c = run(s, ir([[i("x", 1, 100), i("y", 1, 100)]]))
+    assert not blocked(c, "x.max") and not blocked(c, "y.max"), c["compiler"]["blockers"]
+    assert c["compiler"]["status"] == "draft_validated", c["compiler"]["blockers"]
+
+
+# --- checker notes on 648a309 -------------------------------------------------------------------
+
+TWO_LISTS = ("The first line contains n and m (1 ≤ n, m ≤ 100). The second line contains n integers a_i (1 ≤ a_i ≤ 100). "
+             "The third line contains m integers b_i (1 ≤ b_i ≤ 100). ")
+
+
+def test_dbp_unnamed_distinctness_never_guesses_one_of_several_lists():
+    a = {"name": "a", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "unique": True}
+    b = {"name": "b", "kind": "ints", "min": 1, "max": 100, "length_from": "m", "unique": True}
+    for clause in ("The given numbers are pairwise distinct.", "All of the numbers are distinct.",
+                   "These numbers are pairwise distinct.", "The numbers in the two arrays are pairwise distinct."):
+        c = run(doc(TWO_LISTS + clause), ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+        assert c["compiler"]["status"] == "needs_review", (clause, c["compiler"]["blockers"])
+    # A clause that names its list still maps by that list's unique.
+    c = run(doc(TWO_LISTS + "The numbers b_i are pairwise distinct."), ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+    assert not any("pairwise distinct" in x for x in c["compiler"]["blockers"]), c["compiler"]["blockers"]
+
+
+def test_dap_other_ellipsis_wordings_repeat_the_predicate():
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    for tail in ("x is even, as is y.", "x is even, y too.", "x is even and y as well.", "x is even and also y.",
+                 "x is even; the same holds for y."):
+        s = doc("The only line contains x and y (1 ≤ x, y ≤ 100). " + tail)
+        quote = tail
+        rest = lambda constraints: [u for u in gate(s, xy, constraints) if "≤" not in u]  # the bounds have no evidence here
+        assert rest([(even("x"), quote)]), tail
+        assert not rest([({"all": [even("x"), even("y")]}, quote)]), (tail, rest([({"all": [even("x"), even("y")]}, quote)]))
+
+
+def test_comparison_before_a_coordinated_subject_is_not_part_of_it():
+    s = doc("The first line contains n and x, y (1 ≤ n ≤ 100, x, y ≤ 100, x, y are even).")
+    f = [i("n", 1, 100), i("x", 1, 100), i("y", 1, 100)]
+    even = lambda v: {"eq": [{"mod": [{"ref": v}, 2]}, 0]}
+    quote = "1 ≤ n ≤ 100, x, y ≤ 100, x, y are even"
+    assert not any("even" in u for u in gate(s, f, [({"all": [even("x"), even("y")]}, quote)]))
+
+
+# --- final check of 4d2f119 -----------------------------------------------------------------------
+
+def test_o1_distinctness_of_the_one_list_its_sentence_describes():
+    head = "The first line contains n and k (1 ≤ n, k ≤ 100). "
+    rows = lambda: [[i("n", 1, 100), i("k", 1, 100)], [a_list(unique=True)]]
+    for tail in ("The second line contains n integers a_i (1 ≤ a_i ≤ 100), all distinct.",
+                 "The second line contains n integers a_i (1 ≤ a_i ≤ 100). These integers are pairwise distinct."):
+        c = run(doc(head + tail), ir(rows()))
+        assert c["compiler"]["status"] == "draft_validated", (tail, c["compiler"]["blockers"])
+        assert not legal(c["manifest"], "2 1\n5 5")
+    # Two lists described before "These numbers": ambiguous, it keeps blocking (D-B').
+    a = {"name": "a", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "unique": True}
+    b = {"name": "b", "kind": "ints", "min": 1, "max": 100, "length_from": "m", "unique": True}
+    c = run(doc(TWO_LISTS + "These numbers are pairwise distinct."), ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+    assert c["compiler"]["status"] == "needs_review"
+
+
+def test_a6_likewise_repeats_the_predicate():
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    for inner in ("1 ≤ x, y ≤ 100, x is even, likewise y", "1 ≤ x, y ≤ 100, x is even, similarly y",
+                  "1 ≤ x, y ≤ 100, x is even, the same for y"):
+        s = doc("The only line contains x and y (%s)." % inner)
+        rest = lambda constraints: [u for u in gate(s, xy, constraints) if "≤ 100" not in u or "even" in u]
+        assert rest([(even("x"), inner)]), inner
+        assert not rest([({"all": [even("x"), even("y")]}, inner)]), (inner, rest([({"all": [even("x"), even("y")]}, inner)]))

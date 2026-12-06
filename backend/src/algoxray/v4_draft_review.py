@@ -199,8 +199,8 @@ _PRODUCT=r"\s*(<|≤)\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:·|⋅|\\cdot|\*|×|\\times
 
 def chain_numbers(quote):
     """R7: exact values of the numeric terms of the quote's comparison chains (10^6 - 1 is 999999)."""
-    from .v4_clause_coverage import _chain,_numeric,norm,_VAR_GROUP,GROUP_SEP
-    masked=_VAR_GROUP.sub(lambda m:m.group(1)+m.group(2).replace(",",GROUP_SEP),norm(quote))
+    from .v4_clause_coverage import _chain,_numeric,norm,mask_groups
+    masked=mask_groups(norm(quote))
     return {v for terms,_ in _chain(masked) for _,term in terms if (v:=_numeric(term)) is not None}
 
 def product_bound(quote,field,fields):
