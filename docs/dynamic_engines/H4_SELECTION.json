@@ -1,0 +1,483 @@
+{
+ "seed": 20261206,
+ "ratings": [
+  800,
+  900,
+  1000,
+  1100,
+  1200,
+  1300,
+  1400,
+  1500
+ ],
+ "per_rating": 5,
+ "excluded_tags": [
+  "*special",
+  "constructive algorithms",
+  "interactive"
+ ],
+ "excluded_used": 228,
+ "pool": {
+  "1400": 316,
+  "1100": 332,
+  "800": 837,
+  "1000": 307,
+  "1200": 321,
+  "1300": 344,
+  "1500": 342,
+  "900": 268
+ },
+ "problems": [
+  {
+   "id": "239A",
+   "rating": 1200,
+   "name": "Two Bags of Potatoes",
+   "tags": [
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/239/A",
+   "group": "H4"
+  },
+  {
+   "id": "2149C",
+   "rating": 900,
+   "name": "MEX rose",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2149/C",
+   "group": "H4"
+  },
+  {
+   "id": "88B",
+   "rating": 1500,
+   "name": "Keyboard",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/88/B",
+   "group": "H4"
+  },
+  {
+   "id": "439A",
+   "rating": 900,
+   "name": "Devu, the Singer and Churu, the Joker",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/439/A",
+   "group": "H4"
+  },
+  {
+   "id": "1244A",
+   "rating": 800,
+   "name": "Pens and Pencils",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1244/A",
+   "group": "H4"
+  },
+  {
+   "id": "400A",
+   "rating": 1000,
+   "name": "Inna and Choose Options",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/400/A",
+   "group": "H4"
+  },
+  {
+   "id": "2258B1",
+   "rating": 900,
+   "name": "Carrot Chopdown (Easy Version)",
+   "tags": [
+    "brute force",
+    "games",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2258/B1",
+   "group": "H4"
+  },
+  {
+   "id": "1855B",
+   "rating": 900,
+   "name": "Longest Divisors Interval",
+   "tags": [
+    "brute force",
+    "combinatorics",
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1855/B",
+   "group": "H4"
+  },
+  {
+   "id": "2060D",
+   "rating": 1100,
+   "name": "Subtract Min Sort",
+   "tags": [
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2060/D",
+   "group": "H4"
+  },
+  {
+   "id": "1618C",
+   "rating": 1100,
+   "name": "Paint the Array",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1618/C",
+   "group": "H4"
+  },
+  {
+   "id": "593A",
+   "rating": 1200,
+   "name": "2Char",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/593/A",
+   "group": "H4"
+  },
+  {
+   "id": "1009B",
+   "rating": 1400,
+   "name": "Minimum Ternary String",
+   "tags": [
+    "greedy",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1009/B",
+   "group": "H4"
+  },
+  {
+   "id": "2154A",
+   "rating": 800,
+   "name": "Notelock",
+   "tags": [
+    "greedy",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2154/A",
+   "group": "H4"
+  },
+  {
+   "id": "1638C",
+   "rating": 1300,
+   "name": "Inversion Graph",
+   "tags": [
+    "data structures",
+    "dsu",
+    "graphs",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1638/C",
+   "group": "H4"
+  },
+  {
+   "id": "195A",
+   "rating": 1000,
+   "name": "Let's Watch Football",
+   "tags": [
+    "binary search",
+    "brute force",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/195/A",
+   "group": "H4"
+  },
+  {
+   "id": "1851D",
+   "rating": 1300,
+   "name": "Prefix Permutation Sums",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1851/D",
+   "group": "H4"
+  },
+  {
+   "id": "584A",
+   "rating": 1000,
+   "name": "Olesya and Rodion",
+   "tags": [
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/584/A",
+   "group": "H4"
+  },
+  {
+   "id": "2152C",
+   "rating": 1400,
+   "name": "Triple Removal",
+   "tags": [
+    "data structures",
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2152/C",
+   "group": "H4"
+  },
+  {
+   "id": "2266E",
+   "rating": 1400,
+   "name": "Prime Destruction",
+   "tags": [
+    "brute force",
+    "dp",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2266/E",
+   "group": "H4"
+  },
+  {
+   "id": "1095B",
+   "rating": 900,
+   "name": "Array Stabilization",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1095/B",
+   "group": "H4"
+  },
+  {
+   "id": "1203C",
+   "rating": 1300,
+   "name": "Common Divisors",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1203/C",
+   "group": "H4"
+  },
+  {
+   "id": "450A",
+   "rating": 1000,
+   "name": "Jzzhu and Children",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/450/A",
+   "group": "H4"
+  },
+  {
+   "id": "1692A",
+   "rating": 800,
+   "name": "Marathon",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1692/A",
+   "group": "H4"
+  },
+  {
+   "id": "2002C",
+   "rating": 1200,
+   "name": "Black Circles",
+   "tags": [
+    "brute force",
+    "geometry",
+    "greedy",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2002/C",
+   "group": "H4"
+  },
+  {
+   "id": "2267C",
+   "rating": 1200,
+   "name": "GCD Treasury",
+   "tags": [
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2267/C",
+   "group": "H4"
+  },
+  {
+   "id": "1371C",
+   "rating": 1300,
+   "name": "A Cookie for You",
+   "tags": [
+    "greedy",
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1371/C",
+   "group": "H4"
+  },
+  {
+   "id": "1703E",
+   "rating": 1200,
+   "name": "Mirror Grid",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1703/E",
+   "group": "H4"
+  },
+  {
+   "id": "147A",
+   "rating": 1300,
+   "name": "Punctuation",
+   "tags": [
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/147/A",
+   "group": "H4"
+  },
+  {
+   "id": "771A",
+   "rating": 1500,
+   "name": "Bear and Friendship Condition",
+   "tags": [
+    "dfs and similar",
+    "dsu",
+    "graphs"
+   ],
+   "url": "https://codeforces.com/problemset/problem/771/A",
+   "group": "H4"
+  },
+  {
+   "id": "735A",
+   "rating": 800,
+   "name": "Ostap and Grasshopper",
+   "tags": [
+    "implementation",
+    "strings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/735/A",
+   "group": "H4"
+  },
+  {
+   "id": "975B",
+   "rating": 1100,
+   "name": "Mancala",
+   "tags": [
+    "brute force",
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/975/B",
+   "group": "H4"
+  },
+  {
+   "id": "1081C",
+   "rating": 1500,
+   "name": "Colorful Bricks",
+   "tags": [
+    "combinatorics",
+    "dp",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1081/C",
+   "group": "H4"
+  },
+  {
+   "id": "2241A",
+   "rating": 800,
+   "name": "Divide and Conquer",
+   "tags": [
+    "greedy",
+    "math",
+    "number theory"
+   ],
+   "url": "https://codeforces.com/problemset/problem/2241/A",
+   "group": "H4"
+  },
+  {
+   "id": "967A",
+   "rating": 1100,
+   "name": "Mind the Gap",
+   "tags": [
+    "implementation"
+   ],
+   "url": "https://codeforces.com/problemset/problem/967/A",
+   "group": "H4"
+  },
+  {
+   "id": "1141A",
+   "rating": 1000,
+   "name": "Game 23",
+   "tags": [
+    "implementation",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1141/A",
+   "group": "H4"
+  },
+  {
+   "id": "485A",
+   "rating": 1400,
+   "name": "Factory",
+   "tags": [
+    "implementation",
+    "math",
+    "matrices"
+   ],
+   "url": "https://codeforces.com/problemset/problem/485/A",
+   "group": "H4"
+  },
+  {
+   "id": "1676H2",
+   "rating": 1500,
+   "name": "Maximum Crossings (Hard Version)",
+   "tags": [
+    "data structures",
+    "divide and conquer",
+    "sortings"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1676/H2",
+   "group": "H4"
+  },
+  {
+   "id": "1492C",
+   "rating": 1500,
+   "name": "Maximum width",
+   "tags": [
+    "binary search",
+    "data structures",
+    "dp",
+    "greedy",
+    "two pointers"
+   ],
+   "url": "https://codeforces.com/problemset/problem/1492/C",
+   "group": "H4"
+  },
+  {
+   "id": "630H",
+   "rating": 1400,
+   "name": "Benches",
+   "tags": [
+    "combinatorics",
+    "math"
+   ],
+   "url": "https://codeforces.com/problemset/problem/630/H",
+   "group": "H4"
+  },
+  {
+   "id": "938B",
+   "rating": 1100,
+   "name": "Run For Your Prize",
+   "tags": [
+    "brute force",
+    "greedy"
+   ],
+   "url": "https://codeforces.com/problemset/problem/938/B",
+   "group": "H4"
+  }
+ ]
+}
