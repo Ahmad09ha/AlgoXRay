@@ -24,7 +24,7 @@ import re
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
                                  WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm,
-                                 _ID, _numeric, linear_relation, stated, _NO_TWO, _NEIGHBOURS)
+                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
 _ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
@@ -812,10 +812,19 @@ def correct(statement, manifest):
     for (s, about) in zip(sentences, subj):
         # R7: "No two prizes are located at the same position" says the same as "distinct",
         # never "no two adjacent ..." (938B).
-        if not s["inside"] or not (stated(_UNIQUE, norm(s["text"])) or
-                                   (_NO_TWO.search(s["text"]) and not _NEIGHBOURS.search(s["text"]))):
+        two = no_two(norm(s["text"])) if s["inside"] else None
+        distinct = s["inside"] and stated(_UNIQUE, norm(s["text"])) is not None
+        if not s["inside"] or not (distinct or two):
+            continue
+        # Checker R1: "no two X are equal" sets unique only on an integer list, never for text
+        # items, and only on the list the sentence names when it names one.
+        if not distinct and _STRINGY.search(two.group("noun")):
             continue
         lists = [n for n in about if fields[n].get("kind") == "ints" and not fields[n].get("unique")]
+        if not distinct:
+            named = named_fields(norm(s["text"]), list(fields))
+            if named:
+                lists = [n for n in lists if n in named]
         if len(lists) != 1:
             continue
         f = fields[lists[0]]

@@ -33,6 +33,8 @@ from .v4_draft_review import notation, literal_numbers
 LEGACY_SEMANTIC = {"choices", "ones", "separator", "required_groups", "exclude_repeated_token",
                    "max_from_factor", "positive_steps_from", "flow_role", "length_from"}
 GROUP_SEP = "\x00"
+# Legacy attributes that fix a word's whole syntax (a separated sum, required groups).
+_LEGACY_SYNTAX = {"separator", "required_groups", "exclude_repeated_token", "flow_role", "positive_steps_from"}
 
 
 def _pre(text):
@@ -93,6 +95,16 @@ _MARKER_PREFIX = re.compile(r"^(?:it(?:'|\u2019| i)s (?:also )?guaranteed,? that
 # R7: a sentence that opens with hacks ("In hacks ...", "For hacks ...") describes the
 # input a hacker may give, not a guarantee about the tests (1244A); it is listed, not mapped.
 _HACK = re.compile(r"^\W*(?:(?:in|for|during|when making)\s+(?:the\s+|a\s+)?hacks?\b|hacks?\b)", re.I)
+# R7 (checker R2): a sentence that also speaks of the tests ("Hacks and tests both satisfy ...")
+# states a guarantee of the tests too; it is read like any other sentence.
+_HACK_TESTS = re.compile(r"\b(?:tests?|testing)\b(?!\s*cases?)|\bboth\b|\bas well\b|\balso\b|\bjury\b", re.I)
+
+
+def hack_only(sentence):
+    """R7: the sentence opens with hacks and says nothing about the tests themselves."""
+    return _HACK.match(sentence) is not None and not _HACK_TESTS.search(sentence)
+
+
 # R7: a guarantee that something exists or relates two inputs ("t is a subsequence of s",
 # "there is at least one beautiful sequence") needs a constraint that states it (1492C).
 _EXISTS = re.compile(r"\bthere (?:is|are|exists?|will be) (?:always )?(?:at least one|exactly one|an?|some)\b"
@@ -102,15 +114,35 @@ _EXISTS = re.compile(r"\bthere (?:is|are|exists?|will be) (?:always )?(?:at leas
 # R7: a flag word under a negation states no requirement: "not guaranteed to be distinct",
 # "not necessarily sorted", "need not be connected" (593A). "may"/"can" do not negate:
 # "a_i can be any distinct integers" still requires distinct values.
-_NEGATED = re.compile(r"(?:\bnot\b|n't\b|\bnever\b|\bnecessarily\b)[\w\s,'-]{0,30}$", re.I)
+# Checker R4: the negation must be in the flag word's own clause ("not zero and are pairwise
+# distinct" still states distinctness), and "necessarily" alone does not negate.
+_NEGATED = re.compile(r"(?:\bnot\b|n't\b|\bnever\b|\bneither\b|\bnor\b|\bno longer\b)[\w\s'-]{0,40}$", re.I)
+_CLAUSE_CUT = re.compile(r"[,;:()]|\band\b|\bbut\b|\bwhile\b|\bwhereas\b|\bor\b", re.I)
 # A guarantee about the solution, not the input format: the manifest cannot
 # state it, so it is listed for the operator instead of blocking.
 # R7: "the words are not guaranteed to be distinct" is no guarantee at all (1363A, 593A).
 _NOT_GUARANTEED = re.compile(r"(?:\bnot|n't|\bnever)\s+(?:\w+\s+)?guaranteed\b|\bno guarantee", re.I)
 _ORACLE = re.compile(r"\b(?:answer|solution)s?\s+(?:always\s+)?exists?\b|\bthere (?:is|exists) (?:always )?(?:at least one |an? )?(?:valid )?(?:answer|solution)\b|\b(?:answer|solution) (?:is|will be) (?:always )?(?:possible|defined)\b", re.I)
-_NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bnecessarily )(?<!\bmay not be )(?<!\bneed not be )"
+# Checker: "necessarily distinct" (without "not") is a requirement, not a negation.
+_NOT = r"(?<!\bnot )(?<!\bnot necessarily )(?<!\bmay not be )(?<!\bneed not be )"
 _GRAPH_CONTEXT = re.compile(r"\b(?:vert(?:ex|ices)|nodes?|edges?|graph)\b", re.I)
-_NO_TWO = re.compile(r"\bno two\s+(?:[\w-]+\s+){0,3}?(?:are|is|have|has|share|lie|located|coincide|stand|occupy|equal)\b", re.I)
+# Checker R1: only wording that means "equal values": are equal / identical / the same,
+# coincide, have the same (or equal) value, are located at the same position. Never "have the
+# same remainder", "share a divisor", "are equal modulo 3", "have equal parity".
+_NO_TWO = re.compile(r"\bno two\s+(?P<noun>(?:[\w-]+\s+){0,3}?)(?:are\s+(?:equal|identical|the same)|coincide|"
+                     r"have\s+(?:the same|equal)\s+values?|are\s+(?:located|placed|situated)\s+(?:at|in|on)\s+the\s+same\s+"
+                     r"(?:position|point|place|cell|coordinate)|lie\s+(?:at|in|on)\s+the\s+same\s+(?:position|point|place|cell))\b", re.I)
+_NO_TWO_TAIL = re.compile(r"^\s*(?:modulo|mod|in|by|under|after|when|with|as|remainders?|parity|divisors?|digits?|lengths?|colou?rs?|sums?|bits?)\b", re.I)
+# A noun of text items: their equality is not the distinctness of an integer list.
+_STRINGY = re.compile(r"\b(?:strings?|words?|names?|lines?|logins?|passwords?|letters?|characters?|rows?|columns?|substrings?)\b", re.I)
+
+
+def no_two(text):
+    """The "no two X are equal" match that states distinct values, else None."""
+    m = _NO_TWO.search(text)
+    if not m or _NO_TWO_TAIL.match(text[m.end():]) or _NEIGHBOURS.search(text):
+        return None
+    return m
 _NEIGHBOURS = re.compile(r"\b(?:adjacent|consecutive|neighbou?ring|neighbou?rs?|successive|in a row)\b", re.I)
 _SIMPLE = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:self-?loops?|loops?|multiple|parallel|duplicate|repeated)\b|"
                      r"\b(?:does not|doesn't|do not|don't|cannot|can't|will not|won't)\s+(?:contain|have)\s+(?:any\s+)?(?:self-?loops?|loops?|multiple|parallel)\b|"
@@ -293,12 +325,196 @@ def linear_relation(left, op, right):
 
 def negated(text, m):
     """True when the flag word matched by `m` is under a negation in its clause."""
-    return _NEGATED.search(text[max(0, m.start() - 60):m.start()]) is not None
+    before = _CLAUSE_CUT.split(text[max(0, m.start() - 80):m.start()])[-1]
+    return _NEGATED.search(before) is not None
 
 
 def stated(rx, text):
     """The first match of a flag word that is not negated, else None."""
     return next((m for m in rx.finditer(text) if not negated(text, m)), None)
+
+
+# --- Checker G3: a comparison of integer fields in an exact normal form ----------------------------
+# A side is a polynomial over int fields with integer coefficients, divided by a product of fields
+# whose minimum is at least 1 (so "n/k <= 10^5" is n <= 10^5*k). A comparison becomes "P <= 0"
+# (P < 0 is P + 1 <= 0 on integers), "P = 0" or "P != 0" with a fixed sign. Two comparisons state
+# the same clause only when their normal forms are equal: same operator, same expression, same number.
+
+_OPNAME = {"≤": "le", "<": "lt", "≥": "ge", ">": "gt", "=": "eq", "≠": "ne"}
+
+
+def _padd(a, b):
+    r = dict(a)
+    for k, v in b.items():
+        r[k] = r.get(k, 0) + v
+    return {k: v for k, v in r.items() if v}
+
+
+def _pmul(a, b):
+    r = {}
+    for k1, v1 in a.items():
+        for k2, v2 in b.items():
+            k = tuple(sorted(k1 + k2))
+            r[k] = r.get(k, 0) + v1 * v2
+    return {k: v for k, v in r.items() if v}
+
+
+def _pneg(a):
+    return {k: -v for k, v in a.items()}
+
+
+def _pconst(c):
+    return {(): c} if c else {}
+
+
+def _int_field(mf, name):
+    found = [f for f in mf.named([name]) if mf.fields[f].get("kind") == "int"]
+    return found[0] if len(found) == 1 else None
+
+
+def _positive(mf, poly):
+    """A single monomial with a positive coefficient over fields whose minimum is at least 1."""
+    return (len(poly) == 1 and next(iter(poly.values())) > 0
+            and all(type(mf.fields[x].get("min")) is int and mf.fields[x]["min"] >= 1 for x in next(iter(poly))))
+
+
+def _side(mf, text):
+    """(numerator, denominator) polynomials of a chain term, or None when it is not exact arithmetic on int fields."""
+    t = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "", text).replace("·", "*").replace("×", "*")
+    tokens = re.findall(r"\d+|%s|[-+*/^()]|\S" % _ID, t)
+    pos = [0]
+
+    def peek():
+        return tokens[pos[0]] if pos[0] < len(tokens) else None
+
+    def take():
+        pos[0] += 1
+        return tokens[pos[0] - 1]
+
+    def atom():
+        x = peek()
+        if x is None:
+            raise ValueError
+        take()
+        if x == "(":
+            v = expr()
+            if take() != ")":
+                raise ValueError
+            return v
+        if x.isdigit():
+            return _pconst(int(x)), {(): 1}
+        f = _int_field(mf, x) if re.fullmatch(_ID, x) else None
+        if not f:
+            raise ValueError
+        return {(f,): 1}, {(): 1}
+
+    def power():
+        n, d = atom()
+        if peek() == "^":
+            take()
+            en, ed = unary()
+            if set(n) - {()} or set(en) - {()} or d != {(): 1} or ed != {(): 1}:
+                raise ValueError
+            e = en.get((), 0)
+            if not 0 <= e <= 63:
+                raise ValueError
+            n = _pconst(n.get((), 0) ** e)
+        return n, d
+
+    def unary():
+        if peek() == "-":
+            take()
+            n, d = unary()
+            return _pneg(n), d
+        if peek() == "+":
+            take()
+        return power()
+
+    def term():
+        n, d = unary()
+        while peek() is not None and peek() not in ("+", "-", ")"):
+            division = False
+            if peek() in ("*", "/"):
+                division = take() == "/"
+            n2, d2 = unary()  # an operator, or an implicit product: 2k, 2(n+1)
+            if division:
+                if not _positive(mf, n2):
+                    raise ValueError
+                n, d = _pmul(n, d2), _pmul(d, n2)
+            else:
+                n, d = _pmul(n, n2), _pmul(d, d2)
+        return n, d
+
+    def expr():
+        n, d = term()
+        while peek() in ("+", "-"):
+            sign = take()
+            n2, d2 = term()
+            n2 = _pneg(n2) if sign == "-" else n2
+            n, d = _padd(_pmul(n, d2), _pmul(n2, d)), _pmul(d, d2)
+        return n, d
+
+    try:
+        value = expr()
+    except (ValueError, IndexError, RecursionError, TypeError):
+        return None
+    return value if pos[0] == len(tokens) else None
+
+
+def _normal(poly, op):
+    if op in ("ge", "gt"):
+        poly, op = _pneg(poly), {"ge": "le", "gt": "lt"}[op]
+    if op == "lt":
+        poly, op = _padd(poly, _pconst(1)), "le"
+    if op in ("eq", "ne") and poly and poly[min(poly)] < 0:
+        poly = _pneg(poly)
+    return op, frozenset(poly.items())
+
+
+def clause_form(mf, left, op, right):
+    """The exact normal form of "left op right" over int fields, or None."""
+    if op not in _OPNAME or GROUP_SEP in left + right:
+        return None
+    a, b = _side(mf, left), _side(mf, right)
+    if a is None or b is None:
+        return None
+    # Denominators are positive: a/d1 op b/d2  <=>  a*d2 op b*d1.
+    return _normal(_padd(_pmul(a[0], b[1]), _pneg(_pmul(b[0], a[1]))), _OPNAME[op])
+
+
+def _pred_poly(mf, e):
+    if type(e) is int:
+        return _pconst(e)
+    if type(e) is not dict or len(e) != 1:
+        return None
+    (k, v), = e.items()
+    if k == "ref" and type(v) is str and mf.fields.get(v, {}).get("kind") == "int":
+        return {(v,): 1}
+    if k in ("add", "sub", "mul") and type(v) is list and v:
+        parts = [_pred_poly(mf, x) for x in v]
+        if any(p is None for p in parts) or (k != "add" and len(parts) != 2):
+            return None
+        if k == "sub":
+            return _padd(parts[0], _pneg(parts[1]))
+        out = parts[0]
+        for p in parts[1:]:
+            out = _padd(out, p) if k == "add" else _pmul(out, p)
+        return out
+    return None
+
+
+def predicate_forms(mf, predicate):
+    """Normal forms of the comparisons a declared predicate asserts (itself, or each member of "all")."""
+    if type(predicate) is not dict or len(predicate) != 1:
+        return set()
+    (k, v), = predicate.items()
+    if k == "all" and type(v) is list:
+        return set().union(*(predicate_forms(mf, x) for x in v)) if v else set()
+    if k in ("le", "lt", "ge", "gt", "eq", "ne") and type(v) is list and len(v) == 2:
+        a, b = _pred_poly(mf, v[0]), _pred_poly(mf, v[1])
+        if a is not None and b is not None:
+            return {_normal(_padd(a, _pneg(b)), k)}
+    return set()
 
 
 def _idents(term):
@@ -381,7 +597,7 @@ def source_clauses(statement):
                 sentence = line[x:y]
                 if not sentence.strip() or (not inside and not _MARKER.search(sentence) and not _GIVEN.search(sentence)):
                     continue
-                if _HACK.match(sentence):
+                if hack_only(sentence):
                     continue
                 end = line_at + x + len(sentence.rstrip(" .;:"))
                 for seg_at, seg in _segments(sentence, line_at + x):
@@ -400,7 +616,7 @@ def hack_sentences(statement):
     out = []
     for line in s[head.end():head.end() + tail.start()].split("\n"):
         cuts = [0] + [m.end() for m in _SENTENCE.finditer(line)] + [len(line)]
-        out += [line[x:y].strip() for x, y in zip(cuts, cuts[1:]) if _HACK.match(line[x:y])]
+        out += [line[x:y].strip() for x, y in zip(cuts, cuts[1:]) if hack_only(line[x:y])]
     return out
 
 
@@ -469,6 +685,8 @@ class _Manifest:
         # DE-15: w_i names the list "weights" when the sentence is about its line.
         from .v4_auto_cite import symbol_aliases
         self.aliases = symbol_aliases(statement, manifest) if statement else {}
+        self.statement = statement
+        self._about = None
 
     def spans(self, quote):
         q = norm(quote)
@@ -528,13 +746,34 @@ class _Manifest:
                 continue
             text = json.dumps(predicate)
             refs = set(re.findall(r'"(?:ref|len|sum|min_of|max_of|distinct|of)": "([A-Za-z][A-Za-z0-9_]*)"', text))
-            if value is not None and not {value, value - 1, value + 1} & {int(x) for x in re.findall(r"(?<![\w\"])-?\d+(?![\w\"])", text)}:
+            # Checker G3: the exact number, never a neighbour of it.
+            if value is not None and value not in {int(x) for x in re.findall(r"(?<![\w\"])-?\d+(?![\w\"])", text)}:
                 continue
             if every and named and not named <= refs:
                 continue
             if not named or refs & named:
                 return "constraint"
         return None
+
+    def constraint_form(self, start, end, form):
+        """Checker G3: a declared constraint quoting the clause asserts the same comparison
+        (equal normal form: operator, expression and number)."""
+        for predicate, spans in self.constraints:
+            if self.covers(spans, start, end) and form in predicate_forms(self, predicate):
+                return "constraint"
+        return None
+
+    def sentence_lists(self, clause):
+        """Integer lists that the source sentences holding this clause are about (v4_auto_cite.subjects)."""
+        if self._about is None:
+            from .v4_auto_cite import source_sentences, subjects
+            found = source_sentences(self.statement) if self.statement else []
+            self._about = [(norm(s["text"]), about) for s, about in zip(found, subjects(found, self.manifest))] if found else []
+        out = set()
+        for text, about in self._about:
+            if clause and clause in text:
+                out |= {n for n in about if self.fields.get(n, {}).get("kind") == "ints"}
+        return out
 
     def legacy_at(self, start, end):
         for field, attr, spans in self.evidence:
@@ -562,7 +801,7 @@ class _Manifest:
         return None
 
 
-def _number_atom(mf, value, start, end, names, aggregate, across, context=()):
+def _number_atom(mf, value, start, end, names, aggregate, across, context=(), form=None, span=None):
     if aggregate:
         # A total over all cases is the repeat total (DE-16); within one body, a constraint.
         if across or mf.repeat:
@@ -590,7 +829,13 @@ def _number_atom(mf, value, start, end, names, aggregate, across, context=()):
     if mf.repeat and not named and mf.covers(mf.repeat_spans, start, end) and \
             value in {v for v in (mf.repeat.get("min"), mf.repeat.get("max"), mf.repeat.get("declared_max")) if type(v) is int}:
         return "repeat"
-    return mf.constraint_at(start, end, names) or mf.legacy_at(start, end)
+    # Checker G2/G3: a constraint states the bound only if it asserts the same comparison; one
+    # that cannot be read as such must at least name every field of the clause and its number.
+    if form is not None:
+        by = mf.constraint_form(*(span or (start, end)), form)
+    else:
+        by = mf.constraint_at(start, end, names, value=value, every=True)
+    return by or mf.legacy_at(start, end)
 
 
 def _excluded(mf, names, value):
@@ -659,13 +904,13 @@ def _relation(mf, left, op, right, start, end):
             descending = (op in "\u2265>") == later_is_right
             if (f.get("descending") if descending else f.get("sorted")) and (op not in "<>" or f.get("unique")):
                 return "%s.%s" % (f["name"], "descending" if descending else "sorted")
-        return mf.constraint_at(start, end, ln + rn)
+        return _relation_constraint(mf, left, op, right, start, end, ln + rn)
     if op == "\u2260":
         # Distinct endpoints: a simple graph, a tree or an acyclic graph has no loops.
         e = next((e for e in mf.edges if e.get("simple") or e.get("tree") or e.get("acyclic")), None)
         if e and not (lf | rf) - mf.edge_names:
             return "%s.%s" % (e["name"], next(k for k in ("simple", "tree", "acyclic") if e.get(k)))
-        return mf.constraint_at(start, end, ln + rn)
+        return _relation_constraint(mf, left, op, right, start, end, ln + rn)
     # m <= n(n-1)/2 over the edge list's vertex count.
     for e in mf.edges:
         n, m = e.get("vertices_from"), e.get("count_from")
@@ -690,10 +935,21 @@ def _relation(mf, left, op, right, start, end):
                     return "%s.max_from" % lst["name"]
                 if rel == "\u2265" and lst.get("min_from") == par["name"] and coef and factor == 1:
                     return "%s.min_from" % lst["name"]
-    return mf.constraint_at(start, end, ln + rn)
+    return _relation_constraint(mf, left, op, right, start, end, ln + rn)
+
+
+def _relation_constraint(mf, left, op, right, start, end, names):
+    """Checker G2/G3: a constraint states a relation clause only if it asserts the same
+    comparison (exact normal form); when the clause is not exact arithmetic on int fields
+    (list elements, indices), the constraint must at least name every field of the clause."""
+    form = clause_form(mf, left, op, right)
+    if form is not None:
+        return mf.constraint_form(start, end, form)
+    return mf.constraint_at(start, end, names, every=True)
 
 
 def _relation_atom(mf, left, op, right, start, end):
+    """Every member pair of a relation chain link must be stated."""
     found = []
     for a in _members(left):
         for b in _members(right):
@@ -715,11 +971,15 @@ def _word_atom(mf, word, start, end, graph):
             if e:return "%s.%s" % (e["name"], "simple" if e.get("simple") else "tree")
             # R7: "no two prizes are located at the same position" about the draft's only list,
             # which is unique; never "no two adjacent/consecutive ..." (938B).
-            lists = [f for f in mf.fields.values() if f.get("kind") == "ints"]
+            # Checker R1: only wording of equal values, about the list the clause names (or, when
+            # it names no field, the one list its sentence is about), never about text items.
             text = mf.flat[start:end]
-            if (not mf.edges and len(lists) == 1 and lists[0].get("unique") and _NO_TWO.search(text)
-                    and not _NEIGHBOURS.search(text)):
-                return "%s.unique" % lists[0]["name"]
+            two = no_two(text)
+            if not mf.edges and two and not _STRINGY.search(two.group("noun")):
+                named = {f for f in mf.prose_named(text) if mf.fields[f].get("kind") == "ints"}
+                lists = named or (mf.sentence_lists(text) if not mf.prose_named(text) else set())
+                if len(lists) == 1 and mf.fields[next(iter(lists))].get("unique"):
+                    return "%s.unique" % next(iter(lists))
             return mf.constraint_at(start,end)
         f = mf.ints("unique")
         if f and (word != "permutation" or mf.fields[f].get("max_from") or mf.fields[f].get("length_from")):
@@ -748,6 +1008,28 @@ def _verbal(mf, start, end, text=""):
             if f.get("kind") == "ints" and f.get(key) and {f["name"], f[key]} <= named:
                 return "%s.%s" % (f["name"], key)
     return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+
+
+_PREDICATE = re.compile(r"(?<![\w'])(%s)\s+(?:is|are)\s+((?:(?:not|always|also|strictly|all|pairwise|guaranteed to be|known to be)\s+)*)"
+                        r"([^,;:.()]{1,80})" % _ID, re.I)
+# What follows "x is" in a definition or a type, not a property: "n is the number of ...",
+# "s is a string of length n", "a_i are given", "c_i is 'R' if ...".
+_DEFINITION = re.compile(r"^(?:the|its|their|this|that|these|those|given|denoted|called|defined|described|written|used|read|"
+                         r"numbered|indexed|separated|listed|printed|as follows|followed|in|on|at|from|for|of|to)\b"
+                         r"|^(?:an?\s+)?(?:(?:positive|non-?negative|natural|single|binary|decimal|lowercase|uppercase|capital|small|"
+                         r"non-?empty|given|real|whole)\s+)*(?:integer|number|string|word|sequence|array|list|character|letter|digit|"
+                         r"line|matrix|grid|value|symbol|token)s?\b(?!\s+(?:such|that|which|where|with|whose|satisfying))"
+                         r"|\b(?:if|when|means|denotes|represents|corresponds|indicates|shows|describes)\b", re.I)
+
+
+def _predicate(mf, text):
+    """Checker G1: "<field> is/are <property>" that is not a definition; (text, subject), or None."""
+    for m in _PREDICATE.finditer(text):
+        subject, prop = m.group(1), m.group(3).strip()
+        if subject in ("a", "A", "I") or not mf.named([subject]) or not prop or _DEFINITION.search(prop):
+            continue
+        return m.group(0), subject
+    return None
 
 
 _DATA_TYPE = re.compile(r"\b\d+\s*-?\s*bits?\b[^.]*\b(?:integer|data|variable)?\s*types?\b", re.I)
@@ -795,11 +1077,15 @@ def _atoms(mf, at, text, graph):
                 if _compound(var) and not aggregate:
                     # R7: n+m != 0, n/k <= 10^5, 2k <= n: bounds of the single fields never
                     # state a bound of an expression; only a constraint about all of them does.
-                    by = mf.constraint_at(*span, names, value=v, every=True)
+                    form = clause_form(mf, t1, op, t2)
+                    by = mf.constraint_form(*span, form) if form is not None else None
                 elif op == "\u2260":
-                    by = _excluded(mf, names, v) or mf.constraint_at(*span, names, value=v, every=True)
+                    form = clause_form(mf, t1, op, t2)
+                    by = _excluded(mf, names, v) or (mf.constraint_form(*span, form) if form is not None
+                                                     else mf.constraint_at(*span, names, value=v, every=True))
                 else:
-                    by = _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across, _idents(text))
+                    form = None if aggregate else clause_form(mf, t1, op, t2)
+                    by = _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across, _idents(text), form, span)
                     if by and op == "=" and not aggregate and not by.startswith("constraint") and by != "repeat" \
                             and not _equal_values(mf, var, equalities.get(var.replace(" ", ""), [])):
                         by = None  # R7: "x = 5" is not stated by x.min = 5 alone
@@ -815,7 +1101,7 @@ def _atoms(mf, at, text, graph):
                 if index and any(_indexed_by(t, index) for t in (t1, t2)):
                     # R6: "p_i < i" bounds each element by its own index; no field
                     # bound states that, so only a constraint quoting it maps it.
-                    atoms.append({"kind": "relation", "text": label, "mapped_by": mf.constraint_at(at + o1, at + o2 + len(t2))})
+                    atoms.append({"kind": "relation", "text": label, "mapped_by": mf.constraint_at(at + o1, at + o2 + len(t2), _idents(t1) + _idents(t2), every=True)})
                     continue
                 if index:
                     continue  # "i <= n" of an index range
@@ -874,6 +1160,17 @@ def _atoms(mf, at, text, graph):
         span = (at + m.start(), at + m.end())
         covered = any(predicate in exact and mf.covers(spans, *span) for predicate, spans in mf.constraints)
         atoms.append({"kind": "parity", "text": m.group(0), "mapped_by": "constraint" if covered else None})
+    if not atoms:
+        # Checker G1: "n is not divisible by 3", "n is a power of two", "all a_i are pairwise
+        # coprime": a property of a field that no other atom reads must still be stated.
+        said = _predicate(mf, text)
+        if said:
+            # A field whose syntax is a verified legacy attribute (a separated sum "1+2+3") states
+            # the property of its own words; those attributes stay under manual semantic review.
+            legacy = next(("%s.%s" % (f, a) for f, a, _ in mf.evidence
+                           if a in _LEGACY_SYNTAX and f in mf.named([said[1]])), None)
+            atoms.append({"kind": "predicate", "text": show(said[0]),
+                          "mapped_by": mf.constraint_at(*whole, _idents(text), every=True) or mf.legacy_at(*whole) or legacy})
     return atoms
 
 
@@ -950,6 +1247,7 @@ def clause_coverage(statement, manifest, evidence, checks, constraints=(), repea
             hints[c["text"]] = repair_hint(atom, bool(mf.edges), c["text"])
     return {"complete": True, "clauses": result, "unmapped": unmapped, "hints": hints, "oracle_guarantees": oracle,
             "hack_notes": hack_sentences(statement),
+            "_fields": sorted(mf.fields),
             "_spans": [(c["start"], c["end"]) for c in result if c["status"] != "unmapped"], "_source": mf.flat}
 
 
@@ -1085,7 +1383,7 @@ def note_blocks(note, coverage):
     if unrepresentable(note):
         return True
     flat, mapped = coverage["_source"], coverage["_spans"]
-    if output_only(note):
+    if output_only(note, coverage.get("_fields", ())):
         return False  # R7: about the printed answer's format only; recorded for the operator
     if not _ABSENCE.search(note) and not _OUTPUT_TERMS.search(note):
         # DE-16: a note that is a verbatim source sentence already mapped by the
@@ -1130,13 +1428,24 @@ _OUTPUT_RISK = re.compile(r"\b(?:multiple|several|many|more than one|any (?:of|v
                           r"solutions?)\b", re.I)
 
 
-def output_only(note):
+# Checker R3: a property of the input written in output words ("for an n that is always even",
+# "assuming the array is a permutation") is an input constraint: such a note keeps blocking.
+_INPUT_WORDS = re.compile(r"\b(?:even|odd|permutations?|sorted|ascending|descending|increasing|decreasing|distinct|unique|"
+                          r"bound\w*|positive|negative|non-?negative|prime|divisible|power|always|never|assum\w*|guarantee\w*|"
+                          r"array|sequence|list|string|integers?|numbers?|at most|at least|exceed\w*|less|greater|range|between|"
+                          r"equal|length|size|valid|connected|tree|graph)\b", re.I)
+
+
+def output_only(note, fields=()):
     """R7: a remark about the format of the printed answer only (leading zeros of the output, line
     breaks), naming no input, guarantee, relation, number or quotation and no checking risk."""
     text = norm(note)
     return (_OUTPUT_TERMS.search(note) is not None and not _OUTPUT_RISK.search(note)
             and not re.search(r"\binput\b|\bgiven\b|\bguarantee|\bconstraint|\bstatement\b|\bbound", note, re.I)
             and not _RELATION_SNIPPET.search(text) and not _QUOTED.search(text) and not re.search(r"\d", text)
+            and not _INPUT_WORDS.search(note)
+            and not re.search(r"(?<![\w'])(?![aAI](?![\w']))[A-Za-z](?:_\w+)?(?![\w'])", note)
+            and not any(re.search(r"(?<![\w'])%s(?![\w'])" % re.escape(f), note) for f in fields if f not in ("a", "A", "I"))
             and not unrepresentable(note))
 
 

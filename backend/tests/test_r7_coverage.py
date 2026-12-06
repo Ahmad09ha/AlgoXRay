@@ -347,3 +347,132 @@ def test_verbal_comparison_needs_its_own_fields():
             "It is guaranteed that there is at least one valid arrangement of the boxes.")
     c = run(s, ir([[i("n", 1, 100), i("m", 1, 100)]], relations=[{"left": "n", "right": "m", "op": "ge"}]))
     assert blocked(c, "at least one valid arrangement")
+
+
+# --- checker review of a2bd4a8 ------------------------------------------------------------------
+
+LIST = "The first line contains n (1 ≤ n ≤ 100). The second line contains n integers a_i (1 ≤ a_i ≤ 100). "
+
+
+def a_list(**flags):
+    return {"name": "a", "kind": "ints", "min": 1, "max": 100, "length_from": "n", **flags}
+
+
+def test_r1_no_two_with_other_properties_is_not_distinctness():
+    for clause in ("No two numbers have the same remainder modulo 3.", "No two of them share a prime divisor.",
+                   "No two elements have equal parity.", "No two numbers are equal modulo 3."):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list()]]))
+        assert not c["manifest"]["fields"][1].get("unique"), clause
+        assert c["compiler"]["status"] == "needs_review", clause
+        assert blocked(c, clause.rstrip(".")[:30]), (clause, c["compiler"]["blockers"])
+
+
+def test_r1_identical_strings_never_map_to_an_integer_list():
+    s = doc(LIST + "Each of the next n lines contains a string of lowercase Latin letters. No two strings are identical.")
+    c = run(s, ir([[i("n", 1, 100)], [a_list(unique=True)]]))
+    assert blocked(c, "No two strings are identical")
+
+
+def test_r1_equal_values_of_the_named_list_only():
+    s = doc("The first line contains n (1 ≤ n ≤ 100). The second line contains n integers a_i (1 ≤ a_i ≤ 100) "
+            "and the third line n integers b_i (1 ≤ b_i ≤ 100). No two b_i are equal.")
+    b = {"name": "b", "kind": "ints", "min": 1, "max": 100, "length_from": "n"}
+    c = run(s, ir([[i("n", 1, 100)], [a_list()], [b]]))
+    assert not c["manifest"]["fields"][1].get("unique")
+    assert c["manifest"]["fields"][2].get("unique")
+
+
+def test_r2_sentence_about_hacks_and_tests_is_read():
+    s = doc("The only line contains n (1 ≤ n ≤ 100).\nHacks and tests both satisfy n ≤ 50.")
+    c = run(s, ir([[i("n", 1, 100)]]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "n ≤ 50")
+
+
+def test_r3_input_facts_in_output_words_block():
+    assert not output_only("The answer is printed for an n that is always even.")
+    assert not output_only("Print the answer assuming the array is a permutation.")
+    assert not output_only("Print k lines.", ["k"])
+    assert output_only("Print the answer without leading zeros.", ["n", "k"])
+    s = doc("The only line contains n (1 ≤ n ≤ 100).")
+    c = run(s, ir([[i("n", 1, 100)]], unresolved=["The answer is printed for an n that is always even."]))
+    assert c["compiler"]["status"] == "needs_review"
+
+
+def test_r4_negation_stays_in_its_own_clause():
+    from algoxray.v4_clause_coverage import WORDS, stated
+    distinct = dict(WORDS)["unique"]
+    for text in ("The numbers are not zero and are pairwise distinct", "The values are never repeated and always distinct",
+                 "The values are not sorted, distinct", "The values are necessarily distinct"):
+        assert stated(distinct, text) is not None, text
+    for text in ("The values are not guaranteed to be distinct", "The values are not necessarily distinct",
+                 "The values are neither sorted nor distinct"):
+        assert stated(distinct, text) is None, text
+    c = run(doc(LIST + "The numbers are not zero and are pairwise distinct."), ir([[i("n", 1, 100)], [a_list()]]))
+    assert c["manifest"]["fields"][1].get("unique")
+
+
+def test_g1_properties_of_a_field_must_be_stated():
+    for inp, said in (("The only line contains n (1 ≤ n ≤ 10^5, n is not divisible by 3).", "n is not divisible by 3"),
+                      ("The only line contains an integer n (1 ≤ n ≤ 10^5). n is a power of two.", "n is a power of two"),
+                      ("The only line contains an integer n (1 ≤ n ≤ 10^5). It is known that n is prime.", "n is prime")):
+        c = run(doc(inp), ir([[i("n", 1, 10**5)]]))
+        assert c["compiler"]["status"] == "needs_review" and blocked(c, said), (inp, c["compiler"]["blockers"])
+    c = run(doc(LIST.replace("1 ≤ a_i", "2 ≤ a_i") + "All a_i are pairwise coprime."),
+            ir([[i("n", 1, 100)], [{"name": "a", "kind": "ints", "min": 2, "max": 100, "length_from": "n"}]]))
+    assert blocked(c, "pairwise coprime")
+    # A definition is not a property: "n is the number of boxes" needs nothing more.
+    c = run(doc("The first line contains n (1 ≤ n ≤ 100), where n is the number of boxes."), ir([[i("n", 1, 100)]]))
+    assert c["compiler"]["status"] == "draft_validated", c["compiler"]["blockers"]
+
+
+XY = "The only line contains x and y (1 ≤ x, y ≤ 100, x ≠ y)."
+
+
+def test_g2_relation_needs_a_constraint_about_every_field():
+    s = doc(XY)
+    rows = [[i("x", 1, 100), i("y", 1, 100)]]
+    wrong = {"predicate": {"ne": [{"ref": "x"}, 0]}, "quote": XY}
+    assert blocked(run(s, ir(rows, constraints=[wrong])), "x ≠ y")
+    right = {"predicate": {"ne": [{"ref": "x"}, {"ref": "y"}]}, "quote": XY}
+    c = run(s, ir(rows, constraints=[right]))
+    assert c["compiler"]["status"] == "draft_validated", c["compiler"]["blockers"]
+
+
+NMK = "The only line contains n, m and k (1 ≤ n, m, k ≤ 100, n + m ≤ k, n · m ≤ k)."
+
+
+def test_g2_g3_constraint_must_assert_the_same_comparison():
+    s = doc(NMK)
+    rows = [[i("n", 1, 100), i("m", 1, 100), i("k", 1, 100)]]
+    parity = {"predicate": {"eq": [{"mod": [{"ref": "n"}, 2]}, 0]}, "quote": NMK}
+    c = run(s, ir(rows, constraints=[parity]))
+    assert blocked(c, "n + m ≤ k") and blocked(c, "n · m ≤ k")
+    exact = {"predicate": {"all": [{"le": [{"add": [{"ref": "n"}, {"ref": "m"}]}, {"ref": "k"}]},
+                                   {"le": [{"mul": [{"ref": "m"}, {"ref": "n"}]}, {"ref": "k"}]}]}, "quote": NMK}
+    c = run(s, ir(rows, constraints=[exact]))
+    assert not blocked(c, "n + m ≤ k") and not blocked(c, "n · m ≤ k"), c["compiler"]["blockers"]
+
+
+NK = "The only line contains n and k (1 ≤ n, k ≤ 100, n·k ≤ 1000)."
+
+
+def test_g3_operator_and_number_must_match_exactly():
+    s = doc(NK)
+    rows = [[i("n", 1, 100), i("k", 1, 100)]]
+    for predicate in ({"le": [{"add": [{"ref": "n"}, {"ref": "k"}]}, 1000]},   # other operator
+                      {"le": [{"mul": [{"ref": "n"}, {"ref": "k"}]}, 1001]},   # off by one, wider
+                      {"lt": [{"mul": [{"ref": "n"}, {"ref": "k"}]}, 1000]}):  # off by one, narrower
+        assert blocked(run(s, ir(rows, constraints=[{"predicate": predicate, "quote": NK}])), "n·k ≤ 1000"), predicate
+    # Exact equivalences are accepted: "< 1001" is "<= 1000" on integers, sides may be swapped.
+    for predicate in ({"lt": [{"mul": [{"ref": "n"}, {"ref": "k"}]}, 1001]}, {"ge": [1000, {"mul": [{"ref": "k"}, {"ref": "n"}]}]}):
+        assert not blocked(run(s, ir(rows, constraints=[{"predicate": predicate, "quote": NK}])), "n·k ≤ 1000"), predicate
+
+
+def test_g3_ratio_is_stated_only_by_its_exact_product_form():
+    quote = "The first line of input contains three integers $$$y$$$, $$$k$$$, $$$n$$$ ($$$1 \\le y, k, n \\le 10^9;$$$ $$$\\frac{n}{k}$$$ $$$\\le 10^5$$$)."
+    rows = [[i("y", 1, 10**9), i("k", 1, 10**9), i("n", 1, 10**9)]]
+    product = {"predicate": {"le": [{"ref": "n"}, {"mul": [100000, {"ref": "k"}]}]}, "quote": quote}
+    assert not blocked(run(RATIO, ir(rows, constraints=[product])), "(n)/(k)")
+    # floor(n / 10^5) <= k allows n = 10^5*k + 1: not the stated ratio.
+    floor = {"predicate": {"le": [{"div": [{"ref": "n"}, 100000]}, {"ref": "k"}]}, "quote": quote}
+    assert blocked(run(RATIO, ir(rows, constraints=[floor])), "(n)/(k)")
