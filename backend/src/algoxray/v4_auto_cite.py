@@ -925,6 +925,10 @@ def _stated_row_relations(manifest, sentences):
                             c[key] = p["name"]
                             if key == "max_from" and c["max"] > p.get("declared_max", p["max"]):
                                 c["max"] = p.get("declared_max", p["max"])
+                            if key == "max_from" and "declared_max" in p and c["max"] > max(c["min"], p["max"]):
+                                # Like scale_to_capacity: the column follows the capped size; its source value is kept.
+                                c.setdefault("source_max", c["max"])
+                                c["max"] = max(c["min"], p["max"])
                             changed.append("%s.%s %s" % (a[0], key, p["name"]))
                 if not changed:
                     continue

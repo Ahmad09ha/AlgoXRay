@@ -164,6 +164,13 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         # R6: a record block's min/max are the envelope of its columns.
         _records_envelope(f)
         # A closed set of words fixes its own length range.
+        # R7: single characters offered as "choices" of a word longer than one character are its
+        # alphabet ("a string of length n of '.', '#', 'G' and 'T'"), not a set of one-letter tokens.
+        if (f.get("kind")=="word" and type(f.get("choices")) is list and len(f["choices"])>=2 and type(f.get("max")) is int and f["max"]>1
+                and all(type(x) is str and len(x)==1 for x in f["choices"])):
+            f["alphabet"]="".join(dict.fromkeys(f.pop("choices")))
+            canonical_notes.append("%s choices %s read as the alphabet of a word of length %s..%s"%(f["name"],f["alphabet"],f.get("min"),f["max"]))
+            ir={**ir,"evidence":[e for e in ir.get("evidence") or [] if not (type(e) is dict and e.get("field")==f["name"] and e.get("attribute")=="choices")]}
         if f.get("kind")=="word" and type(f.get("choices")) is list and f["choices"] and all(type(x) is str for x in f["choices"]):
             span=(min(map(len,f["choices"])),max(map(len,f["choices"])))
             if (f.get("min"),f.get("max"))!=span:
@@ -510,6 +517,11 @@ def _as_records(m,ev,line,count,offset,statement):
         if any(n in by_name and n!=lst["name"] for n in names):raise ValueError("Column name taken")
         columns=[{"name":n,"kind":"int","min":lst["min"],"max":lst["max"],**{a:lst[a] for a in ("min_from","max_from") if a in lst}} for n in names]
         copied={lst["name"]:names}
+    elif (2<=len(row)<=16 and all(f["kind"]=="ints" and f.get("length_from")==count and f.get("length_offset",0)==offset
+                                  and not set(f)-{"name","kind","min","max","length_from","length_offset","min_from","max_from"} for f in row)):
+        # R7: k lists of the same length q written side by side ("l" and "r" of q queries)
+        # are the k columns of q rows when every sample has q such lines.
+        columns=[{"name":f["name"],"kind":"int","min":f["min"],"max":f["max"],**{a:f[a] for a in ("min_from","max_from") if a in f}} for f in row];copied={}
     else:raise ValueError("Not a line of integer columns")
     gone=set(line);kept=[];row_relations=[]
     for r in m.get("relations",[]):

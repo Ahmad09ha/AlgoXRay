@@ -479,6 +479,31 @@ def test_record_order_and_row_relations_map_their_clauses():
     assert clause_coverage(QUERIES, m, evidence, checks)["unmapped"] == ["1 ≤ l_i ≤ r_i ≤ n"]
 
 
+def test_single_character_choices_of_a_longer_word_are_its_alphabet():
+    rows = [[{"name": "n", "kind": "int", "min": 2, "max": 100}],
+            [{"name": "s", "kind": "word", "min": 2, "max": 100, "choices": ["G", "T", ".", "#"]}]]
+    evidence = [ev("n", "min", "2 ≤ n ≤ 100"), ev("n", "max", "2 ≤ n ≤ 100"), ev("s", "choices", "consisting of characters '.', '#', 'G' and 'T'")]
+    intake = {"samples": [{"stdin": "4\n.G#T", "stdout": "YES"}]}
+    draft = compile_ir(CELLS, ir(rows, evidence), intake)
+    s = draft["manifest"]["fields"][1]
+    assert s["alphabet"] == "GT.#" and "choices" not in s and s["length_from"] == "n" and s["char_counts"] == {"G": 1, "T": 1}
+    assert unmapped(draft) == []
+
+
+def test_side_by_side_lists_of_one_count_become_record_columns():
+    # The model writes "l" and "r" as two lists of length q on one line; every sample has q lines "l r".
+    rows = [[{"name": "n", "kind": "int", "min": 1, "max": 1000}, {"name": "q", "kind": "int", "min": 1, "max": 1000}],
+            [{"name": "l", "kind": "ints", "min": 1, "max": 1000, "length_from": "q"}, {"name": "r", "kind": "ints", "min": 1, "max": 1000, "length_from": "q"}]]
+    evidence = [ev(x, a, "1 ≤ n, q ≤ 1000") for x in "nq" for a in ("min", "max")] + [ev(c, a, "1 ≤ l_i ≤ r_i ≤ n") for c in "lr" for a in ("min", "max")]
+    intake = {"samples": [{"stdin": "5 2\n1 3\n2 5", "stdout": "1\n2"}]}
+    draft = compile_ir(QUERIES, ir(rows, evidence), intake)
+    block = next(f for f in draft["manifest"]["fields"] if f["kind"] == "records")
+    assert [c["name"] for c in block["columns"]] == ["l", "r"] and block["relations"] == [{"left": "l", "op": "le", "right": "r"}]
+    assert all(c.get("max_from") == "n" for c in block["columns"]) and unmapped(draft) == []
+    with pytest.raises(ValueError):
+        parse_stdin(draft["manifest"], "5 1\n3 2\n")
+
+
 def test_unstated_guarantees_copied_from_examples_are_removed():
     # A draft copies "allowed", "char_counts", "ne" and row order into a statement that says none of them.
     statement = ("Input\nThe first line contains n (2 ≤ n ≤ 10). The second line contains n integers a_i (1 ≤ a_i ≤ 9). "
