@@ -169,7 +169,11 @@ def generation_plan(fields,relations):
         prove_constructible(fields,relations);return {}
     except (ValueError,KeyError) as exc:
         first=exc
-    blocks=[f for f in fields if f["kind"]=="records" and f.get("relations")]
+    # Checker 6: facts are derived through a block only when it always has a row; a block that may
+    # be empty ("1 <= x < y <= n" with q >= 0) must not narrow n for every input.
+    by_name={f["name"]:f for f in fields}
+    blocks=[f for f in fields if f["kind"]=="records" and f.get("relations")
+            and by_name.get(f["count_from"],{}).get("min",0)+f.get("count_offset",0)>=1]
     if not relations and not blocks:raise first
     order=[];pseudo=[]
     for f in fields:

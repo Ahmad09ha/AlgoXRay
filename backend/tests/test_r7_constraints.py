@@ -240,15 +240,23 @@ def test_record_order_validation_rejects_unprovable_or_mixed():
 
 def test_record_chain_with_possibly_empty_block():
     # "1 <= n <= 50, 0 <= m <= 100; m lines x y (1 <= x < y <= n)": n = 1 is legal only with m = 0.
-    m = manifest(scalars("n", low=1, high=50) + scalars("m", low=0, high=100)
-                 + [records("p", "m", [("x", 1, 50), ("y", 1, 50, {"max_from": "n"})],
-                            relations=[{"left": "x", "right": "y", "op": "lt"}])],
-                 [["n", "m"], ["p"]])
-    legal(m, "1 0\n")
+    # Checker 6: a block that may be empty never narrows n for every input, so this is not admitted
+    # (no generation plan can condition on m); with at least one row it is, and n = 1 is never drawn.
+    def chain(m_low):
+        return manifest(scalars("n", low=1, high=50) + scalars("m", low=m_low, high=100)
+                        + [records("p", "m", [("x", 1, 50), ("y", 1, 50, {"max_from": "n"})],
+                                   relations=[{"left": "x", "right": "y", "op": "lt"}])],
+                        [["n", "m"], ["p"]])
+    with pytest.raises(ValueError):
+        validate_manifest(chain(0))
+    m = chain(1)
     illegal(m, "1 1\n1 1\n")
     illegal(m, "3 1\n2 2\n")
     legal(m, "3 2\n1 3\n2 3\n")
     exercise(m, lambda c: all(1 <= x < y <= c["n"] for x, y in c["p"]))
+    # Boundary judgement uses the declared bounds, not the plan's narrowing (n >= 2).
+    from algoxray.v4_preparation_quality import extent_matches
+    assert not extent_matches(m, construct(m, 1, "minimum"), "minimum")
 
 
 def test_plain_records_generation_unchanged():

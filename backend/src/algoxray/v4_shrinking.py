@@ -249,3 +249,305 @@ def failure_signature(result):
             return {"kind":kind,"detail":detail,"line":location["line"],
                     "function":location.get("function")}
     return None
+
+# R7: big legal steps for a large failing input --------------------------------------------
+# smaller() above stays the fine-grained reducer (its order is part of the domain
+# fingerprint). The engine tries these coarse candidates first while the witness is large:
+# halves of edge lists, cases and sized lists, vertices that no edge names dropped and the
+# rest renumbered, connected halves of graphs, and every value lowered at once. Each
+# candidate is checked by the declared validator; none is assumed legal.
+
+SMALL_INPUT_BYTES = 4096
+LARGE_INPUT_BYTES = 65536
+
+def _sized_by(fields, name):
+    """Fields whose positions are indexed by the integer field `name`, with the axes it sizes."""
+    out = []
+    for f in fields:
+        axes = [a for a in ("length", "rows", "cols") if f.get(a + "_from") == name]
+        if f["kind"] == "records" and f.get("count_from") == name:
+            axes.append("count")
+        if axes:
+            out.append((f, axes))
+    return out
+
+def _select_positions(fields, case, name, keep, prefix):
+    """Keep positions `keep` (ascending, 0-based) of every field sized by `name`.
+
+    A field with a size offset (n-1 values) has no position per index, so only a prefix
+    (prefix=True, keep == range(k)) is cut from it; otherwise None."""
+    keep = list(keep)
+    d = {**case, name: len(keep)}
+    for f, axes in _sized_by(fields, name):
+        if not prefix and any(f.get(a + "_offset", 0) for a in axes):
+            return None
+        v = case[f["name"]]
+        def pick(seq, axis):
+            if prefix:
+                return seq[:len(keep) + f.get(axis + "_offset", 0)]
+            return "".join(seq[i] for i in keep) if type(seq) is str else [seq[i] for i in keep]
+        if f["kind"] == "matrix":
+            if "rows" in axes:
+                v = pick(v, "rows")
+            if "cols" in axes:
+                v = [pick(row, "cols") for row in v]
+        else:
+            v = pick(v, axes[0])
+        d[f["name"]] = v
+    return d
+
+def _vertex_groups(fields):
+    groups = {}
+    for f in fields:
+        if f["kind"] == "edges":
+            groups.setdefault(f["vertices_from"], []).append(f)
+    return groups
+
+def _named_vertices(case, edge_fields):
+    return {x - f.get("base", 1) for f in edge_fields for row in case[f["name"]] for x in row[:2]}
+
+def _pad(keep, n, low):
+    """At least `low` vertices: add the smallest unused indices."""
+    keep = set(keep)
+    i = 0
+    while len(keep) < low and i < n:
+        keep.add(i)
+        i += 1
+    return sorted(keep)
+
+def _relabel(fields, case, name, edge_fields, keep, prefix=False):
+    """Keep vertices `keep` and the edges between them, renumbered in order."""
+    d = _select_positions(fields, case, name, keep, prefix)
+    if d is None:
+        return None
+    index = {old: new for new, old in enumerate(keep)}
+    for f in edge_fields:
+        b = f.get("base", 1)
+        rows = [[index[u - b] + b, index[v - b] + b, *w] for u, v, *w in case[f["name"]]
+                if u - b in index and v - b in index]
+        d[f["name"]] = rows
+        if "count_from" in f:
+            d[f["count_from"]] = len(rows)
+    return d
+
+def _compact(fields, case):
+    """Drop every vertex no edge names (keeping the declared minimum count)."""
+    by_name = {f["name"]: f for f in fields}
+    for name, edge_fields in _vertex_groups(fields).items():
+        n = case[name]
+        keep = _pad(_named_vertices(case, edge_fields), n, by_name[name]["min"])
+        if len(keep) < n:
+            d = _relabel(fields, case, name, edge_fields, keep)
+            if d is not None:
+                case = d
+    return case
+
+def _search_order(n, case, edge_fields):
+    """Breadth-first order over the undirected view; a prefix induces a connected part."""
+    adjacent = [[] for _ in range(n)]
+    for f in edge_fields:
+        b = f.get("base", 1)
+        for u, v, *_ in case[f["name"]]:
+            adjacent[u - b].append(v - b)
+            adjacent[v - b].append(u - b)
+    seen = [False] * n
+    order = []
+    for start in range(n):
+        if seen[start]:
+            continue
+        seen[start] = True
+        queue = [start]
+        for x in queue:
+            order.append(x)
+            for y in adjacent[x]:
+                if not seen[y]:
+                    seen[y] = True
+                    queue.append(y)
+    return order
+
+def _lowered(values, low, high, mode):
+    target = min(high, max(low, 0))
+    if mode == "minimum":
+        return [target] * len(values)
+    start = target if mode == "rank" else min(high, max(low, 1))
+    ranks = {x: i for i, x in enumerate(sorted(set(values)))}
+    if start + len(ranks) - 1 > high:
+        return None
+    return [start + ranks[x] for x in values]
+
+def _values(fields, case, mode):
+    """Every integer list, record column and edge weight lowered at once (equal values stay equal)."""
+    from .v4_domain_runtime import element_bounds
+    from .v4_records import column_bounds
+    d = dict(case)
+    for f in fields:
+        v = case[f["name"]]
+        if not v:
+            continue
+        if f["kind"] == "ints":
+            new = _lowered(v, *element_bounds(f, case), mode)
+        elif f["kind"] == "records":
+            columns = [_lowered([row[j] for row in v], lo, hi, mode) for j, (lo, hi) in enumerate(column_bounds(f, case))]
+            new = None if None in columns else [list(row) for row in zip(*columns)]
+        elif f["kind"] == "edges" and "weights" in f:
+            weights = _lowered([row[2] for row in v], f["weights"]["min"], f["weights"]["max"], mode)
+            new = None if weights is None else [[a, b, w] for (a, b, _), w in zip(v, weights)]
+        else:
+            continue
+        if new is not None:
+            d[f["name"]] = new
+    return d
+
+def _vertex_cuts(fields, case):
+    """Vertices no edge names dropped and the rest renumbered; n lowered to the largest named vertex."""
+    by_name = {f["name"]: f for f in fields}
+    for name, edge_fields in _vertex_groups(fields).items():
+        n, low = case[name], by_name[name]["min"]
+        used = _named_vertices(case, edge_fields)
+        if not used:
+            continue
+        keep = _pad(used, n, low)
+        if len(keep) < n:
+            yield _relabel(fields, case, name, edge_fields, keep)
+        top = max(max(used) + 1, low)
+        if top < n:
+            yield _relabel(fields, case, name, edge_fields, range(top), prefix=True)
+
+def _coarse_body(fields, case):
+    by_name = {f["name"]: f for f in fields}
+    groups = _vertex_groups(fields)
+    yield from _vertex_cuts(fields, case)
+    for f in fields:
+        if f["kind"] != "edges" or "count_from" not in f or len(case[f["name"]]) < 2:
+            continue
+        rows, low = case[f["name"]], by_name[f["count_from"]]["min"]
+        # Delta-debugging order: each half, then each quarter removed; unnamed vertices are
+        # dropped in the same step so the probe input shrinks with the edge list.
+        half, size = len(rows) // 2, len(rows)
+        parts = [rows[:half], rows[half:]]
+        if size >= 4:
+            bounds = [size * i // 4 for i in range(5)]
+            parts += [rows[:bounds[i]] + rows[bounds[i + 1]:] for i in range(4)]
+        parts = [part for part in parts if len(part) >= low]
+        for part in parts:
+            yield _compact(fields, {**case, f["count_from"]: len(part), f["name"]: part})
+        for part in parts[:2]:
+            yield {**case, f["count_from"]: len(part), f["name"]: part}
+    for name, edge_fields in groups.items():
+        n, low = case[name], by_name[name]["min"]
+        k = max(low, n // 2)
+        if n < 4 or k >= n:
+            continue
+        order = _search_order(n, case, edge_fields)
+        for part in (order[:k], order[n - k:]):
+            yield _relabel(fields, case, name, edge_fields, sorted(part))
+    for f in fields:
+        name = f["name"]
+        if f["kind"] != "int" or name in groups or not _sized_by(fields, name):
+            continue
+        n = case[name]
+        k = max(f["min"], n // 2)
+        if k >= n:
+            continue
+        yield _select_positions(fields, case, name, range(k), True)
+        yield _select_positions(fields, case, name, range(n - k, n), False)
+        if n >= 4:
+            for i in range(4):
+                cut = range(n * i // 4, n * (i + 1) // 4)
+                if n - len(cut) >= f["min"]:
+                    yield _select_positions(fields, case, name, [j for j in range(n) if j not in cut], False)
+    for mode in ("minimum", "rank", "rank_positive"):
+        yield _values(fields, case, mode)
+
+def _legal_stream(manifest, case, body_options, whole_options=None):
+    """Strictly smaller candidates that the declared validator accepts, without repeats."""
+    from .v4_contracts import GrammarPlan, complexity as measure
+    if type(manifest) is GrammarPlan or type(manifest) is not dict or manifest.get("schema_version") != 2:
+        return
+    original = measure(manifest, case)
+    seen = set()
+    def legal(d):
+        if d is None:
+            return None
+        try:
+            if measure(manifest, d) >= original:
+                return None
+            key = digest(d)
+            if key in seen:
+                return None
+            serialize(manifest, d)
+            if "constraints" in manifest:
+                validate_case(manifest, d)
+            seen.add(key)
+            return d
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            return None
+    if "repeat" not in manifest:
+        options = body_options(manifest["fields"], case)
+    else:
+        def options():
+            t, cases = case["t"], case["cases"]
+            if whole_options is not None:
+                yield from whole_options(manifest, case)
+            body = {k: v for k, v in manifest.items() if k != "repeat"}
+            if cases:
+                i = max(range(t), key=lambda j: measure(body, cases[j]))
+                for x in body_options(body["fields"], cases[i]):
+                    if x is not None:
+                        yield {"t": t, "cases": cases[:i] + [x] + cases[i + 1:]}
+        options = options()
+    for d in options:
+        d = legal(d)
+        if d is not None:
+            yield d
+
+def _case_halves(manifest, case):
+    t, cases, low = case["t"], case["cases"], manifest["repeat"]["min"]
+    parts = [cases[:t // 2], cases[t // 2:]]
+    if t >= 4:
+        parts += [cases[:t * i // 4] + cases[t * (i + 1) // 4:] for i in range(4)]
+    for part in parts:
+        if low <= len(part) < t:
+            yield {"t": len(part), "cases": part}
+
+def coarse_candidates(manifest, case):
+    """Strictly smaller legal candidates, largest steps first, for a large witness."""
+    yield from _legal_stream(manifest, case, _coarse_body, _case_halves)
+
+def vertex_compactions(manifest, case):
+    """For any witness size: unnamed vertices dropped (one probe that often removes many)."""
+    yield from _legal_stream(manifest, case, _vertex_cuts)
+
+def small_cases(manifest, seed, count=3, size=6):
+    """A few legal small inputs from the package's own generator: its minimum, then seeded
+    inputs whose size fields are pinned to `size` (clamped to their bounds)."""
+    import random
+    from .v4_contracts import GrammarPlan
+    from .v4_test_plan import construct
+    rng = random.Random(seed)
+    out = []
+    try:
+        out.append(construct(manifest, rng.getrandbits(32), "minimum"))
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        pass
+    if type(manifest) is GrammarPlan or manifest.get("schema_version") != 2:
+        return out
+    from .v4_domain_runtime import DomainRuntime, construct as build
+    fields = manifest["fields"]
+    names = {f.get(k) for f in fields for k in ("length_from", "count_from", "vertices_from", "rows_from", "cols_from")}
+    sizes = [f for f in fields if f["name"] in names and f["kind"] == "int"]
+    runtime = DomainRuntime(manifest)
+    for _ in range(count - 1):
+        case_seed = rng.getrandbits(32)
+        for s in (size, 3, 1):
+            pins = {f["name"]: min(f["max"], max(f["min"], s)) for f in sizes}
+            try:
+                c = build(runtime, random.Random(case_seed), "varied", scalar_overrides=pins)
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+                continue
+            if "repeat" in manifest:
+                t = min(c["t"], max(manifest["repeat"]["min"], 2))
+                c = {"t": t, "cases": c["cases"][:t]}
+            out.append(c)
+            break
+    return out[:count]

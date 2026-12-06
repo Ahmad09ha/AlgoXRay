@@ -24,7 +24,8 @@ import re
 
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
-                                 WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm)
+                                 WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm,
+                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
 _ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
@@ -36,9 +37,8 @@ _AT_LEAST = re.compile(r"\bat least\b|\bno (?:less|fewer|smaller) than\b|\bnot (
 CITABLE = ("min", "max", "alphabet", "choices", "length", "rows", "cols", "ones", "allowed", "char_counts")
 # R4: an order stated about one list: in words, or between neighbours "a_i >= a_{i+1}".
 _PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\s*1\}?(?![\w}])")
-_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
-# R7: the same neighbour order written from the previous element: "a_{i-1} < a_i".
-_PAIR_ORDER_PREV = re.compile(r"\b([A-Za-z])_?\{?i\s*-\s*1\}?\s*([≤<≥>])\s*\1_?\{?i\}?(?![\w}{])")
+_PAIR_ORDER_PREV = re.compile(r"\b([A-Za-z])_?\{i\s*-\s*1\}\s*([\u2264<\u2265>])\s*\1_?\{?i\}?(?![\w{])")
+_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b|\bneither\b|\bnor\b|\bnever\b", re.I)
 _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
 _ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
 # R5: "followed by n lines of length n", "each of the next n lines contains a string of m
@@ -215,7 +215,8 @@ def _closed_chains(text, fields, lists=()):
         if len(terms) != 3 or any(op not in ("≤", "<") for op in ops):
             continue
         (_, lo), (_, mid), (_, hi) = terms
-        if not (_NUM_FULL.match(lo) and _NUM_FULL.match(hi)):
+        # R7: a bound written as exact arithmetic (10^6 - 1, 2^31 - 1) is that number (938B).
+        if _numeric(lo) is None or _numeric(hi) is None:
             continue
         low, high = _value(lo), _value(hi)
         if low is None or high is None:
@@ -278,6 +279,8 @@ def _single_field(term, fields, lists=()):
     idents = _idents(term.strip("|() "))
     if len(idents) != 1 or _NUM_FULL.match(term):
         return None
+    if not re.fullmatch(_ID, term.strip("|() ")):
+        return None  # R7: n-1, 2k, n+m are expressions of a field, not the field (1081C)
     found = _names(idents[0], fields, math=True)
     if not found and len(lists) == 1 and _INDEXED.fullmatch(idents[0]) and not _names(_base(idents[0]), fields):
         return next(iter(lists))
@@ -335,7 +338,7 @@ def chain_fields(text, fields, lists=()):
     out = set()
     for a, op, b in chain_links(text, fields):
         for x, y in ((a, b), (b, a)):
-            if _NUM_FULL.match(y):
+            if _numeric(y) is not None:
                 for member in x.split(GROUP_SEP):
                     f = _single_field(member, fields, lists)
                     if f:
@@ -614,6 +617,7 @@ def _stated_orders(statement, manifest, sentences, subj, fields):
         words = {w for w in ("sorted", "descending") if dict(WORDS)[w].search(t)}
         if words == {"sorted", "descending"} and not re.search(r"non-?decreasing|increasing order|ascending", t, re.I):
             words = {"descending"}  # "sorted in non-increasing order"
+        # R7: "a_{i-1} < a_i" states the same neighbour order as "a_i < a_{i+1}" (1851D).
         pairs = _PAIR_ORDER.findall(t) + _PAIR_ORDER_PREV.findall(t)
         flags = words | {"descending" if op in "≥>" else "sorted" for _, op in pairs}
         if len(flags) != 1:
@@ -682,7 +686,7 @@ def _stated_permutations(statement, manifest, sentences, subj, fields):
     notes, aliases = [], None
     for s, about in zip(sentences, subj):
         t = norm(s["text"])
-        if not dict(WORDS)["permutation"].search(t) or _NOT_ORDER.search(t):
+        if not stated(dict(WORDS)["permutation"], t) or _NOT_ORDER.search(t):
             continue
         named = set()
         for token in _idents(t):
@@ -791,7 +795,7 @@ def correct(statement, manifest):
             continue
         for terms, ops in _chains(s["text"]):
             # "1 <= w_i <= n": every element is bounded by an earlier integer.
-            if len(terms) == 3 and all(op == "\u2264" for op in ops) and _NUM_FULL.match(terms[0][1]):
+            if len(terms) == 3 and all(op == "\u2264" for op in ops) and _numeric(terms[0][1]) is not None:
                 lst = _single_field(terms[1][1], order, lists)
                 # R7: "w_i <= n-1" is not bounded by n itself; only a plain field name is.
                 par = _single_field(terms[2][1], order) if _offset_field(terms[2][1], order) == (_single_field(terms[2][1], order), 0) else None
@@ -846,9 +850,21 @@ def correct(statement, manifest):
             target.pop("declared_max", None)
         notes.append("%s.length_from set to %s: the source describes %s as the length of the %s" % (target["name"], g, g, noun))
     for (s, about) in zip(sentences, subj):
-        if not s["inside"] or not _UNIQUE.search(s["text"]):
+        # R7: "No two prizes are located at the same position" says the same as "distinct",
+        # never "no two adjacent ..." (938B).
+        two = no_two(norm(s["text"])) if s["inside"] else None
+        distinct = s["inside"] and stated(_UNIQUE, norm(s["text"])) is not None
+        if not s["inside"] or not (distinct or two):
+            continue
+        # Checker R1: "no two X are equal" sets unique only on an integer list, never for text
+        # items, and only on the list the sentence names when it names one.
+        if not distinct and _STRINGY.search(two.group("noun")):
             continue
         lists = [n for n in about if fields[n].get("kind") == "ints" and not fields[n].get("unique")]
+        if not distinct:
+            named = named_fields(norm(s["text"]), list(fields))
+            if named:
+                lists = [n for n in lists if n in named]
         if len(lists) != 1:
             continue
         f = fields[lists[0]]
@@ -997,9 +1013,12 @@ def _stated_row_relations(manifest, sentences):
 
     Two columns compared in the chain get a row relation (with its constant); a column
     followed by an earlier integer through <= / < only gets max_from (min_from for >= / >),
-    which the chain implies. Only what the proof admits is added; nothing is removed."""
+    which the chain implies. Only what the proof admits is added; nothing is removed.
+    Checker 2: both columns must carry the same plain index (l_i, r_i); a shifted index
+    ("r_i < l_{i+1}") relates two different rows and is never read as a row relation."""
     from .v4_records import validate_order
     from .v4_domain_proof import generation_bounds
+    from .v4_clause_coverage import row_term
     blocks = [f for f in manifest["fields"] if f.get("kind") == "records"]
     notes = []
     order = [f["name"] for f in manifest["fields"]]
@@ -1011,7 +1030,15 @@ def _stated_row_relations(manifest, sentences):
             if not s["inside"]:
                 continue
             for terms, ops in _chains(s["text"]):
-                sides = [_offset_field(t, names + scalars) for _, t in terms]
+                if any(GROUP_SEP in t for _, t in terms):
+                    continue
+                sides = []
+                for _, t in terms:
+                    col = row_term(t, names)
+                    sides.append((col[0], col[2], col[1]) if col else (lambda x: (x[0], x[1], None) if x and x[0] in scalars else None)(_offset_field(t, scalars)))
+                # A column term written with anything but a plain index (l_{i+1}) stops the reading.
+                if any(side is None and re.search(r"_\{?[^{}\s]*[ij]\s*[-+]", t) for side, (_, t) in zip(sides, terms)):
+                    continue
                 if sum(1 for x in sides if x and x[0] in cols) < 1:
                     continue
                 trial = {**block, "columns": [dict(c) for c in block["columns"]], **({"relations": list(block["relations"])} if "relations" in block else {})}
@@ -1019,7 +1046,7 @@ def _stated_row_relations(manifest, sentences):
                 changed = []
                 for i in range(len(terms) - 1):
                     a, b, op = sides[i], sides[i + 1], ops[i]
-                    if a and b and a[0] in cols and b[0] in cols and a[0] != b[0] and op in _OP_NAME:
+                    if a and b and a[0] in cols and b[0] in cols and a[0] != b[0] and op in _OP_NAME and a[2] == b[2]:
                         left, right, name, off = a[0], b[0], _OP_NAME[op], a[1] - b[1]
                         if names.index(left) > names.index(right):
                             left, right, name, off = right, left, _OP_FLIP[name], -off
@@ -1089,14 +1116,19 @@ def prune_unstated(statement, manifest):
         if "subsequence_of" in f and not re.search(r"\bsubsequence\b", text, re.I):
             drop(f, "subsequence_of", f.get("name", "?") + ".subsequence_of")
         if f.get("kind") == "records":
+            # Checker 7: a written order "x_1 < x_2 < ... < x_n" states order (strict: distinct too).
+            written = [m for m in _WRITTEN_ORDER.finditer(text)]
+            strict_written = any(set(m.group(2, 3, 4)) <= {"<", ">"} for m in written)
             for holder in [f] + [c for c in f.get("columns") or [] if type(c) is dict]:
                 for key in ("sorted", "descending"):
-                    if holder.get(key) and not _ORDER_WORDS.search(text) and not dict(WORDS)[key].search(text):
+                    if holder.get(key) and not _ORDER_WORDS.search(text) and not dict(WORDS)[key].search(text) and not written:
                         drop(holder, key, "%s.%s" % (holder.get("name", "?"), key))
-                if holder.get("unique") and not re.search(r"\b(?:distinct|different|unique)\b|\b(?:increasing|decreasing)\b(?<!non-increasing)(?<!non-decreasing)", text, re.I):
+                if holder.get("unique") and not strict_written and not re.search(r"\b(?:distinct|different|unique)\b|\b(?:increasing|decreasing)\b(?<!non-increasing)(?<!non-decreasing)", text, re.I):
                     drop(holder, "unique", "%s.unique" % holder.get("name", "?"))
     rel = manifest.get("relations")
-    if type(rel) is list and any(type(r) is dict and r.get("op") == "ne" for r in rel) and not re.search(r"\b(?:distinct|different)\b|≠", text, re.I):
+    # Checker 7: "a is not equal to b", "a != b" state ne as well.
+    if type(rel) is list and any(type(r) is dict and r.get("op") == "ne" for r in rel) and not re.search(
+            r"\b(?:distinct|different|differ|not\s+equal|unequal)\b|≠", text, re.I):
         manifest["relations"] = [r for r in rel if not (type(r) is dict and r.get("op") == "ne")]
         notes.append("relations ne removed: no source sentence states distinct values")
         if not manifest["relations"]:
@@ -1105,18 +1137,18 @@ def prune_unstated(statement, manifest):
 
 
 def _stated_record_orders(manifest, sentences):
-    """R7: an order sentence about the rows of one record block. When it is about every column
-    ("These times are given in increasing order" after "h and m - the time") the whole rows are
-    ordered; when it names exactly one column ("the t_i are given in increasing order") that
-    column is. "increasing"/"decreasing" (not "non-") are strict, so the values are distinct too."""
-    from .v4_records import analysis_view, validate_order
+    """R7: an order sentence about one record block, read by record_order_target: the whole rows
+    when the ordered noun is the one noun that describes all columns jointly ("h and m - the
+    time", "These times are given in increasing order"), one column when the sentence names it
+    ("the moments t_i ...") or its own noun; otherwise nothing. "increasing"/"decreasing" (not
+    "non-") are strict, so the values are distinct too."""
+    from .v4_records import validate_order
     blocks = [f for f in manifest["fields"] if f.get("kind") == "records"]
     if len(blocks) != 1 or blocks[0].get("relations"):
         return []
     block, notes = blocks[0], []
-    names = [c["name"] for c in block["columns"]]
-    about_all = subjects(sentences, analysis_view(manifest))
-    for s, about in zip(sentences, about_all):
+    statement_sentences = sentences
+    for s in sentences:
         t = norm(s["text"])
         m = _ORDER_WORDS.search(t)
         if not s["inside"] or not m or _NOT_ORDER.search(t) or m.group(3):
@@ -1124,8 +1156,8 @@ def _stated_record_orders(manifest, sentences):
         word = (m.group(1) or m.group(2)).lower()
         flag = "descending" if word in ("non-increasing", "nonincreasing", "decreasing", "descending") else "sorted"
         strict = word in ("increasing", "decreasing")
-        cols = [n for n in names if n in about]
-        target = block if cols == names and len(names) >= 2 else next(c for c in block["columns"] if c["name"] == cols[0]) if len(cols) == 1 else None
+        found = _order_target(statement_sentences, block, t)
+        target = None if found is None else block if found is True else next(c for c in block["columns"] if c["name"] == found)
         if target is None or any(target.get(k) for k in ("sorted", "descending", "unique")):
             continue
         trial = {**block, "columns": [dict(c) for c in block["columns"]]}
@@ -1146,39 +1178,88 @@ def _stated_record_orders(manifest, sentences):
     return notes
 
 
+_HEAD_NOUN = re.compile(r"^\s*(?:the|a|an|these|those|all|its|their)\s+([a-z][\w-]*)", re.I)
+
+
+def _stem(noun):
+    noun = noun.lower()
+    return noun[:-2] if noun.endswith("es") and noun[:-2].endswith(("ch", "sh", "x")) else noun[:-1] if noun.endswith("s") else noun
+
+
+def _order_target(sentences, block, text):
+    """True (whole rows), a column name, or None, for the order/distinct sentence `text`."""
+    from .v4_clause_coverage import row_term
+    names = [c["name"] for c in block["columns"]]
+    named = {row_term(x, names)[0] for x in _idents(text) if row_term(x, names)}
+    if len(named) == 1:
+        return next(iter(named))
+    if named:
+        return None
+    subject = re.match(r"^\s*(?:the|these|those|all)\s+([a-z][\w-]*)", text, re.I)
+    if not subject:
+        return None
+    noun = _stem(subject.group(1))
+    for s in sentences:
+        line = norm(s["text"])
+        parts = _DESCR.split(line, 1)
+        if not s["inside"] or len(parts) != 2:
+            continue
+        mentioned = {row_term(x, names)[0] for x in _idents(parts[0]) if row_term(x, names)} | {x for x in _idents(parts[0]) if x in names}
+        if set(names) != mentioned:
+            continue
+        descs = [x.strip() for x in re.split(r",\s*(?:and\s+)?|\s+and\s+", parts[1].strip().rstrip(".")) if x.strip()]
+        heads = [_HEAD_NOUN.match(d) for d in descs]
+        if len(descs) == len(names) and all(heads):
+            # One description per column: the ordered noun must be one column's own noun.
+            own = [c for c, h in zip(names, heads) if _stem(h.group(1)) == noun]
+            return own[0] if len(own) == 1 else None
+        head = _HEAD_NOUN.match(parts[1])
+        # One noun describes the columns jointly ("the time, in hours and minutes").
+        if len(names) >= 2 and head and _stem(head.group(1)) == noun:
+            return True
+        return None
+    return None
+
+
+def record_order_target(statement, manifest, sentence):
+    """(block, column or None) that an order/distinct sentence is about, else None (coverage)."""
+    blocks = [f for f in manifest.get("fields", []) if type(f) is dict and f.get("kind") == "records"]
+    if len(blocks) != 1:
+        return None
+    found = _order_target(source_sentences(statement), blocks[0], norm(sentence))
+    return None if found is None else (blocks[0]["name"], None if found is True else found)
+
+
 def _stated_value_sets(statement, manifest, sentences, fields):
-    """R7: "a_i is either zero or odd" about one integer list: its "allowed" value set."""
-    from .v4_clause_coverage import _ELEMENT_SET
+    """R7: "it is guaranteed that each a_i is either zero or odd" about one integer list: its
+    "allowed" value set. Checker 1: the whole disjunction must be read (v4_clause_coverage.
+    element_set); conditional or descriptive sentences and range words give nothing."""
+    from .v4_clause_coverage import element_set
     notes, aliases = [], None
     order = [f["name"] for f in manifest["fields"]]
     lists = [n for n, f in fields.items() if f.get("kind") == "ints"]
     for s in sentences:
         t = norm(s["text"])
-        if _NOT_ORDER.search(t):
+        found = element_set(t) if s["inside"] or _MARKER.search(t) else None
+        if not found:
             continue
-        for m in _ELEMENT_SET.finditer(t):
-            named = {n for n in _names(m.group(1), order, math=True) if fields[n].get("kind") == "ints"}
-            if not named:
-                if aliases is None:
-                    aliases = symbol_aliases(statement, manifest)
-                named = {aliases[_base(m.group(1))]} if _base(m.group(1)) in aliases else set(lists) if len(lists) == 1 else set()
-            words = {w.lower() for w in m.groups()[1:] if w}
-            if len(named) != 1 or {"odd", "even"} <= words:
-                continue
-            f = fields[next(iter(named))]
-            spec = {}
-            if words & {"odd", "even"}:
-                spec.update(mod=2, residues=[1 if "odd" in words else 0])
-            if words & {"zero", "0"}:
-                spec["values"] = [0]
-            try:
-                from .v4_value_sets import validate_allowed
-                validate_allowed({**f, "allowed": spec})
-            except (ValueError, TypeError, KeyError):
-                continue
-            if f.get("allowed") != spec:
-                f["allowed"] = spec
-                notes.append("%s.allowed set to %s: the source says %s" % (f["name"], spec, m.group(0)))
+        symbol, spec = found
+        named = {n for n in _names(symbol, order, math=True) if fields[n].get("kind") == "ints"}
+        if not named:
+            if aliases is None:
+                aliases = symbol_aliases(statement, manifest)
+            named = {aliases[_base(symbol)]} if _base(symbol) in aliases else set(lists) if len(lists) == 1 else set()
+        if len(named) != 1:
+            continue
+        f = fields[next(iter(named))]
+        try:
+            from .v4_value_sets import validate_allowed
+            validate_allowed({**f, "allowed": spec})
+        except (ValueError, TypeError, KeyError):
+            continue
+        if f.get("allowed") != spec:
+            f["allowed"] = spec
+            notes.append("%s.allowed set to %s: the source says so (%s)" % (f["name"], spec, s["text"][:80]))
     return notes
 
 
@@ -1186,21 +1267,20 @@ def _stated_char_counts(sentences, fields):
     """R7: "characters 'G' and 'T' appear in this line exactly once": the one word whose alphabet
     holds every quoted character gets char_counts. Negated, bounded ("at most") or ambiguous
     sentences change nothing."""
-    from .v4_clause_coverage import _QUOTED_CHAR, _EXACT_TIMES
+    from .v4_clause_coverage import stated_counts
     notes = []
     for s in sentences:
         t = norm(s["text"])
-        times = _EXACT_TIMES.findall(t)
-        chars = set(_QUOTED_CHAR.findall(t))
-        if not chars or len(times) != 1 or _NOT_ORDER.search(t) or re.search(r"\bat (?:most|least)\b", t, re.I):
+        # Checker 4: an Input sentence; each count bound to its own character phrase (stated_counts).
+        counts = stated_counts(t) if s["inside"] else None
+        if not counts or _NOT_ORDER.search(t) or re.search(r"\bat (?:most|least)\b", t, re.I):
             continue
+        chars = set(counts)
         words = [f for f in fields.values() if f.get("kind") == "word" and type(f.get("alphabet")) is str and chars <= set(f["alphabet"])
                  and not any(k in f for k in ("choices", "separator", "required_groups", "exclude_repeated_token", "decimal_min"))]
         if len(words) != 1 or "char_counts" in words[0]:
             continue
-        k = {"once": 1, "one": 1, "twice": 2, "two": 2}.get(times[0].lower()) or int(times[0])
         w = words[0]
-        counts = {c: k for c in sorted(chars)}
         low = fields[w["length_from"]]["min"] if w.get("length_from") in fields else w.get("min", 0)
         high = (fields[w["length_from"]].get("declared_max", fields[w["length_from"]]["max"]) if w.get("length_from") in fields else w.get("max", 0))
         try:
@@ -1260,7 +1340,7 @@ def _borrowed(text, field, value, fields):
         (own if f in linked else others).update((low, high))
     for a, op, b in chain_links(text, fields):
         for x, y in ((a, b), (b, a)):
-            if _NUM_FULL.match(y):
+            if _numeric(y) is not None:
                 for member in x.split(GROUP_SEP):
                     f = _single_field(member, fields)
                     if f:
@@ -1330,7 +1410,13 @@ def cite(statement, manifest, evidence):
             # R7: the guarantee sentence rarely names the field; the literal check is specific.
             candidates += [s["text"] for s in sentences if s["text"] not in candidates]
         value = next((f.get(attr) for f in manifest["fields"] if f["name"] == field), None)
-        if attr == "alphabet" and next(f for f in manifest["fields"] if f["name"] == field).get("kind") == "matrix":
+        own = next(f for f in manifest["fields"] if f["name"] == field)
+        if (attr == "alphabet" and own.get("kind") == "word"
+                and [f["name"] for f in manifest["fields"] if f.get("kind") in ("word", "matrix") and "alphabet" in f] == [field]):
+            # R7: with one string in the input, an Input sentence that states an alphabet
+            # ("each character is either "X", or "O"") is about it, though it names no field (400A).
+            candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates]
+        if attr == "alphabet" and own.get("kind") == "matrix":
             # R5: a grid's alphabet is stated in the grid sentences, which rarely name the field.
             candidates += [s["text"] for s in sentences if s["inside"] and s["text"] not in candidates]
         if attr in ("length", "rows", "cols") and sum(1 for f in manifest["fields"] if f.get(attr) == value) == 1:
@@ -1367,7 +1453,11 @@ def cite(statement, manifest, evidence):
 
 def _offset_citations(statement, manifest, evidence):
     """R6: an uncited length_offset/count_offset is cited by the Input sentence stating that size."""
-    have = {(e.get("field"), e.get("attribute")) for e in evidence if type(e) is dict}
+    # R7: a citation counts only if it passes the literal check: the model's bare "-1" cites
+    # nothing, and the sentence "n - 1 positive number a_i" is then cited (1851D).
+    have = {(e.get("field"), e.get("attribute")) for e in evidence if type(e) is dict
+            and (e.get("attribute") not in ("length_offset", "count_offset") or
+                 (type(e.get("quote")) is str and _supports(statement, manifest, e.get("field"), e.get("attribute"), e["quote"])))}
     added = []
     for f in manifest["fields"]:
         for attr in ("length_offset", "count_offset"):

@@ -222,7 +222,11 @@ function render(data, mode) {
   if (reduction) {
     const from = reduction.original_complexity[0];
     const to = reduction.reduced_complexity[0];
-    text("reduction-summary", changed && from !== to ?
+    // R7: a smaller generated input that fails the same way is a new witness, not a shrink of the original.
+    const generated = (reduction.accepted ?? []).some(step => step.strategy === "small_generated");
+    text("reduction-summary", generated ?
+      "شاهد جديد أصغر (" + to + " عنصرًا): مدخل مولَّد مستقل فشل بالطريقة نفسها، وليس تصغيرًا للاختبار الأصلي (" + from + " عنصرًا)" :
+      changed && from !== to ?
       "تصغير الشاهد من " + from + " إلى " + to + " عنصرًا" : "تفاصيل تصغير الشاهد");
     text("original-input", original?.stdin);
     text("reduction-detail", reduction.probes + " محاولة · " + (reduction.reduced_replay_count ?? 0) +

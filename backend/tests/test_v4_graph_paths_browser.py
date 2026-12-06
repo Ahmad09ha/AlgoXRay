@@ -66,10 +66,12 @@ def test_graph_comparison_browser():
             assert panel.locator(".graph-edge[data-evidence-edge=true]").count() == 1
             assert panel.locator(".graph-edge").count() == len(report["diagram"]["edges"])
             assert panel.locator(".edge-cost-badge.evidence").count() == 1
-            assert panel.locator(".path-card.correct .path-cost-formula").inner_text() == "1 + 1 = 2"
-            assert panel.locator(".path-card.wrong .path-cost-formula").inner_text() == "10 = 10"
-            assert "الكلفة: 2" in panel.inner_text()
-            assert "الكلفة: 10" in panel.inner_text() or report["diagram"]["path_evidence"]["student"]["reported_cost"] in panel.inner_text()
+            # R7: the unnamed vertex is dropped in one probe, so the same call budget also
+            # lowers the weights (witness 3 3 / 1 3 5 / 1 2 0 / 2 3 0).
+            assert panel.locator(".path-card.correct .path-cost-formula").inner_text() == "0 + 0 = 0"
+            assert panel.locator(".path-card.wrong .path-cost-formula").inner_text() == "5 = 5"
+            assert "الكلفة: 0" in panel.inner_text()
+            assert "الكلفة: 5" in panel.inner_text() or report["diagram"]["path_evidence"]["student"]["reported_cost"] in panel.inner_text()
             panel.get_by_role("button", name="اذهب إلى خطوة الدليل").click()
             assert report["diagram"]["path_evidence"]["transition"]["event_id"] in panel.locator(".path-replay-caption").inner_text()
             screenshots = os.environ.get("ALGOXRAY_GRAPH_SCREENSHOTS")

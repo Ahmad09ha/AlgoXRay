@@ -286,13 +286,13 @@ window.AlgoXRayStory=(()=>{
   const barRows=el("div","story-bars");barRows.id="story-shrink-bars";
   const preview=mono("pre",steps[0].stdin||"");preview.id="story-shrink-input";
   const stepLabel=p("المدخل الأصلي");
-  function selectStep(i){preview.textContent=steps[i].stdin||"";stepLabel.textContent=i?"المدخل بعد المرحلة "+i:"المدخل الأصلي";for(const b of barRows.children)b.setAttribute("aria-pressed",String(Number(b.dataset.step)===i))}
+  function selectStep(i){preview.textContent=steps[i].stdin||"";stepLabel.textContent=!i?"المدخل الأصلي":steps[i].strategy==="small_generated"?"شاهد جديد: مدخل مولَّد مستقل فشل بالطريقة نفسها":"المدخل بعد المرحلة "+i;for(const b of barRows.children)b.setAttribute("aria-pressed",String(Number(b.dataset.step)===i))}
 
   for(const [i,s] of steps.entries()){
    const v=s.complexity?.[k];if(!Number.isFinite(v)||v<0)continue;
    const row=button("",()=>selectStep(i));row.classList.add("story-bar-row");row.dataset.step=String(i);row.setAttribute("aria-pressed",String(i===0));
    const fill=el("div","story-bar-fill");fill.style.width=(v/max*100)+"%";
-   add(row,el("span","",i===0?"المدخل الأصلي":"مرحلة "+i),add(el("div","story-bar-track"),fill),mono("strong",v));
+    add(row,el("span","",i===0?"المدخل الأصلي":s.strategy==="small_generated"?"شاهد مولَّد مستقل (ليس تصغيرًا للأصل)":"مرحلة "+i),add(el("div","story-bar-track"),fill),mono("strong",v));
    row.title=(s.stdin||"").slice(0,500);barRows.append(row);
   }
   add(host,p(metric),barRows,stepLabel,preview,p("المحاولات: "+r.probes+" · مراحل مقبولة: "+(r.accepted||[]).length+" · إعادات تحقق المدخل الأخير: "+(r.reduced_replay_count||0)));

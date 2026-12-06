@@ -140,7 +140,7 @@ class DomainRuntime:
     With declared=True concrete inputs are judged by declared_view (the
     statement's limits); construction always uses the generation caps.
     """
-    def __init__(self,manifest,*,declared=False):
+    def __init__(self,manifest,*,declared=False,generation=True):
         view=declared_view(manifest) if declared else manifest
         self._manifest=deepcopy(view)
         self._base=legacy_body(self._manifest)
@@ -166,7 +166,8 @@ class DomainRuntime:
         # R7: the constructor avoids values that have no legal completion (generation_plan);
         # empty for every manifest whose prefix proof holds as declared, and never used to validate.
         self._generation={};self._rows={}
-        if not declared and (self._manifest.get("relations") or any(f["kind"]=="records" and f.get("relations") for f in self.fields)):
+        # Boundary judgements (generation=False) use the declared bounds only.
+        if generation and not declared and (self._manifest.get("relations") or any(f["kind"]=="records" and f.get("relations") for f in self.fields)):
             from .v4_domain_proof import generation_bounds
             try:plan=generation_bounds(list(self.fields),self._manifest.get("relations",[]))
             except (ValueError,KeyError):plan={}
