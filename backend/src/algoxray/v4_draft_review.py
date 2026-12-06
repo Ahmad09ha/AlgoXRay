@@ -494,6 +494,13 @@ def field_schema(version=1):
                                              min_from={"type":"string"}, max_from={"type":"string"}, max_from_factor={"type":"integer","minimum":1,"maximum":16})
                 # R6: "n-1 integers" is length_from n with length_offset -1.
                 if "length_from" in variant["properties"]:variant["properties"]["length_offset"]={"type":"integer","minimum":-3,"maximum":3}
+                # R7: an element value set (accepted when a draft declares it; see v4_value_sets).
+                variant["properties"]["allowed"]={"type":"object"}
+        # R7: exact character counts and subsequences of a word with an alphabet (accepted, not offered).
+        variants.append({"type":"object","properties":{"name":name,"kind":{"const":"word"},"min":number,"max":number,"alphabet":{"type":"string"},
+                                                       "length_from":{"type":"string"},"char_counts":{"type":"object"},"subsequence_of":{"type":"string"}},
+                         "required":["name","kind","min","max","alphabet"],"additionalProperties":False,
+                         "anyOf":[{"required":["char_counts"]},{"required":["subsequence_of"]}]})
         variants.append(records_schema())
     return {"oneOf":variants}
 

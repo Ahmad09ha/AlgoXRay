@@ -544,6 +544,19 @@ def test_unstated_guarantees_copied_from_examples_are_removed():
     assert sum("no source sentence states" in n for n in draft["compiler"]["canonicalization"]) == 6
 
 
+def test_existence_guarantee_is_not_mapped_by_an_unrelated_relation():
+    # "at least one <thing>" claims existence; a relation n >= m between the sizes does not state it.
+    statement = ("Input\nThe first line contains n and m (2 ≤ m ≤ n ≤ 50). The second line contains a string s of length n, "
+                 "the third a string t of length m. It is guaranteed that there is at least one good pairing of the strings.\n"
+                 "Output\nPrint one integer.\n")
+    from algoxray.v4_clause_coverage import clause_coverage
+    m = manifest(scalars("n", "m", low=2, high=50) + [{"name": "s", "kind": "word", "min": 2, "max": 50, "alphabet": "ab", "length_from": "n"},
+                                                      {"name": "t", "kind": "word", "min": 2, "max": 50, "alphabet": "ab", "length_from": "m"}],
+                 [["n", "m"], ["s"], ["t"]], relations=[{"left": "n", "right": "m", "op": "ge"}])
+    unmapped_clauses = clause_coverage(statement, m, [], [])["unmapped"]
+    assert any("at least one good pairing" in x for x in unmapped_clauses)
+
+
 def test_subsequence_of_a_word():
     s = {"name": "s", "kind": "word", "min": 2, "max": 50, "alphabet": "abc", "length_from": "n"}
     t = {"name": "t", "kind": "word", "min": 2, "max": 50, "alphabet": "abc", "length_from": "m", "subsequence_of": "s"}

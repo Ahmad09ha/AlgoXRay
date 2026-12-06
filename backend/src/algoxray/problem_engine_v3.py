@@ -50,15 +50,13 @@ def core_field_schema():
     def variant(kind,required,optional=None):
         props={"name":name,"kind":{"const":kind},"min":number,"max":number,**required,**(optional or {})}
         return {"type":"object","properties":props,"required":["name","kind","min","max",*required],"additionalProperties":False}
-    # R7: "allowed" restricts every element to residues of a modulus and/or listed values.
-    allowed={"type":"object","properties":{"mod":{"type":"integer","minimum":2},"residues":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"maxItems":16},
-                                           "values":{"type":"array","items":number,"minItems":1,"maxItems":16}},"additionalProperties":False}
-    flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label,"allowed":allowed}
-    # R7: "char_counts" fixes how often listed characters occur in a word.
-    counts={"type":"object","additionalProperties":{"type":"integer","minimum":0}}
+    # R7: "allowed", "char_counts" and "subsequence_of" are not offered to constrained decoding: with
+    # them the local model rewrote unrelated list lengths (length 1 with min_from n). The source rules
+    # derive them from the statement, and a draft that does declare them is accepted (field_schema(2)).
+    flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label}
     digits={"type":"string","pattern":"^[1-9][0-9]{0,39}$"}
     variants=[variant("int",{}),
-              variant("word",{"alphabet":label},{"length_from":label,"char_counts":counts,"subsequence_of":label}),
+              variant("word",{"alphabet":label},{"length_from":label}),
               variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
               variant("word",{"alphabet":{"const":"0123456789"},"decimal_min":digits,"decimal_max":digits}),
               variant("ints",{"length":{"type":"integer","minimum":0}},flags),
@@ -1555,8 +1553,6 @@ Field kinds:
   only an exact integer larger than 9223372036854775807 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
-    optional allowed {mod, residues, values}: every element x has x % mod in residues or is one of values (only when stated).
-  word may add char_counts {character: exact count} or subsequence_of = an earlier word, only when stated.
   matrix {min,max per cell, rows or rows_from, cols or cols_from}. For compact character grids (one string per row without spaces), add alphabet as the complete allowed character string, min=0 and max=len(alphabet)-1. Internal cell values are alphabet indices; stdin is serialized as characters. Cite the alphabet and both dimensions, not derived indices. Do not encode character grids as space-separated integer cells.
   edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
     {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);

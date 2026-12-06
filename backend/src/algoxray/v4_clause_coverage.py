@@ -386,6 +386,7 @@ def _word_total(mf, value, context):
 
 
 _CHRONOLOGICAL = re.compile(r"\bin (?:a |the )?chronological order\b", re.I)
+_EXISTENCE = re.compile(r"\s+(?:one|a single)\b(?!\s+(?:of\s+)?(?:\d|[a-z]_|[a-z]\b))", re.I)
 _ELEMENT_SET = re.compile(r"\b([A-Za-z][A-Za-z0-9]*_?\{?[ij]\}?)\s+(?:is|are)\s+(?:either\s+)?(zero|odd|even|0)"
                           r"(?:\s*,?\s*or\s+(zero|odd|even|0))?\b", re.I)
 
@@ -767,7 +768,10 @@ def _atoms(mf, at, text, graph):
         if m.start() in numeric or _SIMPLE.match(text, m.start()):
             continue
         own = _OWN_INDEX.search(text, m.end()) is not None or _own_bound(mf, text, m.end())
-        by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal or own else _verbal(mf, *whole))
+        # R7: "there is at least one beautiful sequence" claims existence; no relation between
+        # two fields states it (only a constraint or an attribute that quotes it).
+        exists = _EXISTENCE.match(text, m.end()) is not None
+        by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal or own or exists else _verbal(mf, *whole))
         atoms.append({"kind": "comparison", "text": m.group(0), "mapped_by": by})
     for m in _CMP_NOUN.finditer(text):
         # Only a bound by the item's own index is read here; no field bound states it.
