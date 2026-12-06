@@ -37,7 +37,7 @@ CITABLE = ("min", "max", "alphabet", "choices", "length", "rows", "cols", "ones"
 # R4: an order stated about one list: in words, or between neighbours "a_i >= a_{i+1}".
 _PAIR_ORDER = re.compile(r"\b([A-Za-z])_?\{?i\}?\s*([≤<≥>])\s*\1_?\{?i\s*\+\s*1\}?(?![\w}])")
 _PAIR_ORDER_PREV = re.compile(r"\b([A-Za-z])_?\{i\s*-\s*1\}\s*([\u2264<\u2265>])\s*\1_?\{?i\}?(?![\w{])")
-_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b", re.I)
+_NOT_ORDER = re.compile(r"\bnot\b|n't\b|\bunsorted\b|\bneither\b|\bnor\b|\bnever\b", re.I)
 _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b", re.I)
 _ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
 # R5: "followed by n lines of length n", "each of the next n lines contains a string of m

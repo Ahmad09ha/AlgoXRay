@@ -30,7 +30,7 @@ def best(src, row):
             continue
         try:
             x = compile_ir(src["statement"], ir, src["intake"])
-            statuses.append((x["compiler"]["status"], x["compiler"]["blockers"][:2], x["compiler"].get("model_notes", []), x["manifest"]))
+            statuses.append((x["compiler"]["status"], x["compiler"]["blockers"], x["compiler"].get("model_notes", []), x["manifest"]))
         except Exception as exc:
             statuses.append(("rejected:" + str(getattr(exc, "code", type(exc).__name__)), [str(exc)[:160]], [], None))
     rank = {"draft_validated": 0, "needs_review": 1}

@@ -476,3 +476,91 @@ def test_g3_ratio_is_stated_only_by_its_exact_product_form():
     # floor(n / 10^5) <= k allows n = 10^5*k + 1: not the stated ratio.
     floor = {"predicate": {"le": [{"div": [{"ref": "n"}, 100000]}, {"ref": "k"}]}, "quote": quote}
     assert blocked(run(RATIO, ir(rows, constraints=[floor])), "(n)/(k)")
+
+
+# --- checker re-check of bd2f13c ----------------------------------------------------------------
+
+def test_d1_non_guarantees_are_never_predicates():
+    for clause in ("The a_i are not guaranteed to be distinct.", "The a_i are not necessarily distinct."):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list()]]))
+        assert c["compiler"]["status"] == "draft_validated", (clause, c["compiler"]["blockers"])
+        assert legal(c["manifest"], "2\n5 5")
+
+
+def test_d1_range_implied_properties_map_by_the_range():
+    def ints(name, lo, hi):
+        return {"name": name, "kind": "ints", "min": lo, "max": hi, "length_from": "n"}
+    base = "The first line contains n (1 ≤ n ≤ 100). The second line contains n integers %s_i. "
+    for clause, name, good, bad in (("Each a_i is either 0 or 1.", "a", (0, 1), (0, 5)),
+                                    ("Each t_i is 1 or 2.", "t", (1, 2), (1, 3)),
+                                    ("All a_i are positive.", "a", (1, 100), (0, 100))):
+        s = doc(base % name + clause)
+        ok = run(s, ir([[i("n", 1, 100)], [ints(name, *good)]],
+                       evidence=[{"field": name, "attribute": a, "quote": clause} for a in ("min", "max")]))
+        assert not any("Not represented" in b for b in ok["compiler"]["blockers"]), (clause, ok["compiler"]["blockers"])
+        wrong = run(s, ir([[i("n", 1, 100)], [ints(name, *bad)]]))
+        assert blocked(wrong, clause.rstrip(".").split(" ", 1)[1][:12]) or wrong["compiler"]["status"] == "needs_review", clause
+    s = doc("The only line contains x (x ≤ 100). x is non-negative.")
+    assert run(s, ir([[i("x", 0, 100)]], evidence=[{"field": "x", "attribute": "min", "quote": "x is non-negative"}]))["compiler"]["status"] == "draft_validated"
+    assert blocked(run(s, ir([[i("x", -5, 100)]])), "x is non-negative")
+    s = doc("The only line contains k1 and k2 (k1, k2 ≤ 1000). k1 and k2 are non-negative.")
+    c = run(s, ir([[i("k1", 0, 1000), i("k2", 0, 1000)]],
+                  evidence=[{"field": f, "attribute": "min", "quote": "k1 and k2 are non-negative"} for f in ("k1", "k2")]))
+    assert not any("non-negative" in b for b in c["compiler"]["blockers"]), c["compiler"]["blockers"]
+
+
+def test_d1_parity_sentence_is_a_real_property():
+    s = doc("The only line contains an integer n (2 ≤ n ≤ 100). n is even.")
+    # The gate: a parity atom that only the exact parity constraint maps (also when the
+    # sentence does not start with a capital and so is read together with the one before).
+    m = {"fields": [i("n", 2, 100)], "lines": [["n"]]}
+    cov = clause_coverage(s, m, [], [])
+    assert any(a["kind"] == "parity" and not a["mapped_by"] for c in cov["clauses"] for a in c["atoms"])
+    wrong = clause_coverage(s, m, [], [], [({"ne": [{"mod": [{"ref": "n"}, 3]}, 0]}, "n is even.")])
+    assert any(a["kind"] == "parity" and not a["mapped_by"] for c in wrong["clauses"] for a in c["atoms"])
+    right = clause_coverage(s, m, [], [], [({"eq": [{"mod": [{"ref": "n"}, 2]}, 0]}, "n is even.")])
+    assert all(a["mapped_by"] for c in right["clauses"] if "even" in c["text"] for a in c["atoms"] if a["kind"] == "parity")
+    # The compiler derives that exact constraint from the sentence; the draft is then exact.
+    c = run(s, ir([[i("n", 2, 100)]]))
+    assert not legal(c["manifest"], "3") and legal(c["manifest"], "4")
+
+
+def test_d2_negation_distributes_over_a_coordinated_list():
+    for clause in ("The numbers are not necessarily sorted or distinct.",
+                   "It is not guaranteed that the numbers are sorted or distinct.",
+                   "The numbers are neither sorted nor distinct."):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list()]]))
+        f = c["manifest"]["fields"][1]
+        assert not f.get("unique") and not f.get("sorted"), clause
+        assert legal(c["manifest"], "2\n5 5") and legal(c["manifest"], "2\n6 5"), clause
+
+
+def test_d3_properties_next_to_other_atoms_and_other_wordings():
+    cases = (("The only line contains n (1 ≤ n ≤ 1024). n is a power of two not exceeding 1024.", "power of two"),
+             ("The only line contains n and k (1 ≤ n, k ≤ 100). k divides n.", "k divides n"),
+             ("The only line contains n (1 ≤ n ≤ 100). n must be prime.", "must be prime"))
+    for inp, said in cases:
+        rows = [[i("n", 1, 1024 if "1024" in inp else 100)] + ([i("k", 1, 100)] if "k divides" in inp else [])]
+        c = run(doc(inp), ir(rows))
+        assert c["compiler"]["status"] == "needs_review" and blocked(c, said), (inp, c["compiler"]["blockers"])
+    for clause, said in (("All a_i are integers divisible by 3.", "divisible by 3"), ("All numbers are pairwise coprime.", "coprime")):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list()]]))
+        assert blocked(c, said), (clause, c["compiler"]["blockers"])
+    s = doc("The only line contains a string s of lowercase Latin letters (1 ≤ |s| ≤ 100). The string is a palindrome.")
+    w = {"name": "s", "kind": "word", "min": 1, "max": 100, "alphabet": string.ascii_lowercase}
+    assert blocked(run(s, ir([[w]])), "palindrome")
+
+
+def test_d4_qualified_equality_is_not_distinctness():
+    for clause in ("No two numbers are equal, except zeros.", "No two numbers are the same distance apart.",
+                   "No two friends are the same age."):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list(min=0)]]))
+        assert not c["manifest"]["fields"][1].get("unique"), clause
+        assert c["compiler"]["status"] == "needs_review", clause
+
+
+def test_quoted_characters_of_the_only_string_map_by_its_alphabet():
+    s = doc("The only line contains a string s (1 ≤ |s| ≤ 10). The i-th character of the string is either \".\" or \"-\".")
+    w = lambda alphabet: [[{"name": "s", "kind": "word", "min": 1, "max": 10, "alphabet": alphabet}]]
+    assert not blocked(run(s, ir(w(".-"))), "either")
+    assert blocked(run(s, ir(w(".-#"))), "either")
