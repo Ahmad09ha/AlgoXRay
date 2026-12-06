@@ -542,7 +542,14 @@ def _members(term):
 
 
 def show(text):
-    return text.replace(GROUP_SEP, ",")
+    return text.replace(GROUP_SEP, ",").replace(AND_SEP, "and")
+
+
+# Checker round 3: "x and y are even", "a, b and c are distinct", "both x and y are positive":
+# the coordinated subject stays one clause, so the property holds for every field of it.
+AND_SEP = "\x01\x01\x01"
+_COORD_SUBJECT = re.compile(r"(?<![\w'])(?:both\s+)?%s(?:\s*,\s*%s)*\s*,?\s+and\s+%s(?=\s+(?:are|must|should|have to)\b)"
+                            % (_ID, _ID, _ID), re.I)
 
 
 def _segments(text, offset):
@@ -574,6 +581,7 @@ def _clauses(segment, offset):
     masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), segment)
     # R7: a comma inside a subscript (a_{i,j}) does not end a clause (1703E).
     masked = re.sub(r"\{[^{}]*\}", lambda m: m.group(0).replace(",", GROUP_SEP), masked)
+    masked = _COORD_SUBJECT.sub(lambda m: m.group(0).replace(",", GROUP_SEP).replace(" and ", " " + AND_SEP + " "), masked)
     out, start = [], 0
     for m in list(_SPLIT.finditer(masked)) + [None]:
         end = m.start() if m else len(masked)
@@ -996,12 +1004,37 @@ def _word_atom(mf, word, start, end, graph):
                 if len(lists) == 1 and mf.fields[next(iter(lists))].get("unique"):
                     return "%s.unique" % next(iter(lists))
             return mf.constraint_at(start,end)
-        f = mf.ints("unique")
-        if f and (word != "permutation" or mf.fields[f].get("max_from") or mf.fields[f].get("length_from")):
-            return "%s.unique" % f
-        if word == "unique" and e:
+        # Checker round 3: distinctness of the fields the clause names: unique on that very list,
+        # or "x != y" for every pair of named integers; never an unrelated unique list.
+        text = mf.flat[start:end]
+        named = mf.prose_named(text) - mf.edge_names
+        sub = start
+        for coordinated in _COORD_SUBJECT.finditer(text):
+            # "a and b are distinct": in a coordinated subject "a" is a field, not the article.
+            named |= mf.named([x for x in _idents(coordinated.group(0)) if x.lower() not in ("and", "both")]) - mf.edge_names
+            sub = start + coordinated.start()  # the quote may cover this sentence only
+        lists = {f for f in named if mf.fields[f].get("kind") == "ints"}
+        scalars = {f for f in named if mf.fields[f].get("kind") == "int"}
+        if word == "unique" and not lists and len(scalars) >= 2:
+            pairs = [(x, y) for i, x in enumerate(sorted(scalars)) for y in sorted(scalars)[i + 1:]]
+            if all(mf.constraint_form(sub, end, _normal({(x,): 1, (y,): -1}, "ne")) for x, y in pairs):
+                return "constraint"
+            return None
+        if not lists and scalars:
+            # "n distinct integers", "n - the length of the permutation": the list counted by n.
+            lists = {f for f, v in mf.fields.items() if v.get("kind") == "ints" and (v.get("length_from") in scalars or v.get("max_from") in scalars)}
+        if not lists:
+            lists = mf.sentence_lists(text)
+        if not lists and not named:
+            lists = {f for f, v in mf.fields.items() if v.get("kind") == "ints"}
+        if len(lists) == 1:
+            f = next(iter(lists))
+            if mf.fields[f].get("unique") and (word != "permutation" or mf.fields[f].get("max_from") or mf.fields[f].get("length_from")):
+                return "%s.unique" % f
+            return mf.constraint_at(start, end, [f], every=True) or mf.legacy_at(start, end)
+        if word == "unique" and e and not lists:
             return "%s.simple" % e["name"]
-        return mf.constraint_at(start, end) or mf.legacy_at(start, end)
+        return mf.constraint_at(start, end, sorted(named), every=True) or mf.legacy_at(start, end)
     if word in ("sorted", "descending"):
         f = mf.ints(word)
         return ("%s.%s" % (f, word)) if f else mf.constraint_at(start, end)
@@ -1032,7 +1065,7 @@ def _verbal(mf, start, end, text=""):
 # removed; a range-implied property (positive, non-negative, "0 or 1", integer) maps by the range;
 # anything left is a property that only a constraint naming every field can state.
 _PRED_VERB = re.compile(r"\b(?:is|are|must be|should be|has to be|have to be|divides|divide)\b", re.I)
-_SUBJECT_IDS = re.compile(r"((?:%s)(?:\s*(?:,|and)\s*(?:%s))*)\s*$" % (_ID, _ID))
+_SUBJECT_IDS = re.compile(r"((?:%s)(?:\s*(?:,|and|\x00|\x01\x01\x01)\s*(?:%s))*)\s*$" % (_ID, _ID))
 _LISTY = re.compile(r"\b(?:numbers|integers|values|elements|array|sequence|list|permutation)\s*$", re.I)
 _TEXTY = re.compile(r"\b(?:string|word|text|password|name)\s*$", re.I)
 _DEFINITION = re.compile(r"^(?:the|its|their|this|these|those|given|denoted|called|defined|described|written|used|read|"
@@ -1041,7 +1074,9 @@ _DEFINITION = re.compile(r"^(?:the|its|their|this|these|those|given|denoted|call
                          r"|\b(?:if|when|means|denotes|represents|corresponds|indicates|shows|describes)\b", re.I)
 # "not guaranteed to be distinct", "not necessarily sorted": no requirement at all.
 _NON_GUARANTEE = re.compile(r"^(?:\w+\s+)?(?:not\s+(?:\w+\s+)?(?:guaranteed|necessarily|always|required|assumed|obliged)|"
-                            r"need not|may|might|can|could|(?:do|does) not (?:have|need) to)\b", re.I)
+                            r"need not|may|might|can|could|neither|nor|(?:do|does) not (?:have|need) to)\b", re.I)
+# "never repeated", "do not repeat": a double negative that states distinct values.
+REPEAT_NEG = re.compile(r"\b(?:never|not)\s+(?:be\s+)?repeated\b|\bdo(?:es)?\s+not\s+repeat\b|\bwithout\s+repetitions?\b|\bno\s+repetitions?\b", re.I)
 _PRED_STOP = {"a", "an", "the", "all", "each", "every", "pairwise", "strictly", "integer", "integers", "number", "numbers",
               "value", "values", "element", "elements", "given", "also", "always", "guaranteed", "known", "to", "be", "of",
               "in", "order", "and", "or", "between", "from", "inclusive", "length", "size", "string", "strings", "word",
@@ -1050,9 +1085,30 @@ _PRED_STOP = {"a", "an", "the", "all", "each", "every", "pairwise", "strictly", 
               "binary", "decimal", "consisting", "consists", "containing", "contains", "only", "either", "not", "by",
               "than", "single", "exactly", "one", "both", "respectively", "it", "they", "them", "with", "that", "is", "are",
               "same", "non-empty", "nonempty", "empty", "natural", "whole", "real", "inclusively", "separated", "space",
-              "spaces", "s"}
+              "spaces", "s", "necessarily", "mutually", "other", "each other"}
 _SIGN = {"positive": (1, None), "natural": (1, None), "non-negative": (0, None), "nonnegative": (0, None),
          "negative": (None, -1), "non-positive": (None, 0), "nonpositive": (None, 0)}
+
+
+def _divisible_forms(field, k, negative):
+    """The predicates that state "field is (not) divisible by k" exactly (k = 2: parity)."""
+    expr = {"mod": [{"ref": field}, k]}
+    forms = [{"ne": [expr, 0]}, {"ne": [0, expr]}] if negative else [{"eq": [expr, 0]}, {"eq": [0, expr]}]
+    if k == 2:
+        r = 1 if negative else 0
+        forms += [{"eq": [expr, r]}, {"eq": [r, expr]}, {"ne": [expr, 1 - r]}, {"ne": [1 - r, expr]}]
+    return forms
+
+
+def _asserts(mf, span, forms):
+    """A declared constraint quoting the span asserts one of these predicates (itself or in "all")."""
+    for predicate, spans in mf.constraints:
+        if not mf.covers(spans, *span):
+            continue
+        members = predicate["all"] if type(predicate) is dict and list(predicate) == ["all"] and type(predicate["all"]) is list else [predicate]
+        if any(x in forms for x in members):
+            return True
+    return False
 
 
 def _within(mf, fields, low, high):
@@ -1079,6 +1135,8 @@ def _predicate(mf, text, atoms):
         prop = (text[m.start():] if verb.startswith("divide") else text[m.end():]).strip()
         if not prop or _NOT_GUARANTEED.search(text[:m.start()]) or _NON_GUARANTEE.match(prop) or _DEFINITION.search(prop):
             continue
+        if re.search(r"\b(?:one|two|three|some|none|any|most|several|\d+)\s+of\b|\bno\s+two\b", before, re.I):
+            continue  # "exactly one of the numbers is odd": a count, read by its own atom, not a property of each
         ids = _SUBJECT_IDS.search(before)
         fields = set()
         if ids:
@@ -1108,7 +1166,20 @@ def _predicate(mf, text, atoms):
                                       and all(len(q) == 1 for q in quoted) for f in fields)
             out.append((text[begin:], fields, ", ".join("%s.alphabet" % f for f in sorted(fields)) if ok else None, begin))
             continue
-        rest = prop
+        if re.fullmatch(r"(?:(?:always|all|also)\s+)?(?:not\s+(?:equal\s+to\s+)?(?:zero|0)|non-?zero|different from (?:zero|0))", low):
+            ok = bool(fields) and all(mf.fields[f].get("kind") in ("int", "ints") and type(mf.fields[f].get("min")) is int
+                                      and not mf.fields[f]["min"] <= 0 <= mf.fields[f].get("declared_max", mf.fields[f].get("max"))
+                                      for f in fields)
+            out.append((text[begin:], fields, ", ".join("%s.range excludes 0" % f for f in sorted(fields)) if ok else None, begin))
+            continue
+        divisible = re.fullmatch(r"(?:(?:always|also|all)\s+)?(not\s+)?(?:(?:an?\s+)?multiple of|divisible by)\s+(\d+)", low)
+        if divisible:
+            k, negative = int(divisible.group(2)), bool(divisible.group(1))
+            ints = fields and all(mf.fields[f].get("kind") == "int" for f in fields)
+            need = [_divisible_forms(f, k, negative) for f in sorted(fields)] if ints and k >= 1 else [[]]
+            out.append((text[begin:], fields, None, begin, need))
+            continue
+        rest = REPEAT_NEG.sub(" ", prop)
         for _, rx in WORDS:
             rest = rx.sub(" ", rest)
         for rx in (_CMP_NUM, _RANGE_NUM, _SIMPLE, _CMP):
@@ -1123,11 +1194,15 @@ def _predicate(mf, text, atoms):
         content = [w for w in words if w.lower() not in _PRED_STOP and w.lower() not in _SIGN and not mf.named([w])]
         if not content or (any(a["kind"] == "parity" for a in atoms) and {w.lower() for w in content} <= {"even", "odd"}):
             continue
-        parity = None
-        if len(fields) == 1 and len(content) == 1 and content[0].lower() in ("even", "odd") and \
-                mf.fields[next(iter(fields))].get("kind") == "int" and not re.search(r"\bnot\b", prop, re.I):
-            parity = (next(iter(fields)), int(content[0].lower() == "odd"))
-        out.append((text[begin:], fields, None, begin, parity))
+        # Checker E1: only a constraint that asserts this very property maps it. The expression
+        # language states parity and divisibility by a number (mod); a power of two, primality,
+        # coprimality, "k divides n" or a palindrome have no such form, so they always block.
+        need = [[]]
+        if fields and len(content) == 1 and content[0].lower() in ("even", "odd") and \
+                all(mf.fields[f].get("kind") == "int" for f in fields):
+            remainder = int(content[0].lower() == "odd") ^ bool(re.search(r"\bnot\b", prop, re.I))
+            need = [_divisible_forms(f, 2, False) if remainder == 0 else _divisible_forms(f, 2, True) for f in sorted(fields)]
+        out.append((text[begin:], fields, None, begin, need))
     return out
 
 
@@ -1236,6 +1311,8 @@ def _atoms(mf, at, text, graph):
         m = stated(rx, text)
         if m:
             atoms.append({"kind": word, "text": m.group(0), "mapped_by": _word_atom(mf, word, *whole, graph)})
+    if REPEAT_NEG.search(text) and not any(a["kind"] == "unique" for a in atoms):
+        atoms.append({"kind": "unique", "text": REPEAT_NEG.search(text).group(0), "mapped_by": _word_atom(mf, "unique", *whole, graph)})
     if exists:
         atoms.append({"kind": "existence", "text": exists.group(0), "mapped_by": mf.constraint_at(*whole) or mf.legacy_at(*whole)})
     parity = _SCALAR_PARITY.fullmatch(text)
@@ -1260,24 +1337,20 @@ def _atoms(mf, at, text, graph):
         covered = any(predicate in exact and mf.covers(spans, *span) for predicate, spans in mf.constraints)
         atoms.append({"kind": "parity", "text": m.group(0), "mapped_by": "constraint" if covered else None})
     # Checker G1/D3: properties of fields, also alongside other atoms ("a power of two not exceeding 1024").
-    for said, fields, by, begin, *parity in _predicate(mf, text, atoms):
+    for said, fields, by, begin, *need in _predicate(mf, text, atoms):
         span = (at + begin, at + len(text))
-        if by is None and parity and parity[0]:
-            # "n is even" (also in a sentence that did not start with a capital): only the exact
-            # parity constraint quoting it states it.
-            name, remainder = parity[0]
-            expr = {"mod": [{"ref": name}, 2]}
-            exact = ({"eq": [expr, remainder]}, {"eq": [remainder, expr]},
-                     {"ne": [expr, 1 - remainder]}, {"ne": [1 - remainder, expr]})
-            by = "constraint" if any(p in exact and mf.covers(sp, *span) for p, sp in mf.constraints) else None
-            atoms.append({"kind": "parity", "text": show(said[:80]), "mapped_by": by})
-            continue
+        need = need[0] if need else [[]]
+        if by is None:
+            # Checker E1: every field of the clause needs a constraint asserting exactly this
+            # property ("x and y are even": both); an empty form list means no constraint can.
+            if all(forms for forms in need) and all(_asserts(mf, span, forms) for forms in need):
+                by = "constraint"
         if by is None:
             # A field whose syntax is a verified legacy attribute (a separated sum "1+2+3") states
             # the property of its own words; those attributes stay under manual semantic review.
-            legacy = next(("%s.%s" % (f, a) for f, a, _ in mf.evidence if a in _LEGACY_SYNTAX and f in fields), None)
-            by = mf.constraint_at(*span, sorted(fields) or _idents(text), every=True) or mf.legacy_at(*span) or legacy
-        atoms.append({"kind": "predicate", "text": show(said[:80]), "mapped_by": by})
+            by = next(("%s.%s" % (f, a) for f, a, _ in mf.evidence if a in _LEGACY_SYNTAX and f in fields), None)
+        parity = bool(need[0]) and any(f.get("mod", [None, 0])[1] == 2 for x in need[0] for f in x.get(next(iter(x)), []) if type(f) is dict)
+        atoms.append({"kind": "parity" if parity else "predicate", "text": show(said[:80]), "mapped_by": by})
     return atoms
 
 

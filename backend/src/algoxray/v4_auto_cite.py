@@ -24,7 +24,7 @@ import re
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
 from .v4_clause_coverage import (_chain, _idents, _base, _NUM_FULL, _value, GROUP_SEP, _VAR_GROUP, norm,
                                  WORDS, _MARKER, _SENTENCE, _CMP_NUM, _RANGE_NUM, _AGGREGATE, norm,
-                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY)
+                                 _ID, _numeric, linear_relation, stated, no_two, _STRINGY, REPEAT_NEG, _NOT_GUARANTEED)
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "sixth": 5, "seventh": 6, "eighth": 7}
 _ORD = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|only|single)\s+(?:input\s+)?line\b", re.I)
@@ -813,7 +813,9 @@ def correct(statement, manifest):
         # R7: "No two prizes are located at the same position" says the same as "distinct",
         # never "no two adjacent ..." (938B).
         two = no_two(norm(s["text"])) if s["inside"] else None
-        distinct = s["inside"] and stated(_UNIQUE, norm(s["text"])) is not None
+        # "the values are never repeated" states distinct values too (not under "not guaranteed").
+        distinct = s["inside"] and (stated(_UNIQUE, norm(s["text"])) is not None or
+                                    (REPEAT_NEG.search(norm(s["text"])) is not None and not _NOT_GUARANTEED.search(norm(s["text"]))))
         if not s["inside"] or not (distinct or two):
             continue
         # Checker R1: "no two X are equal" sets unique only on an integer list, never for text

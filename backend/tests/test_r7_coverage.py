@@ -564,3 +564,71 @@ def test_quoted_characters_of_the_only_string_map_by_its_alphabet():
     w = lambda alphabet: [[{"name": "s", "kind": "word", "min": 1, "max": 10, "alphabet": alphabet}]]
     assert not blocked(run(s, ir(w(".-"))), "either")
     assert blocked(run(s, ir(w(".-#"))), "either")
+
+
+# --- checker round 3 (after the merge into r6/engine-upgrades) ------------------------------------
+
+def gate(statement, fields, constraints=()):
+    """Unmapped clause texts of the gate alone (no compiler derivations)."""
+    m = {"fields": fields, "lines": [[f["name"] for f in fields]]}
+    return clause_coverage(statement, m, [], [], list(constraints))["unmapped"]
+
+
+def test_e1_a_property_is_mapped_only_by_a_constraint_that_states_it():
+    s = doc("The only line contains n (1 ≤ n ≤ 1024). n is a power of two.")
+    c = run(s, ir([[i("n", 1, 1024)]], constraints=[{"predicate": {"le": [{"ref": "n"}, 1024]}, "quote": "n is a power of two."}]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "power of two")
+    s = doc("The only line contains n and k (1 ≤ n, k ≤ 100). k divides n.")
+    c = run(s, ir([[i("n", 1, 100), i("k", 1, 100)]], constraints=[{"predicate": {"ge": [{"ref": "k"}, 1]}, "quote": "k divides n."}]))
+    assert c["compiler"]["status"] == "needs_review" and blocked(c, "k divides n")
+    s = doc("The only line contains n (1 ≤ n ≤ 100). n is divisible by 3.")
+    three = {"eq": [{"mod": [{"ref": "n"}, 3]}, 0]}
+    assert not any("divisible" in x for x in gate(s, [i("n", 1, 100)], [(three, "n is divisible by 3.")]))
+    assert any("divisible" in x for x in gate(s, [i("n", 1, 100)], [({"eq": [{"mod": [{"ref": "n"}, 2]}, 0]}, "n is divisible by 3.")]))
+    s = doc("The only line contains n (1 ≤ n ≤ 100). n is not divisible by 3.")
+    assert not any("divisible" in x for x in gate(s, [i("n", 1, 100)], [({"ne": [{"mod": [{"ref": "n"}, 3]}, 0]}, "n is not divisible by 3.")]))
+    assert any("divisible" in x for x in gate(s, [i("n", 1, 100)], [(three, "n is not divisible by 3.")]))
+
+
+def test_e1_coordinated_subjects_need_every_field():
+    s = doc("The only line contains x and y (1 ≤ x, y ≤ 100). x and y are even.")
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    assert any("x and y are even" in x for x in gate(s, xy, [(even("y"), "x and y are even.")]))
+    assert not any("even" in x for x in gate(s, xy, [({"all": [even("x"), even("y")]}, "x and y are even.")]))
+    s = doc("The only line contains a, b and c (b ≤ 100, a ≤ 100, c ≤ 100). Both a and b are positive, and c is non-negative.")
+    assert any("positive" in x for x in gate(s, [i("a", 1, 100), i("b", 0, 100), i("c", 0, 100)]))
+    assert not any("positive" in x for x in gate(s, [i("a", 1, 100), i("b", 1, 100), i("c", 0, 100)]))
+    s = doc("The only line contains a, b and c (1 ≤ a, b, c ≤ 100). a, b and c are odd.")
+    odd = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 1]}
+    abc = [i("a", 1, 100), i("b", 1, 100), i("c", 1, 100)]
+    assert any("odd" in x for x in gate(s, abc, [({"all": [odd("a"), odd("b")]}, "a, b and c are odd.")]))
+    assert not any("odd" in x for x in gate(s, abc, [({"all": [odd("a"), odd("b"), odd("c")]}, "a, b and c are odd.")]))
+
+
+def test_distinct_scalars_never_map_to_an_unrelated_unique_list():
+    s = doc("The first line contains a and b (1 ≤ a, b ≤ 100). a and b are distinct. "
+            "The second line contains 3 integers c_i (1 ≤ c_i ≤ 100), all distinct.")
+    fields = [i("a", 1, 100), i("b", 1, 100), {"name": "c", "kind": "ints", "min": 1, "max": 100, "length": 3, "unique": True}]
+    assert any("a and b are distinct" in x for x in gate(s, fields))
+    assert not any("a and b are distinct" in x for x in gate(s, fields, [({"ne": [{"ref": "a"}, {"ref": "b"}]}, "a and b are distinct.")]))
+    # "n - the length of the permutation": the list counted by n (1638C).
+    s = doc("The first line contains n (1 ≤ n ≤ 100) — the length of the permutation. The second line contains n integers p_i (1 ≤ p_i ≤ n).")
+    p = {"name": "p", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "max_from": "n", "unique": True}
+    assert not any("permutation" in x for x in gate(s, [i("n", 1, 100), p]))
+
+
+def test_e2_wordings_that_state_or_deny_nothing_more():
+    for clause, flags, ok in (("The numbers are neither sorted nor distinct.", {}, "2\n5 5"),
+                              ("The numbers are not zero.", {}, "2\n5 5"),
+                              ("The numbers are necessarily distinct.", {"unique": True}, "2\n5 6"),
+                              ("The numbers are never repeated.", {}, "2\n5 6"),
+                              ("No two numbers are equal to each other.", {}, "2\n5 6")):
+        c = run(doc(LIST + clause), ir([[i("n", 1, 100)], [a_list(**flags)]]))
+        assert c["compiler"]["status"] == "draft_validated", (clause, c["compiler"]["blockers"])
+        assert legal(c["manifest"], ok), clause
+        if "repeated" in clause or "each other" in clause or "necessarily" in clause:
+            assert not legal(c["manifest"], "2\n5 5"), clause
+    s = doc("The first line contains n (1 ≤ n ≤ 100). The second line contains n integers a_i (-5 ≤ a_i ≤ 100). The numbers are not zero.")
+    c = run(s, ir([[i("n", 1, 100)], [a_list(min=-5)]]))
+    assert blocked(c, "not zero")
