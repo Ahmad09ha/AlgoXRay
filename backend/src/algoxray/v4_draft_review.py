@@ -223,12 +223,19 @@ def explicit_token_choices(quote):
     return sorted(set(vals)) if vals else None
 
 def sample_issues(manifest,intake):
-    from .v4_contracts import parse_stdin
+    from .v4_contracts import parse_stdin,CapacityError
     issues=[]
     for index,sample in enumerate((intake or {}).get("samples",[]),1):
         try:parse_stdin(manifest,sample["stdin"])
+        except CapacityError as exc:issues.append(f"Sample {index}{CAPACITY_ISSUE}{exc}")
         except (ValueError,TypeError,KeyError) as exc:issues.append(f"Sample {index}: {exc}")
     return issues
+
+# R6: a published sample that is legal but above the worker capacity is not a mismatch.
+CAPACITY_ISSUE=": legal input above the worker capacity, not a format error: "
+
+def capacity_issue(issue):
+    return type(issue) is str and CAPACITY_ISSUE in issue
 
 def resolve_semantic_review(package):
     """Explicit owner approval resolves only known semantic-review reminders."""

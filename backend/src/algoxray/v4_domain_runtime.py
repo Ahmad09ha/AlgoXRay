@@ -21,7 +21,7 @@ def legacy_body(m):
     # keeps every other field exactly as before. R6: record blocks likewise (v4_records).
     graph={f["name"] for f in m["fields"] if f.get("kind") in ("edges","records")}
     body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS + ("source_max",) and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
     if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
     return body
 
@@ -81,6 +81,26 @@ def declared_view(manifest):
     for f in m["fields"]:
         parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
         if parent and parent.get("kind")=="int":f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+    return m
+
+def source_view(manifest):
+    """declared_view plus every bound lowered to follow a cap at its recorded source value (source_max).
+
+    Only for telling a capacity limit from an illegal value: an input legal here but
+    not under declared_view is legal for the statement and above the worker capacity.
+    It never admits an input. Without lowered bounds the declared view is returned.
+    """
+    m=declared_view(manifest)
+    def lowered(f):
+        return "source_max" in f or any(type(c) is dict and "source_max" in c for c in (f.get("columns") or []) if f.get("kind")=="records")
+    if type(m) is not dict or not any(type(f) is dict and lowered(f) for f in m.get("fields") or []):return m
+    m=deepcopy(m)
+    for f in m["fields"]:
+        if "source_max" in f:f["max"]=f.pop("source_max")
+        if f.get("kind")=="records":
+            for c in f["columns"]:
+                if "source_max" in c:c["max"]=c.pop("source_max")
+            f["min"],f["max"]=min(c["min"] for c in f["columns"]),max(c["max"] for c in f["columns"])
     return m
 
 @dataclass(frozen=True)

@@ -580,7 +580,9 @@ def router_for(require_loopback,token):
                     m=validate_manifest(candidate)
                     if m.get("schema_version",1)!=body.schema_version:raise ValueError("Draft schema version does not match requested grammar")
                     constraint_review=review_draft(body.statement,m,evidence,unresolved)
-                    issues=sample_issues(m,body.intake)
+                    # R6: a sample above the worker capacity is legal; it is not fed back as a draft error.
+                    from .v4_draft_review import capacity_issue
+                    issues=[x for x in sample_issues(m,body.intake) if not capacity_issue(x)]
                     if issues:raise ValueError("; ".join(issues))
                     feedback=["Unmatched source quotation: "+x for x in constraint_review["uncited_attributes"]]
                     if not feedback or attempt==1:break

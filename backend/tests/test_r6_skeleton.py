@@ -253,6 +253,21 @@ def test_a_bulleted_statement_still_validates():
     assert draft["compiler"]["status"] == "draft_validated", draft["compiler"]["blockers"]
 
 
+def test_a_bullet_after_a_line_ending_in_a_separator_is_not_a_sign():
+    from algoxray.v4_auto_cite import _chains
+    chains = [[t for _, t in terms] for terms, _ in _chains("- 1 ≤ n ≤ 100;\n- 1 ≤ k ≤ 100.")]
+    assert chains and all(c[0] == "1" for c in chains), chains
+    assert [[t for _, t in terms] for terms, _ in _chains("(- 5 ≤ b ≤ 5)")][0][0] == "-5"
+    statement = ("Bullets\nInput\nThe only line contains two integers n and k.\n- 1 ≤ n ≤ 100;\n- 1 ≤ k ≤ 100.\n"
+                 "Output\nPrint n + k.\n")
+    ir = {"rows": [[{"name": "n", "kind": "int", "min": 1, "max": 100}, {"name": "k", "kind": "int", "min": 1, "max": 100}]],
+          "output": {"policy": "tokens"}, "unresolved": [],
+          "evidence": [ev("n", "min", "1 ≤ n ≤ 100"), ev("n", "max", "1 ≤ n ≤ 100"), ev("k", "min", "1 ≤ k ≤ 100"), ev("k", "max", "1 ≤ k ≤ 100")]}
+    draft = compile_ir(statement, ir, {"samples": samples("5 7")})
+    assert [f["min"] for f in draft["manifest"]["fields"]] == [1, 1]
+    assert draft["compiler"]["status"] == "draft_validated", draft["compiler"]["blockers"]
+
+
 # ---------------------------------------------------------------- checker: declared structures (Task B)
 
 ROWS = "Each of the next n-1 lines contains two integers u_i and v_i (1 ≤ u_i, v_i ≤ n)."
@@ -459,3 +474,65 @@ def test_declared_view_restores_only_recorded_declared_bounds():
     # An element bound lowered to follow the cap has no record of its source value: it stays narrow.
     assert by["a"]["max"] == 50
     assert capped["fields"][0]["max"] == 50 and capped["repeat"]["max"] == 2  # the argument is untouched
+
+
+# ---------------------------------------------------------------- checker C1: capacity is not illegality
+
+from algoxray.v4_contracts import CapacityError  # noqa: E402
+from algoxray.v4_draft_review import capacity_issue, sample_issues  # noqa: E402
+
+PAIRS = ("Pairs\nInput\nThe first line contains an integer n (1 ≤ n ≤ {top}).\n"
+         "The second line contains n integers a_1, ..., a_n (1 ≤ a_i ≤ n).\n"
+         "The third line contains n integers b_1, ..., b_n (1 ≤ b_i ≤ 10^18).\nOutput\nPrint one integer.\n")
+
+
+def pairs_ir(top):
+    return {"rows": [[{"name": "n", "kind": "int", "min": 1, "max": top}],
+                     [{"name": "a", "kind": "ints", "min": 1, "max": top, "length_from": "n", "max_from": "n"}],
+                     [{"name": "b", "kind": "ints", "min": 1, "max": 10**18, "length_from": "n"}]],
+            "output": {"policy": "tokens"}, "unresolved": [],
+            "evidence": [ev("n", "min", "1 ≤ n ≤ %d" % top), ev("n", "max", "1 ≤ n ≤ %d" % top), ev("a", "min", "1 ≤ a_i ≤ n"),
+                         ev("a", "max", "1 ≤ a_i ≤ n"), ev("b", "min", "1 ≤ b_i ≤ 10^18"), ev("b", "max", "1 ≤ b_i ≤ 10^18")]}
+
+
+def test_a_value_above_a_cap_lowered_bound_is_capacity_not_illegal():
+    draft = compile_ir(PAIRS.format(top=200000), pairs_ir(200000), {"samples": samples("2\n1 2\n5 6")})
+    m = draft["manifest"]
+    n, a = m["fields"][0], m["fields"][1]
+    assert n["declared_max"] == 200000 and a["max"] == n["max"] < 200000 and a["source_max"] == 200000
+    size = n["max"] + 1000
+    legal = "%d\n%s\n%s\n" % (size, " ".join([str(size)] * size), " ".join(["1"] * size))
+    with pytest.raises(CapacityError, match="a is within the problem's bounds but above the worker capacity of %d" % n["max"]):
+        parse_stdin(m, legal)
+    # A value the statement forbids stays illegal (a_i > n), and capacity is never admission.
+    illegal = "3\n1 2 4\n1 1 1\n"
+    with pytest.raises(ValueError) as caught:
+        parse_stdin(m, illegal)
+    assert not isinstance(caught.value, CapacityError)
+    assert parse_stdin(m, "3\n1 2 3\n1 1 1\n")["a"] == [1, 2, 3]
+    # Generation is unchanged by the recorded source value.
+    for level in LEVELS[1:]:
+        assert max(construct(m, 3, level)["a"], default=1) <= a["max"]
+
+
+def test_a_size_above_the_list_limit_is_capacity_and_is_held_for_review():
+    top = 10**6
+    m = compile_ir(PAIRS.format(top=top), pairs_ir(top), {"samples": samples("2\n1 2\n5 6")})["manifest"]
+    with pytest.raises(CapacityError, match="a has 150005 elements, which is within the problem's bounds"):
+        parse_stdin(m, "150005\n1 2\n1 2\n")
+    issues = sample_issues(m, {"samples": samples("150005\n1 2\n1 2")})
+    assert issues and all(capacity_issue(x) for x in issues)
+    # A published sample above the capacity is held for review, not reported as a mismatch.
+    draft = compile_ir(PAIRS.format(top=top), pairs_ir(top), {"samples": samples("2\n1 2\n5 6", "150005\n1 2\n1 2")})
+    assert draft["compiler"]["status"] == "needs_review"
+    assert any(b.startswith("Not checked: Sample 2") for b in draft["compiler"]["blockers"]), draft["compiler"]["blockers"]
+
+
+def test_source_max_is_validated_and_restored_by_uncapped():
+    m = compile_ir(PAIRS.format(top=200000), pairs_ir(200000), {"samples": samples("2\n1 2\n5 6")})["manifest"]
+    assert pe.uncapped(m)["fields"][1]["max"] == 200000 and "source_max" not in pe.uncapped(m)["fields"][1]
+    from algoxray.v4_contracts import validate_manifest
+    bad = json.loads(json.dumps(m))
+    bad["fields"][2]["source_max"] = 10**18 + 1  # b follows no capped integer
+    with pytest.raises(ValueError, match="source_max"):
+        validate_manifest(bad)

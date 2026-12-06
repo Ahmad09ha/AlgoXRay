@@ -76,6 +76,13 @@ def validate_manifest(m):
         if "declared_max" in f and (f["kind"] not in ("int","word") or (f["kind"]=="word" and "alphabet" not in f)
                                     or type(f["declared_max"]) is not int or not high<f["declared_max"]<=MAX_INTEGER):
             raise ValueError("A generation cap needs an integer field whose declared maximum is larger than its generated maximum")
+        # R6: source_max records the statement's bound of a list element or a dependent word length
+        # lowered to follow a capped size; it only lets a parser report such a value as capacity.
+        if "source_max" in f:
+            follows=f.get("max_from") if f["kind"]=="ints" else f.get("length_from") if f["kind"]=="word" else None
+            if (type(f["source_max"]) is not int or not high<f["source_max"]<=MAX_INTEGER or type(follows) is not str
+                    or "declared_max" not in prior.get(follows,{})):
+                raise ValueError("A source_max needs a larger value on a list or word that follows a capped integer")
         if f["kind"]=="int" and "positive_steps_from" in f:
             key=f["positive_steps_from"]
             source=prior.get(key) if type(key) is str else None

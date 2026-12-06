@@ -270,13 +270,18 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
+    from .v4_draft_review import capacity_issue
     issues=sample_issues(manifest,intake)
+    # R6: a published sample above the worker capacity is a legal input, not a format error;
+    # it blocks for review instead of being fed back as a mismatch to "fix" a correct bound.
+    held=[x for x in issues if capacity_issue(x)];issues=[x for x in issues if not capacity_issue(x)]
     if issues:
         layout=infer_layout(manifest,intake)
         if layout is not None:
             manifest={**manifest,"lines":layout}
             canonical_notes.append("Line layout regrouped so that every published sample parses: "+json.dumps(layout))
             issues=sample_issues(manifest,intake)
+            held=[x for x in issues if capacity_issue(x)];issues=[x for x in issues if not capacity_issue(x)]
             if not issues:
                 # The regrouped lines change which sentence is about which field.
                 cited,cite_notes=cite_from_source(statement,manifest,evidence)
@@ -312,6 +317,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     gaps=[x[:400] for x in length_gaps(statement,manifest)]
     if gaps:
         unmapped+=gaps;coverage={**coverage,"unmapped":coverage["unmapped"]+["described length"]}
+    if held:
+        unmapped+=[("Not checked: %s (keep the source bounds; the owner checks this sample)"%x)[:400] for x in held]
     model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
     if model_notes:
         canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
@@ -882,6 +889,10 @@ def uncapped(manifest):
     m=deepcopy(manifest)
     for f in m["fields"]:
         if "declared_max" in f:f["max"]=f.pop("declared_max")
+        # R6: so does a bound that had been lowered to follow a cap (source_max).
+        if "source_max" in f:f["max"]=f.pop("source_max")
+        for c in (f.get("columns") or []) if f.get("kind")=="records" else ():
+            if "source_max" in c:c["max"]=c.pop("source_max")
     r=m.get("repeat")
     if type(r) is dict and "declared_max" in r:r["max"]=r.pop("declared_max")
     by_name={f["name"]:f for f in m["fields"]}
@@ -1122,14 +1133,19 @@ def scale_to_capacity(manifest):
             if parent:f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
             # An element bound by an earlier capped field follows its cap (a_i <= n).
             bound=by_name.get(f.get("max_from")) if f.get("kind")=="ints" and "max_from_factor" not in f else None
-            if bound and bound.get("kind")=="int" and "declared_max" in bound and f["max"]>bound["max"]:f["max"]=bound["max"]
+            if bound and bound.get("kind")=="int" and "declared_max" in bound and f["max"]>bound["max"]:
+                # R6: the source value is kept to report such an input as capacity, never to admit it.
+                f.setdefault("source_max",f["max"]);f["max"]=bound["max"]
             # A word whose length is an earlier capped integer follows that cap.
             length=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
-            if length and length.get("kind")=="int" and f["max"]>length["max"]:f["max"]=max(f["min"],length["max"])
+            if length and length.get("kind")=="int" and f["max"]>length["max"]:
+                if "declared_max" in length and f["max"]>max(f["min"],length["max"]):f.setdefault("source_max",f["max"])
+                f["max"]=max(f["min"],length["max"])
             # R6: so does a record column bounded by a capped integer.
             for c in (f.get("columns") or []) if f.get("kind")=="records" else ():
                 bound=by_name.get(c.get("max_from"))
-                if bound and bound.get("kind")=="int" and "declared_max" in bound and c["max"]>bound["max"]:c["max"]=max(c["min"],bound["max"])
+                if bound and bound.get("kind")=="int" and "declared_max" in bound and c["max"]>max(c["min"],bound["max"]):
+                    c.setdefault("source_max",c["max"]);c["max"]=max(c["min"],bound["max"])
             _records_envelope(f)
         return m
 

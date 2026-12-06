@@ -197,6 +197,9 @@ def _chains(text):
     # number's sign; read without it, the lower bound became +10^9 and every published sample
     # was illegal. Only after an opening bracket, a comma or semicolon, or a comparison: a dash
     # that opens a line or a sentence is a bullet ("- 1 <= n <= 100"), not a sign.
+    # A dash that opens a source line is a bullet even after a line ending in ";" or ",",
+    # which the normal form joins: it is blanked before the lines are joined.
+    text = re.sub(r"(?m)^([ \t]*)[-−–](?=[ \t]+\d)", r"\1 ", text)
     flat = re.sub(r"([(\[,;≤<≥>=]\s*)-\s+(?=\d)", r"\1-", norm(text))
     masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), flat)
     return _chain(masked)
