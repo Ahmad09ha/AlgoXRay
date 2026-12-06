@@ -219,6 +219,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # about the same field (numeric chain, word length bound, "distinct").
     from .v4_auto_cite import correct as correct_from_source,cite as cite_from_source,prune as prune_evidence
     had={f["name"]:set(f) for f in manifest["fields"]}
+    # R7: optional guarantees that no source sentence states are removed first (copied examples).
+    from .v4_auto_cite import prune_unstated
+    canonical_notes.extend(prune_unstated(statement,manifest))
     canonical_notes.extend(correct_from_source(statement,manifest))
     # R5: a citation of an attribute the source correction removed (a grid's fixed rows
     # replaced by rows_from) cites nothing any more; only those are dropped.
@@ -267,6 +270,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         if repaired is not None:
             manifest,evidence,note=repaired
             canonical_notes.append(note)
+            # R7: a record block made by the repair takes the order its source sentence states.
+            from .v4_auto_cite import stated_record_orders
+            canonical_notes.extend(stated_record_orders(statement,manifest))
             added,note=cite_dependent_lengths(statement,manifest,evidence)
             if added:
                 evidence=evidence+added;canonical_notes.append(note)
@@ -1188,7 +1194,15 @@ def _input_sentences(statement,pattern):
     """Sentences of the Input section that match `pattern`, in source order."""
     section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
     text=section.group(1) if section else ""
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and re.search(pattern,s,re.I)]
+    # R7: TeX dollars ("$$$n$$$ lines") are typography; the normal form is matched and quoted
+    # (quote_in_source accepts it), the raw sentence when it already matches.
+    from .v4_draft_review import notation
+    out=[]
+    for s in re.split(r"(?<=[.!?])\s+|\n",text):
+        if not s.strip():continue
+        if re.search(pattern,s,re.I):out.append(s.strip())
+        elif re.search(pattern,notation(s),re.I):out.append(notation(s))
+    return out
 
 def cite_edge_counts(statement,manifest,evidence):
     """Locate the exact Input sentence ("m lines ...") for an uncited edge count.
@@ -1547,6 +1561,7 @@ predicate grammar (JSON, nothing else is accepted):
     an operand of a comparison may also be the exact quotient {"ratio":[e,e]} (denominator at least 1)
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
   example, "n+m != 0": {"ne":[{"add":[{"ref":"n"},{"ref":"m"}]},0]}; "n/k <= 10^5": {"le":[{"ratio":[{"ref":"n"},{"ref":"k"}]},100000]}
+  example, "not all a_i are zero" (a_i >= 0): {"ge":[{"sum":"a"},1]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
   example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
 A matrix field is visible to constraints as its row-major list of cells (alphabet indices for compact character matrices).

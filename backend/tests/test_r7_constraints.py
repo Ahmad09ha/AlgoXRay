@@ -469,7 +469,32 @@ def test_record_order_and_row_relations_map_their_clauses():
         parse_stdin(draft["manifest"], "5 1\n4 3\n")
     loose = {**block}
     loose.pop("relations")
-    assert unmapped(compile_ir(QUERIES, ir([rows[0], [loose]], evidence))) == ["1 ≤ l_i ≤ r_i ≤ n"]
+    # The source rule restores the row relation the chain states; coverage alone would not map it.
+    draft = compile_ir(QUERIES, ir([rows[0], [loose]], evidence))
+    assert draft["manifest"]["fields"][2]["relations"] == [{"left": "l", "op": "le", "right": "r"}] and unmapped(draft) == []
+    from algoxray.v4_clause_coverage import clause_coverage
+    from algoxray.v4_draft_review import review_draft
+    m = {**draft["manifest"], "fields": draft["manifest"]["fields"][:2] + [loose]}
+    checks = review_draft(QUERIES, m, evidence, [])["checks"]
+    assert clause_coverage(QUERIES, m, evidence, checks)["unmapped"] == ["1 ≤ l_i ≤ r_i ≤ n"]
+
+
+def test_unstated_guarantees_copied_from_examples_are_removed():
+    # A draft copies "allowed", "char_counts", "ne" and row order into a statement that says none of them.
+    statement = ("Input\nThe first line contains n (2 ≤ n ≤ 10). The second line contains n integers a_i (1 ≤ a_i ≤ 9). "
+                 "The third line contains a string s of length n of letters G and T. The next n lines contain x and y (1 ≤ x, y ≤ 9).\n"
+                 "Output\nPrint one integer.\n")
+    block = {"name": "p", "kind": "records", "min": 1, "max": 9, "count_from": "n", "sorted": True, "unique": True,
+             "columns": [{"name": "x", "kind": "int", "min": 1, "max": 9, "unique": True}, {"name": "y", "kind": "int", "min": 1, "max": 9}]}
+    rows = [[{"name": "n", "kind": "int", "min": 2, "max": 10}, {"name": "k", "kind": "int", "min": 1, "max": 9}],
+            [{"name": "a", "kind": "ints", "min": 1, "max": 9, "length_from": "n", "allowed": {"mod": 2, "residues": [1]}}],
+            [{"name": "s", "kind": "word", "min": 2, "max": 10, "alphabet": "GT", "length_from": "n", "char_counts": {"G": 1, "T": 1}}],
+            [block]]
+    draft = compile_ir(statement, ir(rows, [], relations=[{"left": "n", "right": "k", "op": "ne"}]))
+    m = draft["manifest"]
+    assert "allowed" not in m["fields"][2] and "char_counts" not in m["fields"][3] and not m.get("relations")
+    assert not any(m["fields"][4].get(k) for k in ("sorted", "unique")) and not m["fields"][4]["columns"][0].get("unique")
+    assert sum("no source sentence states" in n for n in draft["compiler"]["canonicalization"]) == 6
 
 
 def test_subsequence_of_a_word():

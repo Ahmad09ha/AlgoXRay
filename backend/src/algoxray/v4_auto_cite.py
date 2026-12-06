@@ -858,12 +858,127 @@ def correct(statement, manifest):
     notes += _distinct_scalars(sentences, manifest, fields)
     notes += _stated_char_counts(sentences, fields)
     notes += _stated_value_sets(statement, manifest, sentences, fields)
+    notes += _stated_row_relations(manifest, sentences)
     notes += _stated_record_orders(manifest, sentences)
     return notes
 
 
 _ORDER_WORDS = re.compile(r"\b(?:(non-?decreasing|non-?increasing)|(?:strictly\s+)?(increasing|decreasing|ascending|descending)\s+order|"
                           r"(chronological)\s+order)\b", re.I)
+
+
+def stated_record_orders(statement, manifest):
+    """R7: _stated_record_orders for a draft whose record block a structural repair made."""
+    sentences = source_sentences(statement)
+    return (_stated_row_relations(manifest, sentences) + _stated_record_orders(manifest, sentences)) if sentences else []
+
+
+def _stated_row_relations(manifest, sentences):
+    """R7: a chain over the columns of one record block ("1 <= l_i <= r_i <= n").
+
+    Two columns compared in the chain get a row relation (with its constant); a column
+    followed by an earlier integer through <= / < only gets max_from (min_from for >= / >),
+    which the chain implies. Only what the proof admits is added; nothing is removed."""
+    from .v4_records import validate_order
+    from .v4_domain_proof import generation_bounds
+    blocks = [f for f in manifest["fields"] if f.get("kind") == "records"]
+    notes = []
+    order = [f["name"] for f in manifest["fields"]]
+    for block in blocks:
+        cols = {c["name"]: c for c in block["columns"]}
+        names = list(cols)
+        scalars = [n for n in order[:order.index(block["name"])] if next(f for f in manifest["fields"] if f["name"] == n).get("kind") == "int"]
+        for s in sentences:
+            if not s["inside"]:
+                continue
+            for terms, ops in _chains(s["text"]):
+                sides = [_offset_field(t, names + scalars) for _, t in terms]
+                if sum(1 for x in sides if x and x[0] in cols) < 1:
+                    continue
+                trial = {**block, "columns": [dict(c) for c in block["columns"]], **({"relations": list(block["relations"])} if "relations" in block else {})}
+                tcols = {c["name"]: c for c in trial["columns"]}
+                changed = []
+                for i in range(len(terms) - 1):
+                    a, b, op = sides[i], sides[i + 1], ops[i]
+                    if a and b and a[0] in cols and b[0] in cols and a[0] != b[0] and op in _OP_NAME:
+                        left, right, name, off = a[0], b[0], _OP_NAME[op], a[1] - b[1]
+                        if names.index(left) > names.index(right):
+                            left, right, name, off = right, left, _OP_FLIP[name], -off
+                        rel = {"left": left, "op": name, "right": right, **({"offset": off} if off else {})}
+                        if rel not in trial.get("relations", []):
+                            trial.setdefault("relations", []).append(rel)
+                            changed.append("%s %s %s" % (left, name, right))
+                # A column bounded by a later-written scalar through a monotone run of the chain.
+                for i, a in enumerate(sides):
+                    if not a or a[0] not in cols or a[1]:
+                        continue
+                    for j in range(len(sides)):
+                        if j == i or not sides[j] or sides[j][0] not in scalars or sides[j][1]:
+                            continue
+                        between = ops[min(i, j):max(i, j)]
+                        upward = all(o in ("≤", "<") for o in between)
+                        downward = all(o in ("≥", ">") for o in between)
+                        key = ("max_from" if j > i else "min_from") if upward else ("min_from" if j > i else "max_from") if downward else None
+                        c = tcols[a[0]]
+                        if key and key not in c:
+                            p = next(f for f in manifest["fields"] if f["name"] == sides[j][0])
+                            c[key] = p["name"]
+                            if key == "max_from" and c["max"] > p.get("declared_max", p["max"]):
+                                c["max"] = p.get("declared_max", p["max"])
+                            changed.append("%s.%s %s" % (a[0], key, p["name"]))
+                if not changed:
+                    continue
+                trial["min"], trial["max"] = min(c["min"] for c in trial["columns"]), max(c["max"] for c in trial["columns"])
+                try:
+                    validate_order(trial)
+                    generation_bounds([trial if f is block else f for f in manifest["fields"] if f.get("kind") != "edges"], manifest.get("relations") or [])
+                except (ValueError, TypeError, KeyError):
+                    continue
+                block.clear()
+                block.update(trial)
+                cols = {c["name"]: c for c in block["columns"]}
+                notes.append("%s: %s from the source chain %s" % (block["name"], ", ".join(changed), s["text"][:80]))
+    return notes
+
+
+def prune_unstated(statement, manifest):
+    """R7: remove optional guarantees a draft declares but no source sentence states.
+
+    A small model copies the examples of its instructions ("a_i is either zero or odd")
+    into unrelated drafts; such a guarantee makes the domain narrower than the statement.
+    It is kept only when an Input (or guarantee) sentence states it in the words its
+    literal check accepts; the source rules below add it back where the statement says it.
+    Returns notes."""
+    from .v4_draft_review import allowed_stated, counts_stated
+    sentences = [s["text"] for s in source_sentences(statement)]
+    text = " ".join(norm(s) for s in sentences)
+    notes = []
+    def drop(holder, key, what):
+        holder.pop(key, None)
+        notes.append("%s removed: no source sentence states it" % what)
+    for f in manifest.get("fields", []):
+        if type(f) is not dict:
+            continue
+        if "allowed" in f and not any(allowed_stated(f["allowed"], s) for s in sentences):
+            drop(f, "allowed", f.get("name", "?") + ".allowed")
+        if "char_counts" in f and not any(counts_stated(f["char_counts"], s) for s in sentences):
+            drop(f, "char_counts", f.get("name", "?") + ".char_counts")
+        if "subsequence_of" in f and not re.search(r"\bsubsequence\b", text, re.I):
+            drop(f, "subsequence_of", f.get("name", "?") + ".subsequence_of")
+        if f.get("kind") == "records":
+            for holder in [f] + [c for c in f.get("columns") or [] if type(c) is dict]:
+                for key in ("sorted", "descending"):
+                    if holder.get(key) and not _ORDER_WORDS.search(text) and not dict(WORDS)[key].search(text):
+                        drop(holder, key, "%s.%s" % (holder.get("name", "?"), key))
+                if holder.get("unique") and not re.search(r"\b(?:distinct|different|unique)\b|\b(?:increasing|decreasing)\b(?<!non-increasing)(?<!non-decreasing)", text, re.I):
+                    drop(holder, "unique", "%s.unique" % holder.get("name", "?"))
+    rel = manifest.get("relations")
+    if type(rel) is list and any(type(r) is dict and r.get("op") == "ne" for r in rel) and not re.search(r"\b(?:distinct|different)\b|≠", text, re.I):
+        manifest["relations"] = [r for r in rel if not (type(r) is dict and r.get("op") == "ne")]
+        notes.append("relations ne removed: no source sentence states distinct values")
+        if not manifest["relations"]:
+            manifest.pop("relations")
+    return notes
 
 
 def _stated_record_orders(manifest, sentences):
