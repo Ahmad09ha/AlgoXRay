@@ -322,6 +322,9 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
     if model_notes:
         canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
+    for x in coverage.get("hack_notes") or []:
+        # R7: a sentence about hacks constrains what a hacker may submit, not the tests (1244A).
+        canonical_notes.append("hack-only sentence not read as an input guarantee: "+x[:200])
     provenance={**review["provenance"],"unresolved":(unmapped+[x for x in review["provenance"]["unresolved"] if x not in model_notes])[:48]}
     review={**review,"provenance":provenance}
     blockers=[x for x in provenance["unresolved"] if not x.startswith("Manual semantic review:")]
@@ -351,8 +354,15 @@ def cite_dependent_lengths(statement,manifest,evidence):
     for f in manifest["fields"]:
         g=f.get("length_from")
         if f["kind"]!="ints" or type(g) is not str or (f["name"],"length_from") in cited:continue
-        pattern=r"(?<![A-Za-z0-9_])"+re.escape(g)+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers)\b"
+        # R7: "n - 1 integers" states length_from n for a list with length_offset -1 (1851D);
+        # the written offset must be the declared one, and no offset may be written for none.
+        offset=f.get("length_offset",0)
+        written=(r"\s*[-+−]\s*%d"%abs(offset)) if offset else ""
+        pattern=r"(?<![A-Za-z0-9_])"+re.escape(g)+written+r"(?:\s+(?:space-separated|distinct|non-negative|positive|natural|integer))*\s+(?:integers|numbers)\b"
         matches=list(re.finditer(pattern,text,re.I))
+        if offset:
+            from .v4_draft_review import offset_stated
+            matches=[m for m in matches if offset_stated(m[0],g,offset)]
         if len(matches)==1:
             quote=matches[0][0]
         elif matches:
@@ -1166,10 +1176,14 @@ def scale_to_capacity(manifest):
     return m,"generation capped to fit the worker: "+", ".join(changed)+"; the declared bounds are kept as declared_max and checked against the source"
 
 def _input_sentences(statement,pattern):
-    """Sentences of the Input section that match `pattern`, in source order."""
+    """Sentences of the Input section that match `pattern`, in source order.
+
+    R7: the pattern is also tried on the typographic normal form, so that "$$$q$$$ lines
+    follow" is read as "q lines follow" (2152C, 967A); the sentence itself is returned."""
+    from .v4_draft_review import notation
     section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement)
     text=section.group(1) if section else ""
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and re.search(pattern,s,re.I)]
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and (re.search(pattern,s,re.I) or re.search(pattern,notation(s),re.I))]
 
 def cite_edge_counts(statement,manifest,evidence):
     """Locate the exact Input sentence ("m lines ...") for an uncited edge count.
@@ -1370,6 +1384,13 @@ def layout_hints(manifest,intake,issues):
 def _normal(value):
     return " ".join(str(value).lower().split())
 
+def names_constraint(note):
+    """R7: a model note that names an input constraint: a comparison, a number, a quotation,
+    or a statement that something could not be represented."""
+    from .v4_clause_coverage import unrepresentable,norm
+    text=norm(note)
+    return bool(re.search(r"[<>=≤≥≠]|\d|[\"«“]|'[^']+'",text)) or unrepresentable(note)
+
 def _grams(value,n=6):
     words=[w for w in re.findall(r"[a-z0-9_]+",str(value).lower()) if w not in ("the","a","an")]
     return {tuple(words[i:i+n]) for i in range(len(words)-n+1)}
@@ -1395,7 +1416,10 @@ def canonical_ir(ir,echo_of=None):
         guide=_normal(INSTRUCTIONS);guide_grams=_grams(INSTRUCTIONS)
         # An item that repeats a six-word run of these instructions parrots the
         # authoring vocabulary instead of describing the statement.
-        kept=[x for x in ir["unresolved"] if not (type(x) is str and ((len(_normal(x))>=12 and _normal(x) in guide) or _grams(x)&guide_grams))]
+        # R7: never one that names an input constraint (a comparison, a number, a quotation)
+        # or says that something could not be represented: that note must reach the gate (1371C).
+        kept=[x for x in ir["unresolved"] if not (type(x) is str and ((len(_normal(x))>=12 and _normal(x) in guide) or _grams(x)&guide_grams)
+                                                   and not names_constraint(x))]
         if len(kept)!=len(ir["unresolved"]):
             notes.append("Removed %d unresolved item(s) that only repeat the authoring instructions"%(len(ir["unresolved"])-len(kept)))
         ir["unresolved"]=kept
