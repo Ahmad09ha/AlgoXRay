@@ -198,88 +198,6 @@ def explicit_token_choices(quote):
     if not re.fullmatch(r"TOKEN(?:(?:,\s*(?:or\s+)?| or | and )TOKEN)*",rest):return None
     return sorted(set(vals)) if vals else None
 
-def repeated_token_draft(statement, manifest):
-    if manifest.get("schema_version")!=2:return None
-    head=re.search(
-        r"\bInput\s+The first (?:input )?line contains (?:a single|an) integer "
-        r"([a-z][a-z0-9_]*)\s*\(\s*(\d+)\s*(?:<=|\u2264)\s*\1\s*(?:<=|\u2264)\s*(\d+)\s*\)"
-        r"(?:\s*[\u2014\u2013-]\s*the number of [^.\n]{1,100})?\.\s*"
-        r"(?:Next|The next|Each of the next) \1 lines contain(?:s)? (?:a|one) [A-Za-z]+ each\.\s*"
-        r"(.+?)\s*\bOutput\b",statement,re.S)
-    if not head:return None
-    _,lo,hi,quote=head.groups()
-    choices=explicit_token_choices(quote)
-    if not choices:return None
-    f={"name":"token","kind":"word","min":min(map(len,choices)),"max":max(map(len,choices)),"choices":choices}
-    m={**manifest,"fields":[f],"lines":[["token"]],"repeat":{"min":int(lo),"max":int(hi)}}
-    m.pop("relations",None)
-    return m,[{"field":"token","attribute":"choices","quote":quote}]
-
-def repeated_word_draft(statement, manifest):
-    """Recognize a complete, explicit repeated-word input section, not just a sample."""
-    if manifest.get("schema_version") != 2:
-        return None
-    pattern = (r"\bInput\s+The first line contains an integer ([a-z][a-z0-9_]*)\s*"
-               r"\(\s*(\d+)\s*(?:<=|≤)\s*\1\s*(?:<=|≤)\s*(\d+)\s*\)\.\s*"
-               r"Each of the following \1 lines contains one word\.\s*"
-               r"All the words consist of (lowercase (?:Latin|English) letters) and possess "
-               r"the lengths of from (\d+) to (\d+) characters\.\s*Output\b")
-    match = re.search(pattern, statement, re.I)
-    if not match:
-        return None
-    _, count_min, count_max, alphabet_quote, word_min, word_max = match.groups()
-    quote = statement[match.start(5):match.end(6)]
-    m = {**manifest, "fields":[{"name":"word","kind":"word","min":int(word_min),"max":int(word_max),
-         "alphabet":string.ascii_lowercase}], "lines":[["word"]],
-         "repeat":{"min":int(count_min),"max":int(count_max)}}
-    m.pop("relations",None)
-    evidence=[{"field":"word","attribute":a,"quote":quote} for a in ("min","max")]
-    evidence.append({"field":"word","attribute":"alphabet","quote":alphabet_quote})
-    return m,evidence
-
-def repeated_binary_rows_draft(statement, manifest):
-    """Recognize an explicit count of identical binary rows with a fixed arity.
-
-    No sample-only inference. Do not recognize additional input restrictions;
-    the ordinary model/owner review remains responsible for other grammars.
-    """
-    if manifest.get("schema_version") != 2:
-        return None
-    pattern = (r"\bInput\s+The first (?:input )?line contains (?:a single|an) integer "
-               r"([a-z][a-z0-9_]*)\s*\(\s*(\d+)\s*(?:<=|\u2264)\s*\1\s*(?:<=|\u2264)\s*(\d+)\s*\)"
-               r"(?:\s*[\u2014\u2013-]\s*the number of [^.\n]{1,100})?\.\s*"
-               r"Then \1 lines contain (two|three|four|five|six|seven|eight|[2-8]) integers each,\s*"
-               r"each integer is either (0) or (1)\.")
-    match = re.search(pattern, statement, re.I)
-    if not match:
-        return None
-    count, lo, hi, width, _, _ = match.groups()
-    # Permit only explicitly descriptive row semantics/spacing, never discard
-    # cross-row conditions or extra inputs. The supplied Team wording is one
-    # recognized prose form; the grammar also works for any fixed binary row.
-    end = re.search(r"\bOutput\b", statement[match.end():])
-    if end is None:
-        return None
-    tail = " ".join(statement[match.end():match.end()+end.start()].split())
-    spacing = "The numbers on the lines are separated by spaces."
-    description = re.fullmatch(
-        r"If the first number in the line equals 1, then [A-Za-z]+ is sure about the problem's solution, otherwise he isn't sure\. "
-        r"The second number shows [A-Za-z]+'s view on the solution, the third number shows [A-Za-z]+'s view\. "
-        + re.escape(spacing), tail)
-    if tail not in ("",spacing) and not description:
-        return None
-    words = {k:i for i,k in enumerate(("zero","one","two","three","four","five","six","seven","eight"))}
-    width = words[width.lower()] if width.lower() in words else int(width)
-    if description and width != 3:
-        return None
-    names = [f"value_{i+1}" for i in range(width)]
-    m = {**manifest,"fields":[{"name":name,"kind":"int","min":0,"max":1} for name in names],
-         "lines":[names],"repeat":{"min":int(lo),"max":int(hi)}}
-    m.pop("relations",None)
-    quote=statement[match.start(5):match.end(6)]
-    evidence=[{"field":name,"attribute":attr,"quote":quote} for name in names for attr in ("min","max")]
-    return m,evidence
-
 def sample_issues(manifest,intake):
     from .v4_contracts import parse_stdin
     issues=[]
@@ -338,10 +256,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             literal=str(value) in literal_numbers(quote)
         elif attr=="min" and fields[field]["kind"]=="word" and value==1 and found and re.search(r"\bnon-?empty\b|\bnot empty\b",quote,re.I):
             literal=True
-        elif attr=="exclude_repeated_token" and found:
-            literal=(value=="WUB" and quote=="It is also guaranteed that initially the song had at least one word." and 'no word contained substring "WUB" in it' in statement)
-        elif attr=="alphabet" and found and value==string.ascii_uppercase and quote=="uppercase English letters":
-            literal=True
+        elif attr in ("exclude_repeated_token","flow_role","positive_steps_from","required_groups"):
+            # R6: these semantic attributes were accepted only for the exact sentences of
+            # single problems; there is no general quotation rule for them, so a quote
+            # never proves them and they stay with review (never the generic text match).
+            literal=False
         elif attr in ("max","max_from_factor") and found and "max_from_factor" in fields[field]:
             f=fields[field];parent=fields.get(f["max_from"],{});factor=f["max_from_factor"]
             relation=re.fullmatch(r"1\s*(?:<=|\u2264)\s*[A-Za-z]i\s*(?:<=|\u2264)\s*(\d+)\s*([A-Za-z][A-Za-z0-9_]*)",quote)
@@ -359,23 +278,6 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             else:
                 bound=f["decimal_min" if attr=="min" else "decimal_max"]
                 literal=bound in numbers and value==len(bound)
-        elif attr=="flow_role" and found:
-            literal=(value=="out" and quote=="The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop.") or (
-                value=="in" and quote=="No passenger will enter the train at the last stop.")
-        elif attr=="positive_steps_from" and found:
-            literal=(quote=="It is guaranteed that the result will be positive integer number." and
-                "if the last digit of the number is non-zero, she decreases the number by one;" in statement and
-                "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit)." in statement and
-                "You are given an integer number $$$"+value+"$$$." in statement)
-        elif attr=="required_groups" and found:
-            # Exact, deliberately narrow source-language equivalences. The
-            # complete semantic implication still needs operator review.
-            literal=(value==["0","1"] and quote=="There's at least one player from each team present on the field.") or (
-                len(value)==1 and set(value[0])==set(string.ascii_letters)-set("AOYEUIaoyeui") and
-                quote=="It is guaranteed that this string is not empty." and
-                'Vowels are letters "A", "O", "Y", "E", "U", "I", and the rest are consonants.' in statement)
-        elif attr=="alphabet" and found and value=="01" and quote=='characters "0" and "1"':
-            literal=True
         elif attr=="ones" and found:
             # The count of ones of a 0/1 grid: "a single number one", "exactly 3 ones".
             literal=type(value) is int and str(value) in ones_counts(quote)
@@ -393,10 +295,9 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             listed=listed_characters(quote)
             literal=bool(listed) and listed|{fields[field]["separator"]}==set(value)
         elif attr=="length_from" and fields[field]["kind"]=="word" and found:
+            # R6: "the strings are of the same length" (any wording of equal lengths), not one sentence.
             literal=str(value) in quote or (len(fields)==2 and fields.get(value,{}).get("kind")=="word"
-                and re.fullmatch(r"the strings are of the same length",quote,re.I) is not None)
-        elif attr=="alphabet" and fields[field]["kind"]=="word" and found and re.fullmatch(r'Then the i-th character [A-Za-z_]\w* equals "[A-Za-z]", if the i-th [A-Za-z ]+ is [A-Za-z]+, "[A-Za-z]", if it\'s [A-Za-z]+ and "[A-Za-z]", if it\'s [A-Za-z]+\.',quote):
-            literal=set(re.findall(r'"([A-Za-z])"',quote))==set(value)
+                and re.search(r"\b(?:strings|words|lines)\s+(?:are|have)\s+(?:of\s+)?(?:the\s+)?(?:same|equal)\s+lengths?\b",quote,re.I) is not None)
         elif (attr=="alphabet" and found and type(value) is str and 1<len(value)<=10 and
               re.search(r"\b(?:consist|contain|only|letters?|characters?|symbols?|either)\b",quote,re.I) and
               set(re.findall(r"[\"'\u00ab\u201c]([!-~])[\"'\u00bb\u201d]",quote))==set(value) and len(set(value))==len(value)):

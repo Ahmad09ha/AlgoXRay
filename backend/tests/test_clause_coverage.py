@@ -202,13 +202,16 @@ def test_a_guarantee_naming_the_declared_value_of_a_legacy_attribute_is_stated_b
     ev = [{"field": "s", "attribute": "max", "quote": "its length does not exceed 200"},
           {"field": "s", "attribute": "exclude_repeated_token", "quote": "It is also guaranteed that initially the song had at least one word."}]
     m = {"fields": [f], "lines": [["s"]]}
-    assert coverage(s, m, ev)["unmapped"] == []
+    # R6: the exact-sentence exception for this attribute is removed; a quote no longer proves it,
+    # so both guarantees stay unmapped (they go to review).
+    assert coverage(s, m, ev)["unmapped"] == ["It is guaranteed that before the remix",
+                                              "It is also guaranteed that initially the song had at least one word"]
     other = s.replace('"WUB"', '"ABC"')  # the attribute fails its literal check: neither guarantee is stated
     assert coverage(other, m, ev)["unmapped"] == ["It is guaranteed that before the remix",
                                                   "It is also guaranteed that initially the song had at least one word"]
     # Naming the value without quotation marks is not stating it.
     extra = s.replace("\nOutput", " It is guaranteed that WUB never ends the song.\nOutput")
-    assert coverage(extra, m, ev)["unmapped"] == ["It is guaranteed that WUB never ends the song"]
+    assert "It is guaranteed that WUB never ends the song" in coverage(extra, m, ev)["unmapped"]
 
 
 def test_statements_without_an_input_section_never_unblock_notes():

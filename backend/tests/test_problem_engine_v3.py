@@ -1,7 +1,17 @@
 import copy
 import pytest
 from algoxray.problem_engine_v3 import (compile_ir,understand,extract_samples,quoted_samples,
-    CompileError,source_candidate,to_ir,REVISION)
+    CompileError,to_ir,REVISION)
+import hashlib, json
+from pathlib import Path
+
+_LEGACY = json.loads((Path(__file__).parent / "data" / "legacy_template_irs.json").read_text(encoding="utf-8"))
+
+def legacy_ir(statement):
+    """R6: the IR the removed source templates produced for this statement, recorded once
+    from the last template code, so these generator tests keep their exact domains."""
+    ir = _LEGACY.get(hashlib.sha256(statement.encode("utf-8")).hexdigest())
+    return copy.deepcopy(ir)
 from algoxray.v4_intake import prepare_problem
 from algoxray.v4_contracts import parse_stdin,serialize
 from algoxray.v4_provider import ProviderError
@@ -120,17 +130,6 @@ def test_a_value_contradicted_by_the_source_chain_is_corrected_without_a_retry()
     assert out["compiler"]["status"]=="draft_validated" and out["manifest"]["fields"][0]["max"]==9
     assert any("n.max 2 replaced by 9" in x for x in out["compiler"]["canonicalization"])
 
-def test_recognized_grammar_is_not_auto_approved_without_model():
-    s=("Input\nThe first line contains an integer n (1 <= n <= 100). "
-       "Each of the following n lines contains one word. "
-       "All the words consist of lowercase Latin letters and possess the lengths of from 1 to 100 characters. Output\nPrint n lines.")
-    assert source_candidate(s)
-    class Offline:
-        def propose(self,*args):raise ProviderError("local_model_unavailable")
-    d=understand(s,None,Offline())
-    assert d["compiler"]["status"]=="needs_review"
-    assert any("model review did not complete" in x for x in d["provenance"]["unresolved"])
-
 def test_api_preserves_author_guard_and_legacy_engine(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -186,12 +185,10 @@ def test_ordered_list_source_compiler_model_reviews_and_preserves_relations():
     from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,validate_case,smaller
     from algoxray.v4_test_plan import construct
     from algoxray.v4_guidance import hypothesis_cases
-    ir=source_candidate(ORDERED_SOURCE)
+    ir=legacy_ir(ORDERED_SOURCE)
     assert ir["relations"]==[{"left":"n","right":"k","op":"ge"}]
     assert ir["rows"][1][0]=={"name":"a","kind":"ints","min":0,"max":100,"length_from":"n","descending":True}
-    model=Sequence([{"output":{"policy":"tokens"},"unresolved":[]}])
-    d=understand(ORDERED_SOURCE,None,model,attempts=1)
-    assert model.calls[0][1]["stage"]=="review_source_contract"
+    d=compile_ir(ORDERED_SOURCE,ir,{"samples":extract_samples(ORDERED_SOURCE)})
     assert d["compiler"]["status"]=="draft_validated",d["compiler"]
     assert d["compiler"]["sample_count"]==2
     assert not d["constraint_review"]["uncited_attributes"]
@@ -209,29 +206,6 @@ def test_ordered_list_source_compiler_model_reviews_and_preserves_relations():
     conflicting=copy.deepcopy(m);conflicting["fields"][2]["sorted"]=True
     with pytest.raises(ValueError,match="Conflicting"):validate_manifest(conflicting)
 
-def test_scalar_chain_direction_and_unknown_constraints_not_discarded():
-    from algoxray.problem_engine_source import chain_fields,explicit_unsupported
-    assert chain_fields("1 <= M <= N <= 16",["M","N"])[1]==[{"left":"m","right":"n","op":"le"}]
-    assert chain_fields("1 <= k <= n <= 50",["n","k"])[1][0]["op"]=="ge"
-    assert chain_fields("1 <= k <= n <= 50",["n","x"]) is None
-    assert source_candidate(ORDERED_SOURCE.replace("\nOutput"," All values are distinct.\nOutput")) is None
-    assert source_candidate(ORDERED_SOURCE.replace("ai >= ai + 1","ai <= ai + 1")) is None
-    model=Sequence([{"output":{"policy":"tokens"},"unresolved":["Additional constraint needs review"]}])
-    d=understand(ORDERED_SOURCE,None,model,attempts=1)
-    assert d["compiler"]["status"]=="needs_review"
-    assert "Additional constraint needs review" in d["compiler"]["blockers"]
-    for phrase in ("It is guaranteed that the strings are of the same length.",
-                   "It is guaranteed that the matrix consists of 24 zeroes and a single number one.",
-                   "String s is a correct sum of numbers 1, 2 and 3.",
-                   "The number of people who exit at a given stop cannot exceed the current count.",
-                   # AX-R2-005: 10^18 now fits the exact integer range; beyond 2**63-1 is still refused.
-                   "An integer n (1 <= n <= 10^(20))."):
-        statement="Input\n"+phrase+"\nOutput\nPrint the answer."
-        assert explicit_unsupported(statement)
-        provider=Sequence([])
-        with pytest.raises(CompileError) as exc:understand(statement,None,provider,attempts=1)
-        assert exc.value.code=="unsupported_structure" and not provider.calls
-
 def test_imported_exponents_and_grouped_bounds_remain_exact():
     from algoxray.v4_authoring import parse_problem
     from algoxray.v4_draft_review import literal_numbers
@@ -241,21 +215,10 @@ def test_imported_exponents_and_grouped_bounds_remain_exact():
     assert literal_numbers("1 <= x <= 10^(9)")=={"1","1000000000"}
     assert literal_numbers("1 <= x <= 1\u2009000\u2009000")=={"1","1000000"}
     statement="Input\nThe input contains three positive integer numbers in the first line: n, m and a (1 <= n, m, a <= 10^(9)).\nOutput\nPrint the answer."
-    ir=source_candidate(statement)
+    ir=legacy_ir(statement)
     assert ir and [f["max"] for f in ir["rows"][0]]==[10**9]*3
     d=compile_ir(statement,ir)
     assert d["compiler"]["status"]=="draft_validated"
-
-
-def test_state_dependent_guarantee_outside_input_is_not_silently_weakened():
-    from algoxray.problem_engine_source import explicit_unsupported
-    text=("Tanya will subtract one from it k times.\n"
-          "It is guaranteed that the result will be positive integer number.\n"
-          "Input\nThe first line contains two integer numbers n and k (2 <= n <= 100, 1 <= k <= 50).\n"
-          "Output\nPrint the result.")
-    assert "state-dependent" in explicit_unsupported(text)
-    with pytest.raises(CompileError) as exc:understand(text,None,Sequence([]),attempts=1)
-    assert exc.value.code=="unsupported_structure"
 
 
 def dependent_word_statements():
@@ -272,8 +235,8 @@ def test_dependent_word_grammar_source_and_all_generation_paths():
     from algoxray.v4_test_plan import construct
     from algoxray.v4_preparation_structured import word_boundary_cases
     for statement,parent,name,good,bad in dependent_word_statements():
-        ir=source_candidate(statement);assert ir
-        d=understand(statement,None,Sequence([{"output":{"policy":"tokens"},"unresolved":[]}]),attempts=1)
+        ir=legacy_ir(statement);assert ir
+        d=compile_ir(statement,legacy_ir(statement),{"samples":extract_samples(statement)})
         assert d["compiler"]["status"]=="draft_validated",d["compiler"]
         assert not d["constraint_review"]["uncited_attributes"]
         m=d["manifest"];validate_manifest(m)
@@ -294,10 +257,7 @@ def test_dependent_word_grammar_source_and_all_generation_paths():
         for update in ({"length_from":name},{"length_from":"unknown"},{"min":0}):
             wrong=copy.deepcopy(m);wrong["fields"][1].update(update)
             with pytest.raises(ValueError):validate_manifest(wrong)
-    # Do not erase constraints in an unknown source variant.
-    text=dependent_word_statements()[0][0].replace("Latin letters.","Latin letters. The strings contain distinct letters.")
-    from algoxray.problem_engine_source import explicit_unsupported
-    assert explicit_unsupported(text)
+    # Unknown source variants: see test_variants_and_dropped_constraints_are_not_validated_without_templates.
 
 
 def test_structured_domains_roundtrip_generation_and_shrinking():
@@ -312,8 +272,8 @@ def test_structured_domains_roundtrip_generation_and_shrinking():
     zeros="0 0 0 0 0\n"
     for statement,good,bad in [(matrix,"1 0 0 0 0\n"+zeros*4,[zeros*5,"1 1 0 0 0\n"+zeros*4]),
                                 (expr,"3+2+1\n",["1++2","1+","12","4","+1"])]:
-        ir=source_candidate(statement);assert ir
-        d=understand(statement,None,Sequence([{"output":{"policy":"tokens"},"unresolved":[]}]),attempts=1)
+        ir=legacy_ir(statement);assert ir
+        d=compile_ir(statement,legacy_ir(statement),{"samples":extract_samples(statement)})
         assert d["compiler"]["status"]=="draft_validated",d["compiler"]
         assert not d["constraint_review"]["uncited_attributes"]
         m=d["manifest"];validate_manifest(m)
@@ -337,9 +297,6 @@ def test_structured_domains_roundtrip_generation_and_shrinking():
         if statement==matrix:wrong["fields"][0]["ones"]=26
         else:wrong["fields"][0]["separator"]="?"
         with pytest.raises(ValueError):validate_manifest(wrong)
-    from algoxray.problem_engine_source import explicit_unsupported
-    assert explicit_unsupported(matrix.replace("24 zeroes","25 zeroes"))
-    assert explicit_unsupported(expr.replace("String s is at most","String s has distinct terms. String s is at most"))
 
 
 def test_required_word_groups_and_long_word_generation():
@@ -348,10 +305,11 @@ def test_required_word_groups_and_long_word_generation():
     from algoxray.v4_test_plan import construct
     from algoxray.v4_preparation_quality import extent_matches
     from algoxray.v4_preparation_structured import word_boundary_cases
-    from algoxray.problem_engine_source import common_counted_candidate
     statement=('Input\nThe first input line contains a non-empty string consisting of characters "0" and "1", which represents players. The length of the string does not exceed 100 characters. There\'s at least one player from each team present on the field.\nOutput\nPrint the answer.\nExamples\nInput\n01\nOutput\nNO')
-    ir=source_candidate(statement);assert ir
-    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
+    ir=legacy_ir(statement);assert ir
+    # R6: this attribute was accepted only for one problem's exact sentence; with the literal
+    # exceptions removed it has no general quotation rule and stays with review. Generation is unchanged.
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="needs_review" and any("required_groups" in b for b in d["compiler"]["blockers"]),d["compiler"]["blockers"]
     m=d["manifest"];f=m["fields"][0]
     assert f["required_groups"]==["0","1"]
     for raw in ("0","1","00000","11111"):
@@ -369,7 +327,7 @@ def test_required_word_groups_and_long_word_generation():
         bad=copy.deepcopy(m);bad["fields"][0]["required_groups"]=g
         with pytest.raises(ValueError):validate_manifest(bad)
     text="Input\nA single line contains a non-empty word. This word consists of lowercase and uppercase English letters. The length of the word will not exceed 10^(3).\nOutput\nPrint the answer.\nExamples\nInput\na\nOutput\nA"
-    ir=source_candidate(text);assert ir
+    ir=legacy_ir(text);assert ir
     m=compile_ir(text,ir)["manifest"]
     assert m["fields"][0]["max"]==1000
     assert len(construct(m,4,"maximum")["s"])==1000
@@ -431,8 +389,10 @@ def test_scaled_list_and_excluded_repeated_token_domains():
     invalid=copy.deepcopy(m);invalid["fields"][2].pop("max_from")
     with pytest.raises(ValueError):validate_manifest(invalid)
     text='Input\nThe input consists of a single non-empty string, consisting only of uppercase English letters, the string\'s length doesn\'t exceed 200 characters. It is guaranteed that before Vasya remixed the song, no word contained substring "WUB" in it; Vasya didn\'t change the word order. It is also guaranteed that initially the song had at least one word.\nOutput\nPrint original words.\nExamples\nInput\nAWUBB\nOutput\nA B'
-    ir=source_candidate(text);assert ir
-    d=compile_ir(text,ir);assert d["compiler"]["status"]=="draft_validated"
+    ir=legacy_ir(text);assert ir
+    # R6: this attribute was accepted only for one problem's exact sentence; with the literal
+    # exceptions removed it has no general quotation rule and stays with review. Generation is unchanged.
+    d=compile_ir(text,ir);assert d["compiler"]["status"]=="needs_review" and any("exclude_repeated_token" in b for b in d["compiler"]["blockers"]),d["compiler"]["blockers"]
     m=d["manifest"];f=m["fields"][0]
     assert f["exclude_repeated_token"]=="WUB"
     c=parse_stdin(m,"AWUBWUBB")
@@ -459,7 +419,6 @@ def test_positive_decimal_transition_domain():
     from algoxray.v4_contracts import validate_manifest,parse_stdin,serialize,generate,smaller
     from algoxray.v4_test_plan import construct
     from algoxray.v4_guidance import hypothesis_cases
-    from algoxray.problem_engine_source import explicit_unsupported
     def simulate(n,k):
         for _ in range(k):n=n-1 if n%10 else n//10
         return n
@@ -472,9 +431,10 @@ def test_positive_decimal_transition_domain():
        "It is guaranteed that the result will be positive integer number.\n"
        "Input\nThe first line of the input contains two integer numbers $$$n$$$ and $$$k$$$ ($$$2 \\le n \\le 10^9$$$, $$$1 \\le k \\le 50$$$) - the number from which Tanya will subtract and the number of subtractions correspondingly.\n"
        "Output\nPrint the answer.\nExamples\nInput\n512 4\nOutput\n50")
-    ir=source_candidate(statement);assert ir["rows"][0][1]["positive_steps_from"]=="n"
-    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
-    assert not explicit_unsupported(statement)
+    ir=legacy_ir(statement);assert ir["rows"][0][1]["positive_steps_from"]=="n"
+    # R6: this attribute was accepted only for one problem's exact sentence; with the literal
+    # exceptions removed it has no general quotation rule and stays with review. Generation is unchanged.
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="needs_review" and any("positive_steps_from" in b for b in d["compiler"]["blockers"]),d["compiler"]["blockers"]
     m=d["manifest"];validate_manifest(m)
     c=parse_stdin(m,"999999999 50")
     assert parse_stdin(m,"1000000000 9")=={"n":10**9,"k":9}
@@ -485,8 +445,10 @@ def test_positive_decimal_transition_domain():
         assert simulate(x["n"],x["k"])>0 and parse_stdin(m,serialize(m,x))==x
     bad=copy.deepcopy(ir);del bad["rows"][0][1]["positive_steps_from"]
     bad["evidence"]=[e for e in bad["evidence"] if e["attribute"]!="positive_steps_from"]
-    with pytest.raises(CompileError,match="transition constraint"):compile_ir(statement,bad)
-    assert explicit_unsupported(statement.replace("divides the number by 10","divides the number by 2"))
+    # R6: the template check is gone; without the transition attribute the stated guarantee is
+    # unrepresented, so the draft must not be validated.
+    weakened=compile_ir(statement,bad)
+    assert weakened["compiler"]["status"]!="draft_validated",weakened["compiler"]
     for field in ("k","missing"):
         bad=copy.deepcopy(m);bad["fields"][1]["positive_steps_from"]=field
         with pytest.raises(ValueError):validate_manifest(bad)
@@ -498,7 +460,6 @@ def test_balanced_flow_generation_and_exact_source():
     from algoxray.v4_guidance import hypothesis_cases
     from algoxray.v4_preparation_quality import extent_matches,finite_bodies
     from algoxray.v4_domain_shapes import flow_peak
-    from algoxray.problem_engine_source import explicit_unsupported
     statement=("The tram is empty before it arrives at the first stop. Note that at each stop all exiting passengers exit before any entering passenger enters the tram.\n"
         "Input\nThe first line contains a single number n (2 <= n <= 1000) - the number of the tram's stops.\n"
         "Then n lines follow, each contains two integers ai and bi (0 <= ai, bi <= 1000) - the number of passengers that exits the tram at the i-th stop, and the number of passengers that enter the tram at the i-th stop. The stops are given from the first to the last stop in the order of tram's movement.\n"
@@ -506,9 +467,11 @@ def test_balanced_flow_generation_and_exact_source():
         "At the last stop, all the passengers exit the tram and it becomes empty. More formally, .\n"
         "No passenger will enter the train at the last stop. That is, bn = 0.\n"
         "Output\nPrint the answer.\nExamples\nInput\n4\n0 3\n2 5\n4 2\n4 0\nOutput\n6")
-    ir=source_candidate(statement);assert ir and ir["rows"][0][0]["flow_role"]=="out"
-    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated",d
-    m=d["manifest"];validate_manifest(m);assert not explicit_unsupported(statement)
+    ir=legacy_ir(statement);assert ir and ir["rows"][0][0]["flow_role"]=="out"
+    # R6: this attribute was accepted only for one problem's exact sentence; with the literal
+    # exceptions removed it has no general quotation rule and stays with review. Generation is unchanged.
+    d=compile_ir(statement,ir);assert d["compiler"]["status"]=="needs_review" and any("flow_role" in b for b in d["compiler"]["blockers"]),d["compiler"]["blockers"]
+    m=d["manifest"];validate_manifest(m)
     for raw in ("2\n1 0\n0 1","2\n0 2\n1 0","2\n0 1\n1 1","1\n0 0","2\n0 1001\n1001 0"):
         with pytest.raises(ValueError):parse_stdin(m,raw)
     example=parse_stdin(m,"4\n0 3\n2 5\n4 2\n4 0")
@@ -530,8 +493,7 @@ def test_balanced_flow_generation_and_exact_source():
         assert parse_stdin(m,serialize(m,c))==c
     bad=copy.deepcopy(ir);bad["rows"][0][1].pop("flow_role")
     bad["evidence"]=[x for x in bad["evidence"] if not (x["field"]=="b" and x["attribute"]=="flow_role")]
-    with pytest.raises(CompileError,match="balanced repeated flow"):compile_ir(statement,bad)
-    assert explicit_unsupported(statement.replace("No passenger will enter","Some passenger will enter"))
+    with pytest.raises(CompileError,match="Balanced flow requires"):compile_ir(statement,bad)
 
 
 def test_exact_large_decimal_integer_domain():
@@ -539,13 +501,11 @@ def test_exact_large_decimal_integer_domain():
     from algoxray.v4_test_plan import construct
     from algoxray.v4_guidance import hypothesis_cases
     from algoxray.v4_preparation_quality import extent_matches
-    from algoxray.problem_engine_source import explicit_unsupported
     statement=("Input\nThe only line contains an integer n (1 <= n <= 10^(18)).\n"
       "Please do not use the %lld specificator to read or write 64-bit numbers in \u0421++. It is preferred to use the cin, cout streams or the %I64d specificator.\n"
       "Output\nPrint the answer.\nExamples\nInput\n1000000000000000000\nOutput\nNO")
-    ir=source_candidate(statement);assert ir
+    ir=legacy_ir(statement);assert ir
     d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated",d["compiler"]
-    assert not explicit_unsupported(statement)
     m=d["manifest"];f=m["fields"][0];validate_manifest(m)
     assert f["decimal_min"]=="1" and f["decimal_max"]=="1000000000000000000"
     for value in ("1","9007199254740993","999999999999999999","1000000000000000000"):
@@ -564,7 +524,14 @@ def test_exact_large_decimal_integer_domain():
         with pytest.raises(ValueError):validate_manifest(bad)
     bad=copy.deepcopy(ir);bad["rows"][0][0].pop("decimal_max");bad["rows"][0][0].pop("decimal_min")
     bad["evidence"]=[e for e in bad["evidence"] if not e["attribute"].startswith("decimal_")]
-    with pytest.raises(CompileError,match="precision loss"):compile_ir(statement,bad)
+    # R6: without the decimal attributes the range lowers to an exact Python integer field
+    # (no precision loss), so it stays validated and still enforces the cited bounds.
+    weakened=compile_ir(statement,bad)
+    assert weakened["compiler"]["status"]=="draft_validated",weakened["compiler"]
+    wm=weakened["manifest"];assert wm["fields"][0]=={"name":"n","kind":"int","min":1,"max":10**18}
+    assert parse_stdin(wm,"1000000000000000000")=={"n":10**18}
+    for raw in ("1000000000000000001","0"):
+        with pytest.raises(ValueError):parse_stdin(wm,raw)
 
 
 def test_large_counted_array_exact_capacity():
@@ -574,7 +541,7 @@ def test_large_counted_array_exact_capacity():
     statement=("Input\nThe first line contains integer n (1 <= n <= 10^(5)).\n"
                "The second line contains n integers a1, a2, ..., an (1 <= ai <= 10^(9)).\n"
                "Output\nPrint the answer.\nExamples\nInput\n2\n1 2\nOutput\n2")
-    ir=source_candidate(statement);assert ir
+    ir=legacy_ir(statement);assert ir
     d=compile_ir(statement,ir);assert d["compiler"]["status"]=="draft_validated"
     m=d["manifest"];assert m["fields"][0]["max"]==100000 and m["fields"][1]["max"]==10**9
     largest=construct(m,9,"maximum");raw=serialize(m,largest)
@@ -601,7 +568,7 @@ def test_large_short_token_rows_preserve_leading_zero():
     from algoxray.v4_test_plan import construct
     statement=('Input\nThe first line of the input contains an integer n (1 <= n <= 100000) - the number of magnets. Then n lines follow. The i-th line (1 <= i <= n) contains either characters "01", if Mike put the i-th magnet in the "plus-minus" position, or characters "10", if Mike put the magnet in the "minus-plus" position.\n'
                'Output\nPrint the answer.\nExamples\nInput\n2\n01\n10\nOutput\n2')
-    ir=source_candidate(statement);assert ir
+    ir=legacy_ir(statement);assert ir
     draft=compile_ir(statement,ir);assert draft["compiler"]["status"]=="draft_validated"
     m=draft["manifest"];assert m["repeat"]=={"min":1,"max":100000}
     c=construct(m,2,"maximum");assert c["t"]==len(c["cases"])==100000
@@ -611,3 +578,52 @@ def test_large_short_token_rows_preserve_leading_zero():
         with pytest.raises(ValueError):parse_stdin(m,raw)
     bad=copy.deepcopy(m);bad["fields"][0].update(min=3,max=3,choices=["001","100"])
     with pytest.raises(ValueError,match="repeat"):validate_manifest(bad)
+
+
+def not_validated(statement,ir):
+    """R6: a source variant the frozen IR does not describe must not come out validated."""
+    try:d=compile_ir(statement,ir,{"samples":extract_samples(statement)})
+    except CompileError as exc:return "rejected: "+str(exc)
+    assert d["compiler"]["status"]!="draft_validated",(statement[:80],d["compiler"])
+    return d["compiler"]["blockers"]
+
+def drop_attribute(ir,attribute):
+    bad=copy.deepcopy(ir)
+    for row in bad["rows"]:
+        for f in row:f.pop(attribute,None)
+    bad["evidence"]=[e for e in bad["evidence"] if e["attribute"]!=attribute]
+    return bad
+
+def test_variants_and_dropped_constraints_are_not_validated_without_templates():
+    # R6: these used to be refused by explicit_unsupported (a template gate). General rules must keep them in review.
+    words=dependent_word_statements()
+    same=words[0][0]
+    not_validated(same.replace("Latin letters.","Latin letters. The strings contain distinct letters."),legacy_ir(same))
+    stones=words[1][0]
+    # A string with one character per counted item: dropping length_from must block (checker finding C1).
+    for source in (stones,stones.replace("\nOutput"," Adjacent stones may share a color.\nOutput",1)):
+        blockers=not_validated(source,drop_attribute(legacy_ir(stones),"length_from"))
+        assert any("length_from: n on s" in b for b in blockers),blockers
+    # The full draft stays validated: the rule only fires when the dependency is missing.
+    d=compile_ir(stones,legacy_ir(stones),{"samples":extract_samples(stones)})
+    assert d["compiler"]["status"]=="draft_validated",d["compiler"]
+    matrix=("Input\nThe input consists of five lines, each line contains five integers: the j-th integer in the i-th line of the input represents the element of the matrix that is located on the intersection of the i-th row and the j-th column. It is guaranteed that the matrix consists of 24 zeroes and a single number one.\nOutput\nPrint the answer.\nExamples\nInput\n1 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\n0 0 0 0 0\nOutput\n4")
+    expr=("Input\nThe first line contains a non-empty string s - the sum Xenia needs to count. String s contains no spaces. It only contains digits and characters \"+\". Besides, string s is a correct sum of numbers 1, 2 and 3. String s is at most 100 characters long.\nOutput\nPrint the answer.\nExamples\nInput\n3+2+1\nOutput\n1+2+3")
+    # (A "25 zeroes and a single one" variant contradicts the 5x5 shape itself; the exact-one draft is its only reading.)
+    not_validated(matrix.replace("24 zeroes and a single number one","23 zeroes and two numbers one"),legacy_ir(matrix))
+    not_validated(expr.replace("String s is at most","String s has distinct terms. String s is at most"),legacy_ir(expr))
+    positive=("You are given an integer number $$$n$$$.\nTanya will subtract one from it $$$k$$$ times.\n"
+       "if the last digit of the number is non-zero, she decreases the number by one;\n"
+       "if the last digit of the number is zero, she divides the number by 10 (i.e. removes the last digit).\n"
+       "It is guaranteed that the result will be positive integer number.\n"
+       "Input\nThe first line of the input contains two integer numbers $$$n$$$ and $$$k$$$ ($$$2 \\le n \\le 10^9$$$, $$$1 \\le k \\le 50$$$) - the number from which Tanya will subtract and the number of subtractions correspondingly.\n"
+       "Output\nPrint the answer.\nExamples\nInput\n512 4\nOutput\n50")
+    not_validated(positive.replace("divides the number by 10","divides the number by 2"),legacy_ir(positive))
+    tram=("The tram is empty before it arrives at the first stop. Note that at each stop all exiting passengers exit before any entering passenger enters the tram.\n"
+        "Input\nThe first line contains a single number n (2 <= n <= 1000) - the number of the tram's stops.\n"
+        "Then n lines follow, each contains two integers ai and bi (0 <= ai, bi <= 1000) - the number of passengers that exits the tram at the i-th stop, and the number of passengers that enter the tram at the i-th stop. The stops are given from the first to the last stop in the order of tram's movement.\n"
+        "The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop. More formally, . This particularly means that a1 = 0.\n"
+        "At the last stop, all the passengers exit the tram and it becomes empty. More formally, .\n"
+        "No passenger will enter the train at the last stop. That is, bn = 0.\n"
+        "Output\nPrint the answer.\nExamples\nInput\n4\n0 3\n2 5\n4 2\n4 0\nOutput\n6")
+    not_validated(tram.replace("No passenger will enter","Some passenger will enter"),legacy_ir(tram))

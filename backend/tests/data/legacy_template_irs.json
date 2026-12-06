@@ -1,0 +1,714 @@
+{
+ "0b7b2b409f6cc8ac56455779ea3bcd1b57a405f96d076b691fc65ab6f6fc4853": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "1 <= n <= 10^(5)"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "1 <= n <= 10^(5)"
+   },
+   {
+    "attribute": "min",
+    "field": "a",
+    "quote": "1 <= ai <= 10^(9)"
+   },
+   {
+    "attribute": "max",
+    "field": "a",
+    "quote": "1 <= ai <= 10^(9)"
+   },
+   {
+    "attribute": "length_from",
+    "field": "a",
+    "quote": "n integers"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "kind": "int",
+     "max": 100000,
+     "min": 1,
+     "name": "n"
+    }
+   ],
+   [
+    {
+     "kind": "ints",
+     "length_from": "n",
+     "max": 1000000000,
+     "min": 1,
+     "name": "a"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "11230b04bfa03382a2384b8ebbbf11aec539bb1ffbdf8de420d3f133afbf8621": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "magnet",
+    "quote": "contains either characters \"01\", if Mike put the i-th magnet in the \"plus-minus\" position, or characters \"10\", if Mike put the magnet in the \"minus-plus\" position."
+   },
+   {
+    "attribute": "max",
+    "field": "magnet",
+    "quote": "contains either characters \"01\", if Mike put the i-th magnet in the \"plus-minus\" position, or characters \"10\", if Mike put the magnet in the \"minus-plus\" position."
+   },
+   {
+    "attribute": "choices",
+    "field": "magnet",
+    "quote": "contains either characters \"01\", if Mike put the i-th magnet in the \"plus-minus\" position, or characters \"10\", if Mike put the magnet in the \"minus-plus\" position."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "repeat": {
+   "max": 100000,
+   "min": 1,
+   "quote": "1 <= n <= 100000"
+  },
+  "rows": [
+   [
+    {
+     "choices": [
+      "01",
+      "10"
+     ],
+     "kind": "word",
+     "max": 2,
+     "min": 2,
+     "name": "magnet"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "19f6a6696b1215be5bae9eee43abe3d336c584aac79b2c280d2e13441f73d38e": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "1 <= n <= 50"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "1 <= n <= 50"
+   },
+   {
+    "attribute": "min",
+    "field": "s",
+    "quote": "1 <= n <= 50"
+   },
+   {
+    "attribute": "max",
+    "field": "s",
+    "quote": "1 <= n <= 50"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "s",
+    "quote": "Then the i-th character s equals \"R\", if the i-th stone is red, \"G\", if it's green and \"B\", if it's blue."
+   },
+   {
+    "attribute": "length_from",
+    "field": "s",
+    "quote": "We'll consider the stones in the row numbered from 1 to n from left to right."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "kind": "int",
+     "max": 50,
+     "min": 1,
+     "name": "n"
+    }
+   ],
+   [
+    {
+     "alphabet": "RGB",
+     "kind": "word",
+     "length_from": "n",
+     "max": 50,
+     "min": 1,
+     "name": "s"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "2a94c3082bd0f9c11e7c60a440ae5ae1b551e53952f4f5c4584ecdfa33b06081": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "s",
+    "quote": "non-empty word"
+   },
+   {
+    "attribute": "max",
+    "field": "s",
+    "quote": "10^(3)"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "s",
+    "quote": "lowercase and uppercase English letters"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+     "kind": "word",
+     "max": 1000,
+     "min": 1,
+     "name": "s"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "36fed5ef3ca79c99b7446b32801d0db8e5863029f589d9559008ee5080c4bd88": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "1 <= n <= 10^(18)"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "1 <= n <= 10^(18)"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "n",
+    "quote": "The only line contains an integer n (1 <= n <= 10^(18))."
+   },
+   {
+    "attribute": "decimal_min",
+    "field": "n",
+    "quote": "1 <= n <= 10^(18)"
+   },
+   {
+    "attribute": "decimal_max",
+    "field": "n",
+    "quote": "1 <= n <= 10^(18)"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "0123456789",
+     "decimal_max": "1000000000000000000",
+     "decimal_min": "1",
+     "kind": "word",
+     "max": 19,
+     "min": 1,
+     "name": "n"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "51bdcdf8109c4647f655e78994f56a23a39b6d5b74974d995a17b23f26fbd302": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "a",
+    "quote": "0 <= ai, bi <= 1000"
+   },
+   {
+    "attribute": "max",
+    "field": "a",
+    "quote": "0 <= ai, bi <= 1000"
+   },
+   {
+    "attribute": "min",
+    "field": "b",
+    "quote": "0 <= ai, bi <= 1000"
+   },
+   {
+    "attribute": "max",
+    "field": "b",
+    "quote": "0 <= ai, bi <= 1000"
+   },
+   {
+    "attribute": "flow_role",
+    "field": "a",
+    "quote": "The number of people who exit at a given stop does not exceed the total number of people in the tram immediately before it arrives at the stop."
+   },
+   {
+    "attribute": "flow_role",
+    "field": "b",
+    "quote": "No passenger will enter the train at the last stop."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "repeat": {
+   "max": 1000,
+   "min": 2,
+   "quote": "2 <= n <= 1000"
+  },
+  "rows": [
+   [
+    {
+     "flow_role": "out",
+     "kind": "int",
+     "max": 1000,
+     "min": 0,
+     "name": "a"
+    },
+    {
+     "flow_role": "in",
+     "kind": "int",
+     "max": 1000,
+     "min": 0,
+     "name": "b"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "6adce7b03697ceef8f2db9d82dfca69bd11c6f14cdf5cc5d416f4a2df89938b1": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   },
+   {
+    "attribute": "min",
+    "field": "m",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   },
+   {
+    "attribute": "max",
+    "field": "m",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   },
+   {
+    "attribute": "min",
+    "field": "a",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   },
+   {
+    "attribute": "max",
+    "field": "a",
+    "quote": "1 <= n, m, a <= 10^(9)"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "kind": "int",
+     "max": 1000000000,
+     "min": 1,
+     "name": "n"
+    },
+    {
+     "kind": "int",
+     "max": 1000000000,
+     "min": 1,
+     "name": "m"
+    },
+    {
+     "kind": "int",
+     "max": 1000000000,
+     "min": 1,
+     "name": "a"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "8eaed2f84b9fbabfb409606ae1ac44184ef07c16f006b0e35105fbbc606564da": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "s",
+    "quote": "non-empty string"
+   },
+   {
+    "attribute": "max",
+    "field": "s",
+    "quote": "100"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "s",
+    "quote": "characters \"0\" and \"1\""
+   },
+   {
+    "attribute": "required_groups",
+    "field": "s",
+    "quote": "There's at least one player from each team present on the field."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "01",
+     "kind": "word",
+     "max": 100,
+     "min": 1,
+     "name": "s",
+     "required_groups": [
+      "0",
+      "1"
+     ]
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "a8e8f9154abc693969da7a70ab2aa40953b5f0c8e773a3c854bd56ae0cb5c4cf": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "1 ≤ k ≤ n ≤ 50"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "1 ≤ k ≤ n ≤ 50"
+   },
+   {
+    "attribute": "min",
+    "field": "k",
+    "quote": "1 ≤ k ≤ n ≤ 50"
+   },
+   {
+    "attribute": "max",
+    "field": "k",
+    "quote": "1 ≤ k ≤ n ≤ 50"
+   },
+   {
+    "attribute": "min",
+    "field": "a",
+    "quote": "0 <= ai <= 100"
+   },
+   {
+    "attribute": "max",
+    "field": "a",
+    "quote": "0 <= ai <= 100"
+   },
+   {
+    "attribute": "length_from",
+    "field": "a",
+    "quote": "The second line contains n"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "relations": [
+   {
+    "left": "n",
+    "op": "ge",
+    "right": "k"
+   }
+  ],
+  "rows": [
+   [
+    {
+     "kind": "int",
+     "max": 50,
+     "min": 1,
+     "name": "n"
+    },
+    {
+     "kind": "int",
+     "max": 50,
+     "min": 1,
+     "name": "k"
+    }
+   ],
+   [
+    {
+     "descending": true,
+     "kind": "ints",
+     "length_from": "n",
+     "max": 100,
+     "min": 0,
+     "name": "a"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "ca7f7715ab839def86b919fd50cf5cb09b45c5a98185c14084d11603912dd8e3": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "n",
+    "quote": "2 \\le n \\le 10^9"
+   },
+   {
+    "attribute": "max",
+    "field": "n",
+    "quote": "2 \\le n \\le 10^9"
+   },
+   {
+    "attribute": "min",
+    "field": "k",
+    "quote": "1 \\le k \\le 50"
+   },
+   {
+    "attribute": "max",
+    "field": "k",
+    "quote": "1 \\le k \\le 50"
+   },
+   {
+    "attribute": "positive_steps_from",
+    "field": "k",
+    "quote": "It is guaranteed that the result will be positive integer number."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "kind": "int",
+     "max": 1000000000,
+     "min": 2,
+     "name": "n"
+    },
+    {
+     "kind": "int",
+     "max": 50,
+     "min": 1,
+     "name": "k",
+     "positive_steps_from": "n"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "cf15ac803a8994985c14b5d551e845f49010a115ff324f5a005fdb9fde5baa84": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "s",
+    "quote": "non-empty string"
+   },
+   {
+    "attribute": "max",
+    "field": "s",
+    "quote": "200"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "s",
+    "quote": "uppercase English letters"
+   },
+   {
+    "attribute": "exclude_repeated_token",
+    "field": "s",
+    "quote": "It is also guaranteed that initially the song had at least one word."
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+     "exclude_repeated_token": "WUB",
+     "kind": "word",
+     "max": 200,
+     "min": 1,
+     "name": "s"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "d7af01b4e7514169b0b56f7e80925eb75f13fdf50cc16a3f000ae262e8e35f54": {
+  "evidence": [
+   {
+    "attribute": "rows",
+    "field": "matrix",
+    "quote": "The input consists of five lines, each line contains five integers"
+   },
+   {
+    "attribute": "cols",
+    "field": "matrix",
+    "quote": "The input consists of five lines, each line contains five integers"
+   },
+   {
+    "attribute": "min",
+    "field": "matrix",
+    "quote": "the matrix consists of 24 zeroes and a single number one"
+   },
+   {
+    "attribute": "max",
+    "field": "matrix",
+    "quote": "the matrix consists of 24 zeroes and a single number one"
+   },
+   {
+    "attribute": "ones",
+    "field": "matrix",
+    "quote": "the matrix consists of 24 zeroes and a single number one"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "cols": 5,
+     "kind": "matrix",
+     "max": 1,
+     "min": 0,
+     "name": "matrix",
+     "ones": 1,
+     "rows": 5
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "e21a847a4bfe43af54864e6822502e6ba543b51a2684bcf56e09e46b0132fe37": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "first",
+    "quote": "1"
+   },
+   {
+    "attribute": "max",
+    "field": "first",
+    "quote": "100"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "first",
+    "quote": "uppercase and lowercase Latin letters"
+   },
+   {
+    "attribute": "min",
+    "field": "second",
+    "quote": "1"
+   },
+   {
+    "attribute": "max",
+    "field": "second",
+    "quote": "100"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "second",
+    "quote": "uppercase and lowercase Latin letters"
+   },
+   {
+    "attribute": "length_from",
+    "field": "second",
+    "quote": "the strings are of the same length"
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+     "kind": "word",
+     "max": 100,
+     "min": 1,
+     "name": "first"
+    }
+   ],
+   [
+    {
+     "alphabet": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+     "kind": "word",
+     "length_from": "first",
+     "max": 100,
+     "min": 1,
+     "name": "second"
+    }
+   ]
+  ],
+  "unresolved": []
+ },
+ "fe9e1223138bdbac78dd3c17b7ba22e39fd6d488490aa885e69163832b4e91c7": {
+  "evidence": [
+   {
+    "attribute": "min",
+    "field": "s",
+    "quote": "non-empty string"
+   },
+   {
+    "attribute": "max",
+    "field": "s",
+    "quote": "100"
+   },
+   {
+    "attribute": "alphabet",
+    "field": "s",
+    "quote": "string s is a correct sum of numbers 1, 2 and 3"
+   },
+   {
+    "attribute": "separator",
+    "field": "s",
+    "quote": "characters \"+\""
+   }
+  ],
+  "output": {
+   "policy": "tokens"
+  },
+  "rows": [
+   [
+    {
+     "alphabet": "123+",
+     "kind": "word",
+     "max": 100,
+     "min": 1,
+     "name": "s",
+     "separator": "+"
+    }
+   ]
+  ],
+  "unresolved": []
+ }
+}
