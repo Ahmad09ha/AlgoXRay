@@ -573,8 +573,8 @@ _COORD_SUBJECT = re.compile(r"(?<![\w'])(?<![\u2264<\u2265>=\u2260]\s)(?<![\u226
 # "x is even and so is y": the predicate of the clause before holds for y too.
 # Checker D-A': also "as is y", "y too", "y as well", "and also y", "the same holds for y".
 _FIELD_LIST = r"%s(?:\s*(?:,|and)\s*%s)*" % (_ID, _ID)
-_SO_IS = re.compile(r"^(?:and\s+)?(?:so\s+(?:is|are|does|do|must)\s+(%s)|as\s+(?:is|are|does|do)\s+(%s)|(?:also\s+)?(%s)\s+(?:too|as well|also)|"
-                    r"also\s+(%s)|the same (?:holds|is true|applies) (?:for|to)\s+(%s))\s*$" % ((_FIELD_LIST,) * 5), re.I)
+_SO_IS = re.compile(r"^(?:and\s+)?(?:so\s+(?:is|are|does|do|must)\s+(%s)|as\s+(?:is|are|does|do)\s+(%s)|(?:also\s+)?(%s)\s+(?:too|as well|also|likewise|similarly)|"
+                    r"also\s+(%s)|the same (?:holds |is true |applies )?(?:for|to)\s+(%s)|(?:likewise|similarly)(?:\s+for)?\s+(%s))\s*$" % ((_FIELD_LIST,) * 6), re.I)
 
 
 def so_subject(so):
@@ -814,6 +814,30 @@ class _Manifest:
             if self.covers(spans, start, end) and form in predicate_forms(self, predicate):
                 return "constraint"
         return None
+
+    def described_list(self, clause):
+        """Checker O1: the one integer list that the clause's own sentence names or counts ("n integers
+        a_i ..., all distinct"), or, for "These integers/numbers ...", the one list that the sentence
+        before names when no other list was described before it; else None (ambiguous or input-wide)."""
+        self.sentence_lists(clause)
+        sentences = [text for text, _ in self._about]
+
+        def lists_of(text):
+            named = self.prose_named(text) - self.edge_names
+            out = {f for f in named if self.fields[f].get("kind") == "ints"}
+            return out | {f for f, v in self.fields.items() if v.get("kind") == "ints"
+                          and (v.get("length_from") in named or v.get("count_from") in named)}
+        at = next((i for i, text in enumerate(sentences) if clause and clause in text), None)
+        if at is None:
+            return None
+        own = lists_of(sentences[at])
+        if len(own) == 1:
+            return next(iter(own))
+        if own or at == 0 or not re.match(r"\s*(?:these|those|such|they|their|the above)\b", clause, re.I):
+            return None
+        before = lists_of(sentences[at - 1])
+        earlier = set().union(*(lists_of(t) for t in sentences[:at]))
+        return next(iter(before)) if len(before) == 1 and earlier == before else None
 
     def sentence_lists(self, clause):
         """Integer lists that the source sentences holding this clause are about (v4_auto_cite.subjects)."""
@@ -1302,7 +1326,10 @@ def _word_atom(mf, word, start, end, graph):
                 guess = not mf.prose_named(text) and len(integer_fields(mf)) <= 1  # checker D-B'
                 lists = named or (mf.sentence_lists(text) if guess else set())
                 if not named and not mf.prose_named(text) and len(integer_fields(mf)) > 1:
-                    return mf.constraint_at(start, end, integer_fields(mf), every=True)
+                    own = mf.described_list(text)  # checker O1: the one list its sentence describes
+                    if not own:
+                        return mf.constraint_at(start, end, integer_fields(mf), every=True)
+                    lists = {own}
                 if len(lists) == 1 and mf.fields[next(iter(lists))].get("unique"):
                     return "%s.unique" % next(iter(lists))
             return mf.constraint_at(start,end)
@@ -1322,11 +1349,14 @@ def _word_atom(mf, word, start, end, graph):
             # "a and b are distinct": in a coordinated subject "a" is a field, not the article.
             named |= mf.named([x for x in _idents(coordinated.group(0)) if x.lower() not in ("and", "both")]) - mf.edge_names
             sub = start + coordinated.start()  # the quote may cover this sentence only
-        if not named and not mf.edges and len(integer_fields(mf)) > 1:
+        if not named and not mf.edges and len(integer_fields(mf)) > 1 and not mf.described_list(text):
             # Checker D-B': "the given numbers are pairwise distinct" names no field while the input
             # has several integer fields: no guess at one list; a representation of all of them.
+            # Checker O1: unless its sentence describes exactly one list ("n integers a_i ..., all distinct").
             return ((_records_flag(mf, "unique", start) if word == "unique" else None)
                     or mf.constraint_at(start, end, integer_fields(mf), every=True) or mf.legacy_at(start, end))
+        if not named and not mf.edges and len(integer_fields(mf)) > 1:
+            named = {mf.described_list(text)}
         lists = {f for f in named if mf.fields[f].get("kind") == "ints"}
         scalars = {f for f in named if mf.fields[f].get("kind") == "int"}
         if word == "unique" and not lists and len(scalars) >= 2:

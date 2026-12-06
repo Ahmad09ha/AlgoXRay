@@ -734,3 +734,31 @@ def test_comparison_before_a_coordinated_subject_is_not_part_of_it():
     even = lambda v: {"eq": [{"mod": [{"ref": v}, 2]}, 0]}
     quote = "1 ≤ n ≤ 100, x, y ≤ 100, x, y are even"
     assert not any("even" in u for u in gate(s, f, [({"all": [even("x"), even("y")]}, quote)]))
+
+
+# --- final check of 4d2f119 -----------------------------------------------------------------------
+
+def test_o1_distinctness_of_the_one_list_its_sentence_describes():
+    head = "The first line contains n and k (1 ≤ n, k ≤ 100). "
+    rows = lambda: [[i("n", 1, 100), i("k", 1, 100)], [a_list(unique=True)]]
+    for tail in ("The second line contains n integers a_i (1 ≤ a_i ≤ 100), all distinct.",
+                 "The second line contains n integers a_i (1 ≤ a_i ≤ 100). These integers are pairwise distinct."):
+        c = run(doc(head + tail), ir(rows()))
+        assert c["compiler"]["status"] == "draft_validated", (tail, c["compiler"]["blockers"])
+        assert not legal(c["manifest"], "2 1\n5 5")
+    # Two lists described before "These numbers": ambiguous, it keeps blocking (D-B').
+    a = {"name": "a", "kind": "ints", "min": 1, "max": 100, "length_from": "n", "unique": True}
+    b = {"name": "b", "kind": "ints", "min": 1, "max": 100, "length_from": "m", "unique": True}
+    c = run(doc(TWO_LISTS + "These numbers are pairwise distinct."), ir([[i("n", 1, 100), i("m", 1, 100)], [a], [b]]))
+    assert c["compiler"]["status"] == "needs_review"
+
+
+def test_a6_likewise_repeats_the_predicate():
+    xy = [i("x", 1, 100), i("y", 1, 100)]
+    even = lambda f: {"eq": [{"mod": [{"ref": f}, 2]}, 0]}
+    for inner in ("1 ≤ x, y ≤ 100, x is even, likewise y", "1 ≤ x, y ≤ 100, x is even, similarly y",
+                  "1 ≤ x, y ≤ 100, x is even, the same for y"):
+        s = doc("The only line contains x and y (%s)." % inner)
+        rest = lambda constraints: [u for u in gate(s, xy, constraints) if "≤ 100" not in u or "even" in u]
+        assert rest([(even("x"), inner)]), inner
+        assert not rest([({"all": [even("x"), even("y")]}, inner)]), (inner, rest([({"all": [even("x"), even("y")]}, inner)]))
