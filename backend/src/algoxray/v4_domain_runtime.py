@@ -18,8 +18,8 @@ ELEMENT_BOUNDS=("min_from","max_from","max_from_factor")
 
 def legacy_body(m):
     # Edge lists have their own validator (v4_domain_graph); the legacy body
-    # keeps every other field exactly as before.
-    graph={f["name"] for f in m["fields"] if f.get("kind")=="edges"}
+    # keeps every other field exactly as before. R6: record blocks likewise (v4_records).
+    graph={f["name"] for f in m["fields"] if f.get("kind") in ("edges","records")}
     body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
             "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
     if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
@@ -51,7 +51,8 @@ def element_bounds(field,values):
     return low,high
 
 def dimension(f,axis,c):
-    return f[axis] if axis in f else c[f[axis+"_from"]]
+    # R6: "n-1 integers" is length_from n with length_offset -1.
+    return f[axis] if axis in f else c[f[axis+"_from"]]+f.get(axis+"_offset",0)
 
 @dataclass(frozen=True)
 class Extent:
@@ -62,6 +63,7 @@ class Extent:
     rows:int|None=None
     cols:int|None=None
     decimal:tuple[int,int]|None=None
+    columns:tuple|None=None
 
 class DomainRuntime:
     """Internal plan; callers must pass an admitted manifest.
@@ -80,7 +82,8 @@ class DomainRuntime:
         from .v4_domain_constraints import compile_constraints
         self.constraints=compile_constraints(self._manifest)
         self.edges=tuple(f for f in self.fields if f["kind"]=="edges")
-        self._edge_names=frozenset(f["name"] for f in self.edges)
+        # Fields with their own validator, outside the legacy body: edge lists and record blocks.
+        self._edge_names=frozenset(f["name"] for f in self.fields if f["kind"] in ("edges","records"))
         if self.edges:
             from .v4_domain_graph import implied_predicates
             from .v4_domain_constraints import field_env
@@ -96,6 +99,9 @@ class DomainRuntime:
             from .v4_domain_graph import edge_count
             n=values[f["vertices_from"]];base=f.get("base",1)
             return Extent(base,base+n-1,rows=edge_count(f,values),cols=n)
+        if kind=="records":
+            from .v4_records import row_count,column_bounds
+            return Extent(lo,hi,rows=row_count(f,values),columns=column_bounds(f,values))
         if kind=="int":
             lo,hi=_scalar_interval(f,values,self._incoming[f["name"]])
             # Graph size constraints must shape scalar draws before allocating
@@ -141,6 +147,9 @@ class DomainRuntime:
             if f["kind"]=="edges":
                 from .v4_domain_graph import check_edges
                 check_edges(f,v,c)
+            elif f["kind"]=="records":
+                from .v4_records import check_records
+                check_records(f,v,c)
             elif f["kind"]=="ints":
                 if any(not d.lo<=item<=d.hi for item in v):raise ValueError("Element bound violated: "+name)
                 if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+name)
@@ -264,6 +273,9 @@ def construct(runtime,rng,level,patterns=None,*,edge_biased=False,scalar_overrid
         if kind=="edges":
             from .v4_domain_graph import build_edges,extent_values
             return build_edges(f,extent_values(f,d),level,rng)
+        if kind=="records":
+            if d.rows<0:raise ValueError("Negative record count")
+            return [[number(lo,hi) for lo,hi in d.columns] for _ in range(d.rows)]
         if kind=="int":
             if f["name"] in scalar_overrides:
                 value=scalar_overrides[f["name"]]

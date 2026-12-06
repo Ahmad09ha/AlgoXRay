@@ -828,6 +828,14 @@ def _borrowed(text, field, value, fields):
 
 def cite(statement, manifest, evidence):
     """Evidence entries for uncited attributes, from sentences about the field."""
+    from .v4_records import has_records, analysis_view
+    if has_records(manifest):
+        # R6: columns are cited like lists on the block's line; the block's own
+        # count is cited by its Input sentence (cite_edge_counts, offsets below).
+        blocks = {f["name"] for f in manifest["fields"] if f.get("kind") == "records"}
+        added, notes = cite(statement, analysis_view(manifest), [e for e in evidence if not (type(e) is dict and e.get("field") in blocks)])
+        extra = _offset_citations(statement, manifest, list(evidence) + added)
+        return added + extra, notes + ["source citation %s.%s «%s»" % (e["field"], e["attribute"], e["quote"][:100]) for e in extra]
     sentences = source_sentences(statement)
     if not sentences:
         return [], []
@@ -907,8 +915,24 @@ def cite(statement, manifest, evidence):
                 if _supports(statement, manifest, field, attr, s["text"]):
                     added.append({"field": field, "attribute": attr, "quote": s["text"]})
                     have.add((field, attr, s["text"]))
+    added += _offset_citations(statement, manifest, list(evidence) + added)
     notes = ["source citation %s.%s «%s»" % (e["field"], e["attribute"], e["quote"][:100]) for e in added]
     return added, notes
+
+
+def _offset_citations(statement, manifest, evidence):
+    """R6: an uncited length_offset/count_offset is cited by the Input sentence stating that size."""
+    have = {(e.get("field"), e.get("attribute")) for e in evidence if type(e) is dict}
+    added = []
+    for f in manifest["fields"]:
+        for attr in ("length_offset", "count_offset"):
+            if attr not in f or (f["name"], attr) in have:
+                continue
+            for s in source_sentences(statement):
+                if s["inside"] and quote_in_source(s["text"], statement) and _supports(statement, manifest, f["name"], attr, s["text"]):
+                    added.append({"field": f["name"], "attribute": attr, "quote": s["text"]})
+                    break
+    return added
 
 
 def prune(statement, manifest, evidence, limit=48):

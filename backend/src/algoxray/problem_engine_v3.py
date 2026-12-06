@@ -11,7 +11,7 @@ import threading
 import time
 
 from .v4_contracts import validate_manifest, parse_stdin, serialize, validate_case, digest
-from .v4_draft_review import field_schema, review_draft, sample_issues
+from .v4_draft_review import field_schema, records_schema, review_draft, sample_issues
 from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
@@ -20,7 +20,7 @@ from .v4_clause_coverage import clause_coverage, formula_gap, note_blocks, publi
 REVISION="v3-compiler-preview-9"
 MAX_ATTEMPTS=4
 WALL_SECONDS=180
-SUPPORTED_KINDS={"int","word","ints","matrix","edges"}
+SUPPORTED_KINDS={"int","word","ints","matrix","edges","records"}
 # Issued by the compiler, never a model note: it always blocks.
 FALLBACK_NOTE="V3 model review did not complete; regenerate or review the complete source constraints."
 
@@ -56,7 +56,7 @@ def core_field_schema():
               variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
               variant("word",{"alphabet":{"const":"0123456789"},"decimal_min":digits,"decimal_max":digits}),
               variant("ints",{"length":{"type":"integer","minimum":0}},flags),
-              variant("ints",{"length_from":label},flags)]
+              variant("ints",{"length_from":label},{**flags,"length_offset":{"type":"integer","minimum":-3,"maximum":3}})]
     for rows in ("rows","rows_from"):
         for cols in ("cols","cols_from"):
             variants.append(variant("matrix",{rows:label if rows.endswith("_from") else {"type":"integer","minimum":1},
@@ -65,6 +65,7 @@ def core_field_schema():
            "acyclic":{"type":"boolean"},"weights":{"type":"object","properties":{"min":number,"max":number},"required":["min","max"],"additionalProperties":False}}
     variants.append(variant("edges",{"vertices_from":label,"count_from":label},graph))
     variants.append(variant("edges",{"vertices_from":label,"tree":{"const":True}},{k:v for k,v in graph.items() if k not in ("directed","acyclic","connected")}))
+    variants.append(records_schema())
     return {"oneOf":variants}
 
 def schema(core=False):
@@ -84,7 +85,7 @@ def schema(core=False):
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
         "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
-                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights"]},"quote":text(600)}),48),
+                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset"]},"quote":text(600)}),48),
         # Guarantees between fields of one input body, in the closed data-only
         # expression language (v4_domain_expr). The compiler verifies them.
         "constraints":arr(obj({"predicate":{"type":"object"},"quote":text(600)}),16),
@@ -152,6 +153,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
         if parent and parent.get("kind")=="int":
             f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+        # R6: a record block's min/max are the envelope of its columns.
+        _records_envelope(f)
         # A closed set of words fixes its own length range.
         if f.get("kind")=="word" and type(f.get("choices")) is list and f["choices"] and all(type(x) is str for x in f["choices"]):
             span=(min(map(len,f["choices"])),max(map(len,f["choices"])))
@@ -221,6 +224,7 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     # DE-18: an integer field beyond the worker's integer range keeps its exact
     # domain as a positive decimal string; evidence moves with it.
     ir={**ir,"evidence":_kind_evidence(manifest,widen_integers(manifest,canonical_notes,ir.get("evidence") or []))}
+    for f in manifest["fields"]:_records_envelope(f)
     try:validate_manifest(manifest)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         error=str(exc)
@@ -261,6 +265,7 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
             cited,cite_notes=cite_from_source(statement,manifest,evidence)
             if cited:
                 evidence=prune_evidence(statement,manifest,evidence+cited);canonical_notes.extend(cite_notes)
+    pending.extend(x for x in structure_blockers(statement,manifest) if x not in pending)
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
@@ -320,6 +325,11 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
                         "canonicalization":canonical_notes,"clause_coverage":public(coverage),"model_notes":model_notes}}
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
+
+def _records_envelope(f):
+    cols=f.get("columns") if f.get("kind")=="records" else None
+    if type(cols) is list and cols and all(type(c) is dict and type(c.get("min")) is int and type(c.get("max")) is int for c in cols):
+        f["min"],f["max"]=min(c["min"] for c in cols),max(c["max"] for c in cols)
 
 def cite_dependent_lengths(statement,manifest,evidence):
     """Locate the exact Input-section phrase ("n integers") for an uncited list length."""
@@ -389,7 +399,7 @@ def unsupported_element_refs(manifest,evidence):
                 notes.append("%s.%s_from %s removed: the cited bound is the literal %s"%(f["name"],attr,parent,f[attr]))
     return notes
 
-def _edge_list_edits(manifest,evidence,statement):
+def _edge_list_edits(manifest,evidence,statement,claimed=None):
     """A line of 2 (or 3, weighted) integers counted by an earlier integer is an edge list.
 
     Only proposed when the endpoints share one range whose quotation names
@@ -447,6 +457,144 @@ def _edge_list_edits(manifest,evidence,statement):
                 return out,kept
             edits.append((to_edges,"line %s read as edge list %s over %s vertices counted by %s: every published sample has that many such lines"%(
                 " ".join(line),name,v["name"],c["name"])))
+            if claimed is not None:claimed.append(line)
+    return edits
+
+def _as_records(m,ev,line,count,offset,statement):
+    """R6: the line `line` read as a block of `count`(+offset) rows of the same integer columns.
+
+    The line holds k scalar integers, or one fixed-length integer list with no
+    order flags (its elements become columns). A relation from an earlier
+    integer to a column becomes the column's max_from/min_from; any other
+    relation, or a constraint naming the line, refuses the edit (ValueError),
+    so no stated guarantee is dropped. Bounds and citations are kept.
+    """
+    fields=m["fields"];by_name={f["name"]:f for f in fields};order=[f["name"] for f in fields]
+    if line not in m["lines"] or any(n not in by_name for n in line) or count not in by_name:raise ValueError("Line or count not in the draft")
+    row=[by_name[n] for n in line];c=by_name[count];at=order.index(line[0])
+    if c["kind"]!="int" or order.index(count)>=at or c["min"]+offset<0 or any(f["kind"]=="records" for f in fields):raise ValueError("Not a record block")
+    if 1<=len(row)<=16 and all(f["kind"]=="int" and not set(f)-{"name","kind","min","max"} for f in row):
+        columns=[{"name":f["name"],"kind":"int","min":f["min"],"max":f["max"]} for f in row];copied={}
+    elif (len(row)==1 and row[0]["kind"]=="ints" and type(row[0].get("length")) is int and 1<=row[0]["length"]<=16
+          and not set(row[0])-{"name","kind","min","max","length","min_from","max_from"}):
+        lst=row[0];size=lst["length"]
+        names=[lst["name"]] if size==1 else ["%s_%d"%(lst["name"],j+1) for j in range(size)]
+        if any(n in by_name and n!=lst["name"] for n in names):raise ValueError("Column name taken")
+        columns=[{"name":n,"kind":"int","min":lst["min"],"max":lst["max"],**{a:lst[a] for a in ("min_from","max_from") if a in lst}} for n in names]
+        copied={lst["name"]:names}
+    else:raise ValueError("Not a line of integer columns")
+    gone=set(line);kept=[]
+    for r in m.get("relations",[]):
+        if not {r.get("left"),r.get("right")}&gone:kept.append(r);continue
+        col=next((x for x in columns if x["name"]==r.get("right")),None);left=by_name.get(r.get("left"))
+        if col is None or left is None or left["kind"]!="int" or order.index(left["name"])>=at or r.get("op") not in ("ge","le"):
+            raise ValueError("A relation about the line cannot be stated by a record block")
+        key="max_from" if r["op"]=="ge" else "min_from"
+        if col.get(key,left["name"])!=left["name"]:raise ValueError("Conflicting column bounds")
+        col[key]=left["name"]
+    if any(re.search(r'"(?:ref|len|sum|min_of|max_of|distinct|of)": "%s"'%re.escape(n),json.dumps(p)) for p in m.get("constraints",[]) for n in gone):
+        raise ValueError("A constraint about the line cannot be stated by a record block")
+    taken=set(by_name)|{x["name"] for x in columns}
+    if _endpoint_pair(columns) and structure_sentences(statement):
+        raise ValueError("The rows may be edges of a structure the statement declares; left to the edge-list path")
+    name=next(x for x in ("rows","records",line[0]+"_rows",line[0]+"_records") if x not in taken)
+    rec={"name":name,"kind":"records","min":min(x["min"] for x in columns),"max":max(x["max"] for x in columns),"count_from":count,"columns":columns}
+    if offset:rec["count_offset"]=offset
+    out=[];placed=False
+    for x in fields:
+        if x["name"] in gone:
+            if not placed:out.append(rec);placed=True
+            continue
+        out.append(x)
+    result={**m,"fields":out,"lines":[[name] if row_==line else row_ for row_ in m["lines"]]}
+    if kept:result["relations"]=kept
+    else:result.pop("relations",None)
+    evidence=[]
+    for e in ev:
+        field=e.get("field") if type(e) is dict else None
+        if field in copied:
+            if e.get("attribute") in ("min","max"):evidence+=[{**e,"field":n} for n in copied[field]]
+            continue
+        evidence.append(e)
+    from .v4_draft_review import offset_stated
+    named=r"(?<![A-Za-z0-9_])"+re.escape(count)+r"(?![A-Za-z0-9_])"
+    said=[s for s in _input_sentences(statement,named+r"\s*(?:[+-]\s*\d\s*)?lines?\b") if not offset or offset_stated(s,count,offset)]
+    if said:
+        evidence.append({"field":name,"attribute":"count_from","quote":said[0][:600]})
+        if offset:evidence.append({"field":name,"attribute":"count_offset","quote":said[0][:600]})
+    return result,evidence
+
+def _record_edits(manifest,statement,claimed=()):
+    """R6: a header with the count, then exactly that many lines of the same tokens.
+
+    For every later line of integer columns and every earlier nonnegative
+    integer that can count it, one edit reads the line as a record block
+    (`_as_records`). When an Input sentence names exactly one of them as the
+    number of lines ("the next q lines"), only that count is proposed. A line
+    already read as an edge list, and the shape of a plain repeat (a lone
+    first count followed by one line), are left to their own edits.
+    """
+    from .v4_draft_review import notation,offset_stated
+    fields=manifest["fields"];order=[f["name"] for f in fields];lines=manifest["lines"];edits=[]
+    if any(f["kind"] in ("records","edges") for f in fields):return edits
+    sentences=_input_sentences(statement,r"\blines?\b")
+    for k,line in enumerate(lines):
+        if k==0 or line in claimed:continue
+        earlier=[f["name"] for f in fields[:order.index(line[0])] if f["kind"]=="int" and f["min"]>=0]
+        options=[(c,off) for c in earlier for off in [0]+[o for o in (-1,1,-2,2,-3,3) if any(offset_stated(s,c,o) for s in sentences)]]
+        def says(c,off):
+            rx=r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])"%re.escape(c)+(r"\s*[+-]\s*\d" if off else "")+r"\s+lines?\b"
+            return any(re.search(rx,notation(s)) and (not off or offset_stated(s,c,off)) for s in sentences)
+        told=[x for x in options if says(*x)]
+        for c,off in (told if len(told)==1 else options):
+            if lines==[[c],line] and order[0]==c and not off:continue
+            try:_as_records(manifest,[],line,c,off,statement)
+            except (ValueError,KeyError,TypeError):continue
+            def to_records(m,ev,line=line,c=c,off=off):
+                return _as_records(m,ev,line,c,off,statement)
+            edits.append((to_records,"line %s read as a record block of %s%s rows: every published sample has that many such lines"%(
+                " ".join(line),c,"%+d"%off if off else "")))
+    return edits
+
+# R6: wording that declares a graph-like structure over the input rows.
+_STRUCTURE=re.compile(r"\b(?:trees?|forests?|graphs?|edges?|cycles?|paths?|connected|connecting|connects|roads?|vertex|vertices|nodes?)\b",re.I)
+
+def structure_sentences(statement):
+    """Sentences before the Output heading (legend included) that declare a graph-like structure."""
+    head=re.search(r"(?m)^[ \t]*Output[ \t]*:?[ \t]*$",statement or "")
+    text=statement[:head.start()] if head else (statement or "")
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and _STRUCTURE.search(s)]
+
+def _endpoint_pair(columns):
+    """Two columns over the same 0- or 1-based range (u_i, v_i <= n): rows that may be edges."""
+    return any(a["min"]==b["min"] and a["min"] in (0,1) and a["max"]==b["max"] and a.get("max_from")==b.get("max_from")
+               for i,a in enumerate(columns) for b in columns[i+1:])
+
+def structure_blockers(statement,manifest):
+    """A record block whose rows look like edges of a structure the statement declares
+    states none of that structure (a tree, connectivity, no loops): it blocks."""
+    said=None;out=[]
+    for f in manifest["fields"]:
+        if f.get("kind")=="records" and _endpoint_pair(f["columns"]):
+            said=structure_sentences(statement) if said is None else said
+            if said:out.append(("Not represented: «%s» (the rows of %s may be edges of the structure this sentence declares: describe them as an edges field)"%(said[0][:200],f["name"]))[:400])
+    return out
+
+def _offset_edits(manifest,statement):
+    """R6: a list of length_from n whose stated size is n-1 ("n-1 integers", "a_2, ..., a_n")."""
+    from .v4_draft_review import offset_stated
+    fields=manifest["fields"];edits=[]
+    sentences=_input_sentences(statement,r".")
+    for f in fields:
+        g=f.get("length_from")
+        if f["kind"]!="ints" or type(g) is not str or "length_offset" in f:continue
+        sharing=[x for x in fields if x["kind"]=="ints" and x.get("length_from")==g]
+        mention=r"(?<![A-Za-z0-9_])%s(?:_?\{?[0-9a-z]{1,3}\}?)(?![A-Za-z0-9_])"%re.escape(f["name"])
+        stated=sorted({o for o in (-1,1,-2,2,-3,3) for s in sentences if offset_stated(s,g,o) and (len(sharing)==1 or re.search(mention,s))})
+        if len(stated)!=1:continue
+        def shifted(m,ev,f=f,off=stated[0]):
+            return {**m,"fields":[{**x,"length_offset":off} if x["name"]==f["name"] else x for x in m["fields"]]},ev
+        edits.append((shifted,"list %s has %s%+d elements: the source states that size and every published sample agrees"%(f["name"],g,stated[0])))
     return edits
 
 def _structural_edits(manifest,intake,evidence,statement=""):
@@ -512,7 +660,9 @@ def _structural_edits(manifest,intake,evidence,statement=""):
                     if source is None:kept+=[{"field":f["name"],"attribute":a,"quote":e["quote"]} for e in ev if e.get("field")==f["name"] and e.get("attribute")=="length" for a in ("min","max")]
                     return {**m,"fields":changed},kept
                 edits.append((to_digits,"list %s read as one string of digits: the source gives it as a digit string and every published sample writes it without spaces"%f["name"]))
-    return edits+_edge_list_edits(manifest,evidence,statement)
+    claimed=[]
+    edges=_edge_list_edits(manifest,evidence,statement,claimed)
+    return edits+edges+_offset_edits(manifest,statement)+_record_edits(manifest,statement,claimed)
 
 # AX-R2-005: integer fields are exact up to 2**63-1; only larger domains become decimal words.
 from .v4_domain_codec import MAX_INTEGER as INT_LIMIT
@@ -526,6 +676,7 @@ def widen_integers(manifest,notes,evidence):
     """
     refs={r.get(k) for r in manifest.get("relations",[]) if type(r) is dict for k in ("left","right")}
     refs|={f.get(k) for f in manifest["fields"] for k in ("length_from","count_from","vertices_from","rows_from","cols_from","min_from","max_from","positive_steps_from")}
+    refs|={c.get(k) for f in manifest["fields"] if f.get("kind")=="records" for c in f.get("columns") or [] if type(c) is dict for k in ("min_from","max_from")}
     _total=(manifest.get("repeat") or {}).get("total")
     refs|={x.get("of") for x in (_total if type(_total) is list else [_total]) if type(x) is dict}
     widened=set()
@@ -683,6 +834,7 @@ def uncapped(manifest):
         # (a cap had shrunk both; restoring only the integer broke every later repair).
         source=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
         if source and source.get("kind")=="int":f["min"],f["max"]=source["min"],source["max"]
+        _records_envelope(f)
     return m
 
 def _fitted(manifest):
@@ -772,6 +924,11 @@ def scale_to_capacity(manifest):
             # A word whose length is an earlier capped integer follows that cap.
             length=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
             if length and length.get("kind")=="int" and f["max"]>length["max"]:f["max"]=max(f["min"],length["max"])
+            # R6: so does a record column bounded by a capped integer.
+            for c in (f.get("columns") or []) if f.get("kind")=="records" else ():
+                bound=by_name.get(c.get("max_from"))
+                if bound and bound.get("kind")=="int" and "declared_max" in bound and c["max"]>bound["max"]:c["max"]=max(c["min"],bound["max"])
+            _records_envelope(f)
         return m
 
     def fits(p):
@@ -805,7 +962,7 @@ def cite_edge_counts(statement,manifest,evidence):
     from .v4_draft_review import quote_in_source,notation
     added=[]
     for f in manifest["fields"]:
-        c=f.get("count_from") if f.get("kind")=="edges" else None
+        c=f.get("count_from") if f.get("kind") in ("edges","records") else None
         if not c:continue
         named=r"(?<![A-Za-z0-9_])"+re.escape(c)+r"(?![A-Za-z0-9_])"
         if any(type(e) is dict and e.get("field")==f["name"] and e.get("attribute")=="count_from" and type(e.get("quote")) is str
@@ -870,10 +1027,14 @@ def quoted_field_bounds(manifest,evidence):
     """
     from .v4_draft_review import notation
     fields={f["name"]:f for f in manifest["fields"]};order=[f["name"] for f in manifest["fields"]];notes=[]
+    # R6: a record column is bounded like a list element ("1 <= k_i <= n": max_from n).
+    owner={c["name"]:f["name"] for f in manifest["fields"] if f.get("kind")=="records" for c in f.get("columns") or [] if type(c) is dict and type(c.get("name")) is str}
+    columns={c["name"]:c for f in manifest["fields"] if f.get("kind")=="records" for c in f.get("columns") or [] if type(c) is dict and c.get("name") in owner}
     for item in evidence if type(evidence) is list else ():
         if type(item) is not dict or type(item.get("quote")) is not str:continue
-        f=fields.get(item.get("field"));attr=item.get("attribute")
-        if not f or attr not in ("min","max") or f["kind"] not in ("int","ints"):continue
+        f=fields.get(item.get("field")) or columns.get(item.get("field"));attr=item.get("attribute")
+        if not f or attr not in ("min","max") or f.get("kind") not in ("int","ints"):continue
+        listlike=f["kind"]=="ints" or f["name"] in columns;at=order.index(owner.get(f["name"],f["name"]))
         text=notation(item["quote"])
         if "<" in text:continue
         parts=[x.strip() for x in text.split("≤")]
@@ -882,8 +1043,8 @@ def quoted_field_bounds(manifest,evidence):
         if not (middle==f["name"] or middle==f["name"]+"i" or (len(f["name"])==1 and middle.startswith(f["name"]))):continue
         side=(parts[0] if attr=="min" else parts[2]).lower()
         parent=fields.get(side)
-        if not parent or parent is f or parent["kind"]!="int" or order.index(side)>=order.index(f["name"]):continue
-        if f["kind"]=="ints":
+        if not parent or parent is f or parent["kind"]!="int" or order.index(side)>=at:continue
+        if listlike:
             if attr+"_from" in f:continue
             f[attr+"_from"]=side;f[attr]=parent[attr]
             notes.append("element bound %s.%s taken from the cited inequality as %s_from %s"%(f["name"],attr,attr,side))
@@ -971,6 +1132,17 @@ def layout_hints(manifest,intake,issues):
         if ratios is not None and len(ratios)==1:
             k=ratios.pop()
             hints.append("Hint: in every sample the first value %s counts the following %d-line bodies. Put %s's source bounds in repeat {min,max,quote}, remove %s from rows, and describe ONE body (%d line(s)) in rows."%(first["name"],k,first["name"],first["name"],k))
+    # R6: a header line with more than the count, then exactly count lines of k tokens.
+    positions=None;width=set()
+    for s in samples:
+        rows=_sample_lines(s["stdin"]);head=rows[0].split() if rows else []
+        found={j for j,x in enumerate(head) if re.fullmatch(r"\d+",x) and int(x)==len(rows)-1}
+        positions=found if positions is None else positions&found
+        width|={len(r.split()) for r in rows[1:]}
+    if positions and len(positions)==1 and len(width)==1 and not grid and len(_sample_lines(samples[0]["stdin"])[0].split())>=2:
+        j=positions.pop();k=width.pop();line=manifest["lines"][0] if manifest["lines"] else []
+        count=line[j] if j<len(line) else "the count"
+        hints.append("Hint: every sample is a first line whose value %s counts the following lines, each holding exactly %d integer(s). Keep the first line as int fields and describe those lines as ONE records field {kind: records, count_from: %s, columns: [%d int columns {name, kind: int, min, max}]} on its own line; cite each column's bounds by its name."%(count,k,count,k))
     earlier=[f["name"] for f in fields if f["kind"]=="int"]
     for f in fields:
         if f["kind"]=="ints" and "length" in f and any(f["name"] in x for x in issues) and earlier:
@@ -1024,6 +1196,9 @@ def canonical_ir(ir,echo_of=None):
     rows=ir.get("rows")
     if type(ir.get("evidence")) is list and type(rows) is list:
         declared={(f.get("name"),a) for row in rows if type(row) is list for f in row if type(f) is dict for a in f if a not in ("name","kind")}
+        # R6: record columns are cited by their own names.
+        declared|={(c.get("name"),a) for row in rows if type(row) is list for f in row if type(f) is dict and f.get("kind")=="records" and type(f.get("columns")) is list
+                   for c in f["columns"] if type(c) is dict for a in c if a not in ("name","kind")}
         kept=[e for e in ir["evidence"] if not (type(e) is dict and (e.get("field"),e.get("attribute")) not in declared)]
         if len(kept)!=len(ir["evidence"]):
             notes.append("Removed %d quotation(s) for attributes that no field declares"%(len(ir["evidence"])-len(kept)))
@@ -1106,6 +1281,9 @@ Field kinds:
   edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
     {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);
      optional directed, simple (no self-loops or repeated edges), connected, acyclic, weights {min,max}}. Set only what the statement states.
+  records = a block of lines with the same integer columns, on its own line group, one row per line ("each of the next m lines holds x_j and y_j"):
+    {count_from = earlier int giving the number of lines, optional count_offset for "n-1 lines", columns = [{name, kind "int", min, max, optional min_from/max_from = earlier int}, ...]}.
+    Cite each column's min/max by the column's own name. A list whose length is an earlier int plus a constant ("m-1 values c_2, ..., c_m") is ints with length_from m and length_offset -1.
 min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
 Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.

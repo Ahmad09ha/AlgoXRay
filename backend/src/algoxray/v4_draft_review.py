@@ -1,7 +1,7 @@
 """Check literal provenance, never infer that a quotation proves full semantics."""
 import hashlib,re,string
 ATTRS=("min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
-       "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights")
+       "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset")
 # Source wording that states each graph guarantee (checked case-insensitively).
 GRAPH_WORDS={"tree":r"\btree\b","connected":r"\bconnected\b","acyclic":r"\bacyclic\b|\bno cycles?\b|\bDAG\b","directed":r"\bdirected\b|\bone-way\b","simple":r"\bno (?:multiple|repeated|parallel|duplicate)\b|\bno (?:self-?loops?|loops)\b|\bat most one edge\b|\bat most one(?:\s+[\w-]+){1,3}\s+(?:connect(?:s|ing)?|between)\b|\bappears? at most once\b|\b(?:each|every) (?:unordered )?pair (?:is |are )?(?:listed|given|written|specified) at most once\b|\bno edge connects? (?:a |the )?(?:node|vertex) (?:with|to) itself\b|\bdistinct\b|\bmultiple edges\b|\bself-?loops?\b"}
 
@@ -51,6 +51,8 @@ MANUAL_REVIEWS=(
     "Manual semantic review: required word character groups.",
     "Manual semantic review: excluded repeated-token words and scaled element bounds.",
     "Manual semantic review: separated word syntax and binary matrix cardinality.",
+    "Manual semantic review: record rows, their count and column order.",
+    "Manual semantic review: list and row counts with an offset.",
 )
 
 _SPACES=re.compile(r"[\s\u00a0\u2002-\u200b\u202f\u205f\u3000]+")
@@ -78,9 +80,31 @@ def quote_in_source(quote,statement):
     # The normalized fallback must not start or end inside a number or word.
     return len(q)>=3 and re.search(r"(?<![0-9A-Za-z])"+re.escape(q)+r"(?![0-9A-Za-z])",notation(statement)) is not None
 
+_ELLIPSIS=r"(?:\.\.\.|…|\\[lc]?dots)"
+
+def offset_stated(quote,source,offset):
+    """R6: the quote states a size `source+offset`: "n-1 integers", "n - 1 lines",
+    or an enumeration whose first and last indices give it ("a_2, ..., a_n" is n-1)."""
+    if type(quote) is not str or type(source) is not str or type(offset) is not int:return False
+    t=notation(quote).replace("−","-")
+    s=re.escape(source)
+    for m in re.finditer(r"(?<![A-Za-z0-9_])"+s+r"\s*([+-])\s*(\d)(?![0-9])",t):
+        if int(m[2])*(1 if m[1]=="+" else -1)==offset:return True
+    index=r"_?\{?\s*(%s)\s*\}?"
+    first=index%r"\d+";last=index%(s+r"(?:\s*[+-]\s*\d)?")
+    rx=r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9]*)"+first+r"\s*,\s*(?:\1_?\{?\s*\d+\s*\}?\s*,\s*)?"+_ELLIPSIS+r"\s*,?\s*\1"+last+r"(?![A-Za-z0-9_])"
+    for m in re.finditer(rx,t):
+        tail=re.sub(r"\s","",m.group(3))[len(source):]
+        if (int(tail) if tail else 0)-int(m[2])+1==offset:return True
+    return False
+
 def element_bound_hints(manifest,evidence,covered):
     """Actionable repair for a list bound quoted as an earlier field (0 <= a_i <= l)."""
+    from .v4_records import column_view
     fields={f["name"]:f for f in manifest["fields"]};order=[f["name"] for f in manifest["fields"]];hints=[]
+    # R6: a record column is a list of values placed with its block.
+    for c in column_view(manifest):
+        fields[c["name"]]=c;order.insert(order.index(c["column_of"]),c["name"])
     for item in evidence:
         f=fields.get(item.get("field")) if type(item) is dict else None
         attr=item.get("attribute") if f else None
@@ -225,7 +249,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
     if type(evidence) is not list or len(evidence)>48:raise ValueError("Invalid constraint quotations")
     if type(unresolved) is not list or len(unresolved)>16 or any(type(x) is not str or not 1<=len(x)<=400 for x in unresolved):
         raise ValueError("Invalid unresolved constraints")
+    from .v4_records import column_view
+    columns=column_view(manifest)
     fields={f["name"]:f for f in manifest["fields"]};checks=[];covered=set()
+    # R6: a record column is cited by its own name, like a field.
+    fields.update((c["name"],c) for c in columns if c["name"] not in fields)
     for item in evidence:
         if type(item) is not dict or set(item)!={"field","attribute","quote"} or any(type(item[k]) is not str for k in item):
             raise ValueError("Invalid quotation entry")
@@ -250,6 +278,9 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
             literal=value==other.get("declared_max",other["max"])
         elif attr in ("vertices_from","count_from") and found:
             literal=re.search(r"(?<![A-Za-z0-9_])"+re.escape(str(value))+r"(?![A-Za-z0-9_])",notation(quote),re.I) is not None
+        elif attr in ("length_offset","count_offset") and found:
+            # R6: "n-1 integers" or "a_2, ..., a_n" states the offset of the size n.
+            literal=offset_stated(quote,fields[field].get("length_from" if attr=="length_offset" else "count_from"),value)
         elif attr=="weights" and found and type(value) is dict:
             numbers=literal_numbers(quote);literal=str(value.get("min")) in numbers and str(value.get("max")) in numbers
         elif attr=="base" and found:
@@ -325,8 +356,8 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         status="literal_present_requires_semantic_review" if literal else "unmatched_requires_review"
         checks.append({**item,"declared_value":value,"status":status})
         if literal:covered.add((field,attr))
-    missing=[f["name"]+"."+a for f in manifest["fields"] for a in ATTRS if a in f and (f["name"],a) not in covered
-             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="word" and "length_from" in f and a in ("min","max")) and not (f["kind"]=="edges" and (a in ("min","max") or f[a] is False)) and not (f["kind"]=="matrix" and "alphabet" in f and a in ("min","max"))]
+    missing=[f["name"]+"."+a for f in list(manifest["fields"])+columns for a in ATTRS if a in f and (f["name"],a) not in covered
+             and not ("choices" in f and a in ("min","max")) and not (f["kind"]=="word" and "length_from" in f and a in ("min","max")) and not (f["kind"] in ("edges","records") and (a in ("min","max") or f[a] is False)) and not (f["kind"]=="matrix" and "alphabet" in f and a in ("min","max"))]
     pending=list(dict.fromkeys(list(unresolved)+["Review uncited or unmatched attribute: "+x for x in missing]))
     pending=element_bound_hints(manifest,evidence,covered)+pending
     if manifest.get("schema_version")==2:
@@ -334,9 +365,11 @@ def review_draft(statement,manifest,evidence=(),unresolved=()):
         if manifest.get("relations"):pending.append("Manual semantic review: scalar relations and their direction.")
         if manifest.get("constraints"):pending.append("Manual semantic review: declarative input guarantees and their source sentences.")
         if any(f["kind"]=="edges" for f in manifest["fields"]):pending.append("Manual semantic review: graph edges, numbering and graph guarantees.")
+        if columns:pending.append("Manual semantic review: record rows, their count and column order.")
+        if any("length_offset" in f or "count_offset" in f for f in manifest["fields"]):pending.append("Manual semantic review: list and row counts with an offset.")
         if any("declared_max" in f for f in manifest["fields"]) or "declared_max" in (manifest.get("repeat") or {}):
             pending.append("Manual semantic review: tests are generated below the declared size bounds (worker capacity).")
-        if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in manifest["fields"]):
+        if any(f["kind"]=="ints" and ("min_from" in f or "max_from" in f) and "max_from_factor" not in f for f in list(manifest["fields"])+columns):
             pending.append("Manual semantic review: element bounds that refer to earlier fields.")
         if any(f.get("sorted") or f.get("descending") or f.get("unique") for f in manifest["fields"]):pending.append("Manual semantic review: list ordering and uniqueness.")
         if any(f["kind"]=="word" and "length_from" in f for f in manifest["fields"]):pending.append("Manual semantic review: dependent word lengths.")
@@ -402,4 +435,16 @@ def field_schema(version=1):
             if variant["properties"]["kind"].get("const")=="ints":
                 variant["properties"].update(sorted={"type":"boolean"}, descending={"type":"boolean"}, unique={"type":"boolean"},
                                              min_from={"type":"string"}, max_from={"type":"string"}, max_from_factor={"type":"integer","minimum":1,"maximum":16})
+                # R6: "n-1 integers" is length_from n with length_offset -1.
+                if "length_from" in variant["properties"]:variant["properties"]["length_offset"]={"type":"integer","minimum":-3,"maximum":3}
+        variants.append(records_schema())
     return {"oneOf":variants}
+
+def records_schema():
+    """R6: a block of count_from rows, each the same integer columns (min/max are derived)."""
+    name={"type":"string","pattern":"^[a-z][a-z0-9_]{0,30}$"};number={"type":"integer"}
+    column={"type":"object","properties":{"name":name,"kind":{"const":"int"},"min":number,"max":number,"min_from":{"type":"string"},"max_from":{"type":"string"}},
+            "required":["name","kind","min","max"],"additionalProperties":False}
+    return {"type":"object","properties":{"name":name,"kind":{"const":"records"},"min":number,"max":number,"count_from":{"type":"string"},
+            "count_offset":{"type":"integer","minimum":-3,"maximum":3},"columns":{"type":"array","minItems":1,"maxItems":16,"items":column}},
+            "required":["name","kind","count_from","columns"],"additionalProperties":False}

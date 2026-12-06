@@ -3,7 +3,7 @@
 Legacy contracts retain their original shape. Aggregate cross-case constraints
 and arbitrary predicates are unsupported, not silently approximated.
 """
-import random
+import random,re
 from .v4_domain_codec import MAX_INTEGER
 from .v4_domain_shapes import word_extents, repair_word, flow_fields, flow_reductions, decimal_token
 
@@ -41,9 +41,21 @@ def validate_manifest(m):
         raise ValueError("Unsupported schema_version; use legacy or 2")
     if type(m.get("fields")) is not list or any(type(f) is not dict for f in m["fields"]):
         raise ValueError("Invalid fields")
-    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000, input_limit=MAX_INPUT)
+    legacy_validate(legacy_body(m), list_limit=MAX_LIST_LENGTH, word_limit=1000, input_limit=MAX_INPUT, offsets=True)
     prior={}
     for f in m["fields"]:
+        if f.get("kind")=="records":
+            # R6: count rows of the same k integer columns (v4_records).
+            from .v4_records import validate_records_field
+            if type(f.get("name")) is not str or not re.fullmatch("[a-z][a-z0-9_]{0,30}",f["name"]) or f["name"] in prior:
+                raise ValueError("Invalid field name")
+            # Column names share the field namespace with every other field and block column.
+            taken={g.get("name") for g in m["fields"] if g is not f}|{c.get("name") for g in m["fields"] if g is not f and g.get("kind")=="records"
+                   for c in (g.get("columns") if type(g.get("columns")) is list else []) if type(c) is dict}
+            validate_records_field(f,prior,taken)
+            if [f["name"]] not in m["lines"]:raise ValueError("A record block must occupy its own line group")
+            prior[f["name"]]=f
+            continue
         if f.get("kind")=="edges":
             from .v4_domain_graph import validate_edges_field
             validate_edges_field(f,prior)
@@ -119,7 +131,7 @@ def validate_manifest(m):
                 raise ValueError("Element bounds require an earlier integer field")
         prior[f["name"]]=f
     repeat=m.get("repeat")
-    if any(f.get("kind")=="edges" for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
+    if any(f.get("kind") in ("edges","records") for f in m["fields"]) and [n for row in m["lines"] for n in row]!=[f["name"] for f in m["fields"]]:
         raise ValueError("Lines must list every field exactly once in field order")
     if "repeat" in m:
         if type(repeat) is not dict or not {"min","max"}<=set(repeat)<={"min","max","declared_max","total"} or any(type(v) is not int for k,v in repeat.items() if k!="total") or not 1<=repeat["min"]<=repeat["max"]<=repeat_capacity(m) or ("declared_max" in repeat and not repeat["max"]<repeat["declared_max"]<=MAX_INTEGER):
@@ -137,7 +149,7 @@ def validate_manifest(m):
                         or of is None or of["kind"] not in ("int","ints","word")):
                     raise ValueError("Invalid repeated total")
                 peak=(of["max"] if of["kind"] in ("int","word") else of["length"] if "length" in of
-                      else body.get(of.get("length_from"),{}).get("max",item["max"]+1))
+                      else body.get(of.get("length_from"),{}).get("max",item["max"]+1)+of.get("length_offset",0))
                 if peak*repeat["max"]>item["max"]:
                     raise ValueError("Repeated total exceeds the generation budget: %d cases of up to %d over %d"%(repeat["max"],peak,item["max"]))
         # Unordered tokens can hide answers swapped between cases.
@@ -182,8 +194,11 @@ def validate_manifest(m):
         if f["kind"]=="int":total+=width
         elif f["kind"]=="word":total+=f["max"]
         elif f["kind"]=="ints":
-            length=f["length"] if "length" in f else prior[f["length_from"]]["max"]
+            length=f["length"] if "length" in f else prior[f["length_from"]]["max"]+f.get("length_offset",0)
             total+=width*length;cells+=length
+        elif f["kind"]=="records":
+            from .v4_records import max_rows,wire_bytes
+            total+=wire_bytes(f,prior);cells+=max_rows(f,prior)*len(f["columns"])
         elif f["kind"]=="edges":
             from .v4_domain_graph import max_count,wire_bytes
             total+=wire_bytes(f,prior)+max_count(f,prior);cells+=max_count(f,prior)*(3 if "weights" in f else 2)
@@ -224,14 +239,15 @@ HYPOTHESIS_DRAWS=1000
 def draw_volume(m):
     """Upper bound of the scalars and list elements one example of m draws."""
     maxima={f["name"]:f["max"] for f in m["fields"]}
-    body=sum((f["length"] if "length" in f else maxima.get(f.get("length_from"),1)) if f["kind"]=="ints" else 1 for f in m["fields"])
+    body=sum((f["length"] if "length" in f else maxima.get(f.get("length_from"),1)+f.get("length_offset",0)) if f["kind"]=="ints"
+             else (maxima.get(f["count_from"],1)+f.get("count_offset",0))*len(f["columns"]) if f["kind"]=="records" else 1 for f in m["fields"])
     r=m.get("repeat")
     return body*(r["max"] if type(r) is dict else 1)
 
 def strategy(m):
     from hypothesis import strategies as st
     maxima={f["name"]:f["max"] for f in m["fields"]}
-    if ("repeat" in m and draw_volume(m)>HYPOTHESIS_DRAWS) or m.get("repeat",{}).get("max",0)>1000 or any(f["kind"]=="edges" for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
+    if ("repeat" in m and draw_volume(m)>HYPOTHESIS_DRAWS) or m.get("repeat",{}).get("max",0)>1000 or any(f["kind"] in ("edges","records") for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
         return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     runtime=DomainRuntime(m)
     @st.composite
@@ -305,9 +321,13 @@ def case_schema(m):
     for f in m["fields"]:
         if f["kind"]=="ints" and f.get("unique"):
             schema["properties"][f["name"]]["uniqueItems"]=True
+        if f["kind"]=="records":
+            row={"type":"array","items":{"type":"integer","minimum":f["min"],"maximum":f["max"]},
+                 "minItems":len(f["columns"]),"maxItems":len(f["columns"])}
+            schema["properties"][f["name"]]={"type":"array","items":row}
+            schema.setdefault("required",[]).append(f["name"])
     if "repeat" not in m:return schema
     r=m["repeat"]
     return {"type":"object","properties":{"t":{"type":"integer","minimum":r["min"],"maximum":r["max"]},
             "cases":{"type":"array","items":schema,"minItems":r["min"],"maxItems":r["max"]}},
             "required":["t","cases"],"additionalProperties":False}
-

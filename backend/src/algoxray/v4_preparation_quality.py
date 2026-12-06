@@ -62,6 +62,9 @@ def extent_matches(manifest, case, side, definition=COVERAGE_DEFINITION):
                 except ValueError:return False
                 weights=f.get("weights")
                 if weights and any(row[2]!=weights["min" if minimum else "max"] for row in v):return False
+            elif kind=="records":
+                # R6: every cell at its column's resolved bound.
+                if any(x!=(a if minimum else b) for row in v for x,(a,b) in zip(row,d.columns)):return False
             else:return False
     return True
 

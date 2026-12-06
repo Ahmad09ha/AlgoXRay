@@ -32,7 +32,8 @@ def _info(f, prior):
             low = high = f["length"]
         else:
             p = prior[f["length_from"]]
-            low, high = max(0, p["min"]), p["max"]
+            off = f.get("length_offset", 0)
+            low, high = max(0, p["min"] + off), p["max"] + off
         return ListInfo(f["min"], f["max"], low, high)
     if kind == "matrix":
         dims = [(f[a], f[a]) if a in f else (prior[f[a + "_from"]]["min"], prior[f[a + "_from"]]["max"]) for a in ("rows", "cols")]

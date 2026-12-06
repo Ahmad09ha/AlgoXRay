@@ -11,7 +11,7 @@ def complexity(manifest, case):
         value = case[field["name"]]
         if type(value) is int:
             cost += abs(value)
-        elif field["kind"] == "edges":
+        elif field["kind"] in ("edges", "records"):
             size += len(value)
             cost += sum(abs(x) for row in value for x in row)
         elif type(value) is str:
@@ -106,7 +106,8 @@ def candidates(manifest, case):
         if field["kind"] != "int":
             continue
         dependents = [f for f in fields if name in
-                      (f.get("length_from"), f.get("rows_from"), f.get("cols_from"))]
+                      (f.get("length_from"), f.get("rows_from"), f.get("cols_from"))
+                      or (f["kind"] == "records" and f.get("count_from") == name)]
         if not dependents:
             continue
         # AX-R2-001: edges keep naming every old vertex, so a cut that leaves an edge endpoint
@@ -122,7 +123,7 @@ def candidates(manifest, case):
                 return seq[:start] + seq[stop:]
             for f in dependents:
                 v = case[f["name"]]
-                if f["kind"] in ("ints","word"):
+                if f["kind"] in ("ints","word","records"):
                     v = cut(v)
                 else:
                     if f.get("rows_from") == name:
@@ -140,6 +141,21 @@ def candidates(manifest, case):
         name, kind = field["name"], field["kind"]
         v = case[name]
         if kind == "edges":
+            continue
+        if kind == "records":
+            # R6: rows are removed with their count above; here values move toward 0 per column.
+            from .v4_records import column_bounds
+            bounds = column_bounds(field, case)
+            def records():
+                yield [[min(hi, max(lo, 0)) for lo, hi in bounds] for _ in v]
+                for i, row in enumerate(v):
+                    for j, x in enumerate(row):
+                        for y in numeric_values(x, *bounds[j]):
+                            yield v[:i] + [row[:j] + [y] + row[j+1:]] + v[i+1:]
+            for x in records():
+                candidate = valid({**case, name: x})
+                if candidate is not None:
+                    yield candidate
             continue
         low, high = field["min"], field["max"]
         if kind == "int":

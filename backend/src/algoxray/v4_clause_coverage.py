@@ -113,6 +113,15 @@ _FLIP = {"\u2264": "\u2265", "<": ">", "\u2265": "\u2264", ">": "<", "=": "=", "
 _REL = {"\u2264": "le", "<": "lt", "\u2265": "ge", ">": "gt", "=": "eq"}
 
 
+# R6: "less than its index", "not exceeding its position": a bound by the element's own index.
+_OWN_INDEX = re.compile(r"\b(?:its|their|the element's|the item's)\s+(?:own\s+)?(?:index|indices|position|positions)\b", re.I)
+
+
+def _indexed_by(term, var):
+    """The term is an element indexed by `var` itself: p_i, p_{i}, pi for var i."""
+    return any(x.lower() != var and re.fullmatch(r"[a-z][a-z0-9]*?_?\{?" + var + r"\}?'*", x.lower()) for x in _idents(term))
+
+
 def _base(name):
     """Variable name without its index: a_i, a_{i}, ai, a1 -> a."""
     n = name.lower().replace("{", "").replace("}", "").rstrip("'")
@@ -261,6 +270,9 @@ class _Manifest:
     def __init__(self, s, manifest, evidence, checks, constraints, repeat_quote, statement=""):
         self.flat = s.replace("\n", " ")
         self.fields = {f["name"]: f for f in manifest["fields"]}
+        # R6: a record column is a list of values bounded like a list element.
+        from .v4_records import column_view
+        self.fields.update((c["name"], c) for c in column_view(manifest) if c["name"] not in self.fields)
         self.manifest = manifest
         self.relations = manifest.get("relations") or []
         covered = {(c.get("field"), c.get("attribute"), c.get("quote")) for c in checks
@@ -528,7 +540,13 @@ def _atoms(mf, at, text, graph):
                 by = None if v is None else _number_atom(mf, v, at + o, at + o + len(t), names, aggregate, across, _idents(text))
                 atoms.append({"kind": "aggregate" if aggregate else "bound", "text": label, "mapped_by": by})
             else:
-                if any(len(_idents(t)) == 1 and _idents(t)[0] in ("i", "j") and not mf.named(_idents(t)) for t in (t1, t2)):
+                index = next((_idents(t)[0] for t in (t1, t2) if len(_idents(t)) == 1 and _idents(t)[0] in ("i", "j") and not mf.named(_idents(t))), None)
+                if index and any(_indexed_by(t, index) for t in (t1, t2)):
+                    # R6: "p_i < i" bounds each element by its own index; no field
+                    # bound states that, so only a constraint quoting it maps it.
+                    atoms.append({"kind": "relation", "text": label, "mapped_by": mf.constraint_at(at + o1, at + o2 + len(t2))})
+                    continue
+                if index:
                     continue  # "i <= n" of an index range
                 atoms.append({"kind": "relation", "text": label, "mapped_by": _relation_atom(mf, t1, op, t2, at + o1, at + o2 + len(t2))})
     numeric = set()
@@ -546,7 +564,8 @@ def _atoms(mf, at, text, graph):
     for m in _CMP.finditer(text):
         if m.start() in numeric or _SIMPLE.match(text, m.start()):
             continue
-        by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal else _verbal(mf, *whole))
+        own = _OWN_INDEX.search(text, m.end()) is not None
+        by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal or own else _verbal(mf, *whole))
         atoms.append({"kind": "comparison", "text": m.group(0), "mapped_by": by})
     for word, rx in WORDS:
         m = rx.search(text)

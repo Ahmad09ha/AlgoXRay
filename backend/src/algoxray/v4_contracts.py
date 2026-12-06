@@ -49,7 +49,7 @@ def validate_word(f,base,word_limit=100):
             raise ValueError("Invalid word alphabet; use unique printable ASCII characters")
     else:raise ValueError("Word requires exactly one of alphabet or choices")
 
-def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_MAX_INPUT):
+def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_MAX_INPUT, offsets=False):
     if type(m) is dict and "schema_version" in m:
         from . import v4_spec_v2 as v2
         return v2.validate_manifest(m)
@@ -80,12 +80,16 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
         elif k=="word":
             validate_word(f,base,word_limit)
         elif k=="ints":
-            if set(f) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER: raise ValueError("Invalid list bounds")
+            # R6: version 2 admits "n-1 integers" as length_from n with length_offset -1.
+            shifted=offsets and "length_offset" in f and "length_from" in f
+            if set(f)-({"length_offset"} if shifted else set()) not in (base|{"length"},base|{"length_from"}) or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER: raise ValueError("Invalid list bounds")
             if "length" in f:
                 if type(f["length"]) is not int or not 0<=f["length"]<=list_limit: raise ValueError("Invalid list length")
             else:
+                off=f.get("length_offset",0)
+                if shifted and (type(off) is not int or off==0 or not -3<=off<=3):raise ValueError("Invalid list length offset; use a nonzero integer in -3..3")
                 p=prior.get(f["length_from"]) if type(f["length_from"]) is str else None
-                if not p or p["kind"]!="int" or not 0<=p["min"]<=p["max"]<=list_limit: raise ValueError("Invalid dependent length")
+                if not p or p["kind"]!="int" or not 0<=p["min"]+off<=p["max"]+off<=list_limit: raise ValueError("Invalid dependent length")
         elif k=="matrix":
             if not base<=set(f) or set(f)-base-{"rows","rows_from","cols","cols_from","alphabet"} or type(f["min"]) is not int or type(f["max"]) is not int or not -MAX_INTEGER<=f["min"]<=f["max"]<=MAX_INTEGER:raise ValueError("Invalid matrix bounds")
             axis_limit=32
@@ -116,7 +120,7 @@ def validate_manifest(m, *, list_limit=100, word_limit=100, input_limit=LEGACY_M
         width=max(len(str(f["min"])),len(str(f["max"])))+1
         if f["kind"]=="int":total+=width
         elif f["kind"]=="word":total+=f["max"]+1
-        elif f["kind"]=="ints":total+=width*(f["length"] if "length" in f else prior[f["length_from"]]["max"])
+        elif f["kind"]=="ints":total+=width*(f["length"] if "length" in f else prior[f["length_from"]]["max"]+f.get("length_offset",0))
         else:
             sizes=[f[a] if a in f else prior[f[a+"_from"]]["max"] for a in ("rows","cols")]
             total+=sizes[0]*(sizes[1]+1) if "alphabet" in f else width*sizes[0]*sizes[1]
@@ -138,7 +142,7 @@ def validate_case(m,case):
         elif f["kind"]=="matrix":
             ok=type(v) is list and len(v)==dimension(f,"rows",case) and all(type(row) is list and len(row)==dimension(f,"cols",case) and all(type(x) is int and lo<=x<=hi for x in row) for row in v)
         else:
-            size=f["length"] if "length" in f else case[f["length_from"]]
+            size=dimension(f,"length",case)
             ok=type(v) is list and len(v)==size and all(type(x) is int and lo<=x<=hi for x in v)
         if not ok: raise ValueError("Illegal "+f["name"])
     return case
@@ -263,6 +267,20 @@ def parse_stdin(manifest, stdin):
                 if not 0 <= count <= MAX_LIST_LENGTH:
                     raise ValueError("Invalid edge count for " + line[0])
                 case[line[0]] = [integers(read_row()) for _ in range(count)]
+                continue
+            if len(line) == 1 and fields[line[0]]["kind"] == "records":
+                # R6: count rows of the same k integer columns.
+                from .v4_records import row_count
+                count, width = row_count(fields[line[0]], case), len(fields[line[0]]["columns"])
+                if not 0 <= count <= MAX_LIST_LENGTH:
+                    raise ValueError("Invalid record count for " + line[0])
+                rows = []
+                for _ in range(count):
+                    row = read_row()
+                    if len(row) != width:
+                        raise ValueError("Wrong number of tokens for %s: each row has %d" % (line[0], width))
+                    rows.append(integers(row))
+                case[line[0]] = rows
                 continue
             tokens = read_row()
             for name in line:
