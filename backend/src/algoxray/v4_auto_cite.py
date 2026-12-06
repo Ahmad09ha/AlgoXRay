@@ -193,9 +193,11 @@ def _choice_blocks(statement):
 
 
 def _chains(text):
-    # R6: a sign set apart from its number ("( - 10^9 <= a") is still that number's sign;
-    # read without it, the lower bound became +10^9 and every published sample was illegal.
-    flat = re.sub(r"(^|[(\[,;≤<≥>=]\s*)-\s+(?=\d)", r"\1-", norm(text))
+    # R6: a sign set apart from its number ("( - 10^9 <= a", "; - 5 <= b") is still that
+    # number's sign; read without it, the lower bound became +10^9 and every published sample
+    # was illegal. Only after an opening bracket, a comma or semicolon, or a comparison: a dash
+    # that opens a line or a sentence is a bullet ("- 1 <= n <= 100"), not a sign.
+    flat = re.sub(r"([(\[,;≤<≥>=]\s*)-\s+(?=\d)", r"\1-", norm(text))
     masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), flat)
     return _chain(masked)
 

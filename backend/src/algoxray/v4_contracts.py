@@ -309,9 +309,9 @@ def parse_stdin(manifest, stdin):
                     if not tokens:
                         raise ValueError("Missing integer " + name)
                     case[name] = integers(tokens[:1])[0]
-                    if not field["min"] <= case[name] <= field["max"]:
-                        if field["min"] <= case[name] <= field.get("declared_max", field["max"]):
-                            raise ValueError(name + " is within the problem's bounds but above the worker capacity of " + str(field["max"]))
+                    # R6 "separate limits": an input is legal up to the declared maximum;
+                    # the generation cap (max) bounds only generated cases.
+                    if not field["min"] <= case[name] <= field.get("declared_max", field["max"]):
                         raise ValueError("Illegal " + name)
                     tokens = tokens[1:]
                 else:
@@ -327,7 +327,7 @@ def parse_stdin(manifest, stdin):
 
     if "repeat" in manifest:
         count = integers(read_row())
-        if len(count) != 1 or not manifest["repeat"]["min"] <= count[0] <= manifest["repeat"]["max"]:
+        if len(count) != 1 or not manifest["repeat"]["min"] <= count[0] <= manifest["repeat"].get("declared_max", manifest["repeat"]["max"]):
             raise ValueError("Invalid repeated case count")
         case = {"t": count[0], "cases": [body() for _ in range(count[0])]}
     else:

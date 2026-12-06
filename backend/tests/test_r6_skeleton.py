@@ -219,6 +219,40 @@ def test_a_sign_set_apart_keeps_its_number_negative():
     assert m["fields"][0]["min"] == -10**9
 
 
+def corrected(input_text, fields):
+    m = {**BASE, "fields": [dict(f) for f in fields], "lines": [[f["name"] for f in fields]]}
+    correct("Bounds\nInput\n" + input_text + "\nOutput\nPrint one integer.\n", m)
+    return {f["name"]: (f["min"], f["max"]) for f in m["fields"]}
+
+
+@pytest.mark.parametrize("text", [
+    "- 1 ≤ n ≤ 100",
+    "The first line contains n.\n- 1 ≤ n ≤ 100",
+    "Constraints: - 1 ≤ n ≤ 100",
+    "The first line contains n (1 ≤ n ≤ 100) - the number of boxes.",
+])
+def test_a_bullet_dash_is_not_a_sign(text):
+    assert corrected(text, [{"name": "n", "kind": "int", "min": 1, "max": 100}])["n"] == (1, 100)
+
+
+def test_signs_after_brackets_separators_and_comparisons_still_count():
+    got = corrected("Two integers a and b ( - 10^(9) ≤ a ≤ 10^(9); - 5 ≤ b ≤ 5).",
+                    [{"name": "a", "kind": "int", "min": -10**9, "max": 10**9}, {"name": "b", "kind": "int", "min": -5, "max": 5}])
+    assert got == {"a": (-10**9, 10**9), "b": (-5, 5)}
+    got = corrected("Integers n and k (2 ≤ n ≤ 100, 1 ≤ k ≤ n - 1).",
+                    [{"name": "n", "kind": "int", "min": 2, "max": 100}, {"name": "k", "kind": "int", "min": 1, "max": 99}])
+    assert got["n"] == (2, 100) and got["k"][0] == 1
+
+
+def test_a_bulleted_statement_still_validates():
+    statement = ("Bullets\nInput\nThe only line contains an integer n.\n- 1 ≤ n ≤ 100\nOutput\nPrint n.\n")
+    ir = {"rows": [[{"name": "n", "kind": "int", "min": 1, "max": 100}]], "output": {"policy": "tokens"}, "unresolved": [],
+          "evidence": [ev("n", "min", "1 ≤ n ≤ 100"), ev("n", "max", "1 ≤ n ≤ 100")]}
+    draft = compile_ir(statement, ir, {"samples": samples("5")})
+    assert draft["manifest"]["fields"][0]["min"] == 1
+    assert draft["compiler"]["status"] == "draft_validated", draft["compiler"]["blockers"]
+
+
 # ---------------------------------------------------------------- checker: declared structures (Task B)
 
 ROWS = "Each of the next n-1 lines contains two integers u_i and v_i (1 ≤ u_i, v_i ≤ n)."
@@ -299,6 +333,35 @@ def test_plain_pairs_still_become_records():
     assert draft["manifest"]["fields"][1]["kind"] == "records"
 
 
+GARDEN = ("Garden\n{}\nInput\nThe first line contains two integers n and k (1 ≤ n ≤ 50, 1 ≤ k ≤ 50).\n"
+          "Each of the next k lines contains two integers x_i and y_i (1 ≤ x_i, y_i ≤ 50).\nOutput\nPrint one integer.\n")
+
+
+def garden_ir():
+    ends = "1 ≤ x_i, y_i ≤ 50"
+    return {"rows": [[{"name": "n", "kind": "int", "min": 1, "max": 50}, {"name": "k", "kind": "int", "min": 1, "max": 50}],
+                     [{"name": "x", "kind": "int", "min": 1, "max": 50}, {"name": "y", "kind": "int", "min": 1, "max": 50}]],
+            "output": {"policy": "tokens"}, "unresolved": [],
+            "evidence": [ev("n", "min", "1 ≤ n ≤ 50"), ev("n", "max", "1 ≤ n ≤ 50"), ev("k", "min", "1 ≤ k ≤ 50"),
+                         ev("k", "max", "1 ≤ k ≤ 50"), ev("x", "min", ends), ev("x", "max", ends), ev("y", "min", ends), ev("y", "max", ends)]}
+
+
+@pytest.mark.parametrize("legend", [
+    "Alice walks along the garden path of an n by n grid.",
+    "Each of the n cards is connected to the internet.",
+])
+def test_a_story_sentence_about_another_scalar_does_not_refuse_records(legend):
+    statement = GARDEN.format(legend)
+    assert structure_sentences(statement, pe._row_names({}, [{"name": "x"}, {"name": "y"}], "k")) == []
+    draft = compile_ir(statement, garden_ir(), {"samples": samples("3 2\n1 2\n3 3", "5 1\n4 4")})
+    assert draft["manifest"]["fields"][2]["kind"] == "records", draft["manifest"]["lines"]
+
+
+def test_a_story_sentence_about_the_rows_still_blocks():
+    statement = GARDEN.format("Each of the k lines connects two flower beds x_i and y_i by a garden path.")
+    assert structure_sentences(statement, pe._row_names({}, [{"name": "x"}, {"name": "y"}], "k"))
+
+
 # ---------------------------------------------------------------- checker: verbal index bounds (Task B)
 
 def parents_ir():
@@ -334,3 +397,65 @@ def test_a_verbal_bound_by_another_field_still_maps():
     said = statement.replace("(1 ≤ p_i ≤ n).", "(1 ≤ p_i ≤ n); every p_i is less than n.")
     cov = clause_coverage(said, m, draft["provenance"]["evidence"], checks)
     assert not any("less than n" in c for c in cov["unmapped"]), cov["unmapped"]
+
+
+# ---------------------------------------------------------------- owner decision "separate limits" (Task C)
+
+from algoxray.v4_contracts import parse_stdin, serialize, validate_case  # noqa: E402
+from algoxray.v4_domain_runtime import declared_view  # noqa: E402
+from algoxray.v4_isolation import MAX_INPUT  # noqa: E402
+from algoxray.v4_test_plan import LEVELS, construct  # noqa: E402
+
+WHEEL = ("Wheel\nInput\nThe first line contains a single integer t (1 ≤ t ≤ 10^4) — the number of test cases.\n"
+         "Each of the next t lines contains two integers n and p (3 ≤ n ≤ 10^5, 1 ≤ p ≤ 10^9).\n"
+         "It is guaranteed that the sum of n over all test cases does not exceed 2 · 10^5.\nOutput\nPrint t lines.\n")
+
+
+def wheel_ir():
+    return {"rows": [[{"name": "t", "kind": "int", "min": 1, "max": 10000}],
+                     [{"name": "n", "kind": "int", "min": 3, "max": 100000}, {"name": "p", "kind": "int", "min": 1, "max": 10**9}]],
+            "output": {"policy": "tokens"}, "unresolved": [],
+            "evidence": [ev("t", "min", "1 ≤ t ≤ 10^4"), ev("t", "max", "1 ≤ t ≤ 10^4"), ev("n", "min", "3 ≤ n ≤ 10^5"),
+                         ev("n", "max", "3 ≤ n ≤ 10^5"), ev("p", "min", "1 ≤ p ≤ 10^9"), ev("p", "max", "1 ≤ p ≤ 10^9")]}
+
+
+WHEEL_SAMPLES = samples("7\n5 1\n5 2\n10 100\n11 100\n3 1000\n31 10\n100 7", "4\n3 1\n4 1\n5 1\n6 1")
+
+
+def test_published_cases_above_the_generation_cap_are_legal_inputs():
+    draft = compile_ir(WHEEL, wheel_ir(), {"samples": WHEEL_SAMPLES})
+    m = draft["manifest"]
+    r = m["repeat"]
+    assert r["declared_max"] == 10000 and r["max"] < 7 and r["total"] == {"of": "n", "max": 200000}
+    assert draft["compiler"]["status"] == "draft_validated", draft["compiler"]["blockers"]
+    assert parse_stdin(m, WHEEL_SAMPLES[0]["stdin"])["t"] == 7
+    # The declared limits, including the sum over test cases, still bound every input.
+    assert parse_stdin(m, "10000\n" + "3 1\n" * 10000)["t"] == 10000
+    with pytest.raises(ValueError, match="repeated case count"):
+        parse_stdin(m, "10001\n" + "3 1\n" * 10001)
+    with pytest.raises(ValueError, match="total"):
+        parse_stdin(m, "3\n100000 1\n100000 1\n3 1\n")
+    with pytest.raises(ValueError, match="Illegal n"):
+        parse_stdin(m, "1\n100001 1\n")
+    big = parse_stdin(m, "7\n" + "3 1\n" * 7)
+    assert parse_stdin(m, serialize(m, big)) == validate_case(m, big)
+    # Only the generator stays within the caps and the worker budget.
+    for level in LEVELS[1:]:
+        case = construct(m, 11, level)
+        assert case["t"] <= r["max"] and len(serialize(m, case).encode()) <= MAX_INPUT
+
+
+def test_declared_view_restores_only_recorded_declared_bounds():
+    plain = {**BASE, "fields": [{"name": "n", "kind": "int", "min": 1, "max": 9}], "lines": [["n"]]}
+    assert declared_view(plain) is plain
+    capped = {**BASE, "fields": [{"name": "n", "kind": "int", "min": 2, "max": 50, "declared_max": 1000},
+                                 {"name": "e", "kind": "edges", "min": 1, "max": 50, "vertices_from": "n", "tree": True},
+                                 {"name": "a", "kind": "ints", "min": 1, "max": 50, "length_from": "n", "max_from": "n"}],
+              "lines": [["n"], ["e"], ["a"]], "repeat": {"min": 1, "max": 2, "declared_max": 9, "total": {"of": "n", "max": 1000}}}
+    view = declared_view(capped)
+    by = {f["name"]: f for f in view["fields"]}
+    assert by["n"]["max"] == 1000 and "declared_max" not in by["n"] and by["e"]["max"] == 1000
+    assert view["repeat"] == {"min": 1, "max": 9, "total": {"of": "n", "max": 1000}}
+    # An element bound lowered to follow the cap has no record of its source value: it stays narrow.
+    assert by["a"]["max"] == 50
+    assert capped["fields"][0]["max"] == 50 and capped["repeat"]["max"] == 2  # the argument is untouched

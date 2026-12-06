@@ -216,13 +216,15 @@ def validate_manifest(m):
     return m
 
 def validate_body(m,c):
-    return DomainRuntime(m).validate_body(c)
+    # R6 "separate limits": a concrete input is legal up to the declared limits;
+    # generate/strategy/construct below keep the generation caps.
+    return DomainRuntime(m,declared=True).validate_body(c)
 
 def validate_case(m,c):
-    return DomainRuntime(m).validate(c)
+    return DomainRuntime(m,declared=True).validate(c)
 
 def serialize(m,c):
-    return DomainRuntime(m).serialize(c)
+    return DomainRuntime(m,declared=True).serialize(c)
 
 def generate(m,seed,count,*,random_only=False):
     runtime=DomainRuntime(m)

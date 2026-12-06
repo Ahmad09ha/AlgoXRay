@@ -46,13 +46,17 @@ def test_declared_bounds_are_kept_and_generation_fits_the_worker():
         assert len(stdin.encode()) <= MAX_INPUT and parse_stdin(m, stdin)
 
 
-def test_values_above_the_cap_are_reported_as_capacity_not_illegality():
+def test_values_above_the_cap_are_legal_inputs_up_to_the_declared_bound():
+    # R6 owner decision "separate limits" (supersedes the capacity error of 2026-11-29):
+    # inputs are judged by the declared bound; only generation stays below the cap.
     m = compile_ir(CYCLES, cycles_ir())["manifest"]
     cap = next(f for f in m["fields"] if f["name"] == "n")["max"]
-    with pytest.raises(ValueError, match="above the worker capacity"):
-        parse_stdin(m, "%d 0\n" % (cap + 1))
+    assert parse_stdin(m, "%d 0\n" % (cap + 1))["n"] == cap + 1
+    assert parse_stdin(m, "200000 1\n200000 1\n")["edges"] == [[200000, 1]]
     with pytest.raises(ValueError, match="Illegal n"):
         parse_stdin(m, "200001 0\n")
+    for level in LEVELS[1:]:
+        assert construct(m, 7, level)["n"] <= cap
 
 
 def test_lists_and_weighted_edges_are_capped_together():

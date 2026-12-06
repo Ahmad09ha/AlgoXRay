@@ -621,9 +621,11 @@ def _endpoint_pair(columns):
                for i,a in enumerate(columns) for b in columns[i+1:])
 
 def _row_names(manifest,columns,count):
-    """Names a structural sentence about these rows may mention: columns, their count and bounds, scalar integers."""
-    names=[c.get("name") for c in columns]+[count]+[c.get(k) for c in columns for k in ("min_from","max_from")]
-    names+=[f["name"] for f in manifest["fields"] if f.get("kind")=="int"]
+    """Names a structural sentence about these rows may mention: their columns and their row count.
+
+    Other scalars (a grid size n in "a garden path of an n by n grid") say nothing about
+    the rows; the items the Input counts are matched separately (structure_sentences)."""
+    names=[c.get("name") for c in columns]+[count]
     return [n for n in dict.fromkeys(names) if type(n) is str]
 
 def structure_blockers(statement,manifest):
