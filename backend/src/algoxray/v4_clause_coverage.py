@@ -261,6 +261,9 @@ class _Manifest:
     def __init__(self, s, manifest, evidence, checks, constraints, repeat_quote, statement=""):
         self.flat = s.replace("\n", " ")
         self.fields = {f["name"]: f for f in manifest["fields"]}
+        # R6: a record column is a list of values bounded like a list element.
+        from .v4_records import column_view
+        self.fields.update((c["name"], c) for c in column_view(manifest) if c["name"] not in self.fields)
         self.manifest = manifest
         self.relations = manifest.get("relations") or []
         covered = {(c.get("field"), c.get("attribute"), c.get("quote")) for c in checks

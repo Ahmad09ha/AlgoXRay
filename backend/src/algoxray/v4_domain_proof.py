@@ -97,4 +97,7 @@ def prove_constructible(fields,relations):
     for f in fields:
         if f["kind"]=="int":proof.scalar(f,incoming[f["name"]])
         elif f["kind"]=="ints":proof.integer_list(f)
+        # R6: every record column is a list of values bounded like an integer list.
+        elif f["kind"]=="records":
+            for column in f["columns"]:proof.integer_list(column)
     return proof
