@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const KIND = { def: "دالة", for: "حلقة for", while: "حلقة while", if: "شرط if", else: "else", try: "try", except: "except", with: "with" };
-  let story = null, lines = [], step = 0, host = null;
+  let story = null, lines = [], step = 0, host = null, cut = false;
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -68,8 +68,18 @@
       }
       pane.append(row);
     });
+    revealCurrent(pane);
+  }
+
+  // AX-R4-001: scrollIntoView() also scrolls the window, so every step from the raw
+  // trace below pulled the page up to this pane. Scroll the pane itself only, and only
+  // when it is rendered and has something to scroll; the window never moves.
+  function revealCurrent(pane) {
     const current = pane.querySelector(".current");
-    if (current && typeof current.scrollIntoView === "function") current.scrollIntoView({ block: "nearest" });
+    if (!current || !pane.getClientRects().length || pane.scrollHeight <= pane.clientHeight) return;
+    const box = pane.getBoundingClientRect(), row = current.getBoundingClientRect();
+    if (row.top < box.top) pane.scrollTop -= box.top - row.top;
+    else if (row.bottom > box.bottom) pane.scrollTop += row.bottom - box.bottom;
   }
 
   function renderWhere() {
@@ -338,16 +348,18 @@
     grid.append(code, side);
     host.append(head, intro, grid, el("div", "story-recursion"), el("div", "story-tables"));
     if (story.truncated) host.append(el("p", "story-muted", "التتبّع طويل: عرضنا أول " + story.steps.length + " خطوة."));
+    if (cut) host.append(el("p", "story-muted story-cut", "سجل التشغيل مقتطع: هذه الخطوات هي أول ما سُجّل من تشغيل حلّك، وما جرى بعدها غير معروض هنا."));
   }
 
   window.CodeStory = {
-    show(data, source) {
+    show(data, source, options = {}) {
       host = document.getElementById("code-story");
       if (!host) return;
       story = data && data.steps && data.steps.length ? data : null;
       host.hidden = !story;
       if (!story) { host.replaceChildren(); return; }
       lines = String(source || "").split("\n");
+      cut = options.traceStatus === "truncated";
       build();
       go(0);
     },

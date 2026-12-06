@@ -6,17 +6,17 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-  <link rel="stylesheet" href="/static/v4-catalog.css?rev=13">
+<link rel="stylesheet" href="/static/v4-catalog.css?rev=14">
   <script src="/static/v4-catalog-plot.js" defer></script>
-  <script src="/static/v4-graph-layout.js?rev=1" defer></script>
-  <script src="/static/v4-catalog-diagrams.js?rev=9" defer></script>
+<script src="/static/v4-graph-layout.js?rev=2" defer></script>
+<script src="/static/v4-catalog-diagrams.js?rev=10" defer></script>
   <link rel="stylesheet" href="/static/v4-code-story.css?rev=5">
   <script src="/static/v4-catalog-performance.js?rev=2" defer></script>
-  <script src="/static/v4-code-story.js?rev=3" defer></script>
+<script src="/static/v4-code-story.js?rev=4" defer></script>
   <link rel="stylesheet" href="/static/v4-student-ux.css?rev=4">
   <script src="/static/v4-student-ux.js?rev=5" defer></script>
   <script src="/static/v4-problem-picker.js?rev=2" defer></script>
-<script src="/static/v4-catalog.js?rev=22" defer></script>
+<script src="/static/v4-catalog.js?rev=23" defer></script>
 </head>
 <body class="catalog-page">
 <header class="catalog-header">
@@ -181,6 +181,10 @@
       </section>
       <section id="graph-walkthrough" class="catalog-figure" hidden></section>
       <div class="trace-meta"><p id="trace-summary"></p><p id="trace-time"></p></div>
+      <div class="trace-cut" id="trace-cut">
+        <p id="trace-cut-note" hidden></p>
+        <button type="button" id="trace-cut-last" hidden>اذهب لآخر حدث مسجّل</button>
+      </div>
       <details id="raw-trace" class="raw-trace">
         <summary>تفاصيل التتبّع الخام: حدث بحدث (للمراجعة)</summary>
       <section class="catalog-figure" id="execution-map" hidden>
@@ -231,6 +235,7 @@
         <div><h3>سطر الكود</h3><pre id="active-line"></pre></div>
         <div><h3>القيم المرصودة</h3><pre id="locals"></pre></div>
       </div>
+      <p id="locals-scope" hidden></p>
       <figure class="catalog-figure" id="variable-chart" hidden>
         <div class="catalog-figure-heading">
           <h3>كيف تغيّرت القيم؟</h3>
