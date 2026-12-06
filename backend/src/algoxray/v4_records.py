@@ -18,7 +18,9 @@ import re
 from .v4_domain_codec import MAX_INTEGER
 
 KEYS = {"name", "kind", "min", "max", "count_from", "count_offset", "columns"}
-COLUMN_KEYS = {"name", "kind", "min", "max", "min_from", "max_from"}
+# R6: source_max is the statement's bound of a column lowered to follow a capped size (max_from);
+# it is never used to admit an input, only to report such a value as above the worker capacity.
+COLUMN_KEYS = {"name", "kind", "min", "max", "min_from", "max_from", "source_max"}
 MAX_COLUMNS = 16
 MAX_ROWS = 150000
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,30}\Z")
@@ -65,6 +67,9 @@ def validate_records_field(f, prior, taken=()):
                 p = prior.get(c[key]) if type(c[key]) is str else None
                 if not p or p["kind"] != "int":
                     raise ValueError("Column bounds require an earlier integer field")
+        if "source_max" in c and (not _int(c["source_max"]) or not c["max"] < c["source_max"] <= MAX_INTEGER
+                                  or "declared_max" not in prior.get(c.get("max_from"), {})):
+            raise ValueError("A column source_max needs a larger value and max_from a capped integer")
         seen.add(c["name"])
     if (f["min"], f["max"]) != envelope(cols):
         raise ValueError("Records min/max must be the smallest column min and the largest column max")

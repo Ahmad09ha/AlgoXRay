@@ -21,7 +21,7 @@ def legacy_body(m):
     # keeps every other field exactly as before. R6: record blocks likewise (v4_records).
     graph={f["name"] for f in m["fields"] if f.get("kind") in ("edges","records")}
     body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS + ("source_max",) and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
     if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
     return body
 
@@ -54,6 +54,55 @@ def dimension(f,axis,c):
     # R6: "n-1 integers" is length_from n with length_offset -1.
     return f[axis] if axis in f else c[f[axis+"_from"]]+f.get(axis+"_offset",0)
 
+def declared_view(manifest):
+    """R6, owner decision "separate limits": the manifest an INPUT is judged by.
+
+    A generation cap (max below declared_max, on a size field or the repeat
+    count) bounds only what the generator makes; samples, student and
+    reference inputs and prepared tests are legal up to the statement's
+    declared maximum. Only what declared_max records is restored, plus the
+    edge endpoint range, which is derived from the vertex count alone. A bound
+    lowered to follow a cap without a record of its source value (an element
+    bound by a capped n, a dependent word length) stays at the cap: the input
+    domain may stay narrower than the statement there, never wider. A repeat
+    total (sum over test cases) is kept and still checked. Without caps the
+    manifest itself is returned.
+    """
+    fields=manifest.get("fields") if type(manifest) is dict else None
+    repeat=manifest.get("repeat") if type(manifest) is dict else None
+    if type(fields) is not list or not (any(type(f) is dict and "declared_max" in f for f in fields)
+                                        or (type(repeat) is dict and "declared_max" in repeat)):
+        return manifest
+    m=deepcopy(manifest)
+    for f in m["fields"]:
+        if "declared_max" in f:f["max"]=f.pop("declared_max")
+    if type(m.get("repeat")) is dict and "declared_max" in m["repeat"]:m["repeat"]["max"]=m["repeat"].pop("declared_max")
+    by_name={f["name"]:f for f in m["fields"]}
+    for f in m["fields"]:
+        parent=by_name.get(f.get("vertices_from")) if f.get("kind")=="edges" else None
+        if parent and parent.get("kind")=="int":f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
+    return m
+
+def source_view(manifest):
+    """declared_view plus every bound lowered to follow a cap at its recorded source value (source_max).
+
+    Only for telling a capacity limit from an illegal value: an input legal here but
+    not under declared_view is legal for the statement and above the worker capacity.
+    It never admits an input. Without lowered bounds the declared view is returned.
+    """
+    m=declared_view(manifest)
+    def lowered(f):
+        return "source_max" in f or any(type(c) is dict and "source_max" in c for c in (f.get("columns") or []) if f.get("kind")=="records")
+    if type(m) is not dict or not any(type(f) is dict and lowered(f) for f in m.get("fields") or []):return m
+    m=deepcopy(m)
+    for f in m["fields"]:
+        if "source_max" in f:f["max"]=f.pop("source_max")
+        if f.get("kind")=="records":
+            for c in f["columns"]:
+                if "source_max" in c:c["max"]=c.pop("source_max")
+            f["min"],f["max"]=min(c["min"] for c in f["columns"]),max(c["max"] for c in f["columns"])
+    return m
+
 @dataclass(frozen=True)
 class Extent:
     """Resolved field interval and shape at a particular prefix of input."""
@@ -70,12 +119,16 @@ class DomainRuntime:
 
     This is not a replacement for static schema/constructibility/capacity
     admission. Validation of all concrete values remains mandatory.
+    With declared=True concrete inputs are judged by declared_view (the
+    statement's limits); construction always uses the generation caps.
     """
-    def __init__(self,manifest):
-        self._manifest=deepcopy(manifest)
+    def __init__(self,manifest,*,declared=False):
+        view=declared_view(manifest) if declared else manifest
+        self._manifest=deepcopy(view)
         self._base=legacy_body(self._manifest)
         from .v4_domain_adapter import project_simple_v2
-        self._composed=project_simple_v2(self._manifest)
+        # A capped manifest never took the composed path; its declared view keeps the same validator.
+        self._composed=project_simple_v2(self._manifest) if view is manifest else None
         self.fields=tuple(self._manifest["fields"])
         self.repeat=self._manifest.get("repeat")
         self.flow=flow_fields(self._manifest)

@@ -40,7 +40,8 @@ _LIST_WORDS = re.compile(r"\b(?:sequence|array|list|numbers|values|elements)\b",
 _ENUMERATION = re.compile(r"\b([A-Za-z][A-Za-z0-9]*?)_?\{?1\}?\s*,\s*\1_?\{?2\}?\s*,\s*(?:\\?l?dots|\\cdots|…|\.\.\.)\s*,?\s*\1_?\{?([A-Za-z])\}?(?![\w}])")
 # R5: "followed by n lines of length n", "each of the next n lines contains a string of m
 # characters", "the next n lines contain m integers each": a grid of N rows of M cells.
-_GRID_LINES = re.compile(r"\b([A-Za-z]\w{0,3})\s+lines?\b[^.;]{0,60}?\b(?:of\s+length\s+|of\s+|contains?\s+(?:exactly\s+)?)"
+# R6: also "n lines follow, each containing m characters" / "each consisting of m characters".
+_GRID_LINES = re.compile(r"\b([A-Za-z]\w{0,3})\s+lines?\b[^.;]{0,60}?\b(?:of\s+length\s+|of\s+|(?:contains?|containing|consists?\s+of|consisting\s+of)\s+(?:exactly\s+)?)"
                          r"(?:a\s+string\s+of\s+)?([A-Za-z]\w{0,3})(?:\s+(?:characters|symbols|letters|digits|integers|numbers|cells)\b|(?=\s*[,.;(]))", re.I)
 
 
@@ -192,7 +193,15 @@ def _choice_blocks(statement):
 
 
 def _chains(text):
-    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), norm(text))
+    # R6: a sign set apart from its number ("( - 10^9 <= a", "; - 5 <= b") is still that
+    # number's sign; read without it, the lower bound became +10^9 and every published sample
+    # was illegal. Only after an opening bracket, a comma or semicolon, or a comparison: a dash
+    # that opens a line or a sentence is a bullet ("- 1 <= n <= 100"), not a sign.
+    # A dash that opens a source line is a bullet even after a line ending in ";" or ",",
+    # which the normal form joins: it is blanked before the lines are joined.
+    text = re.sub(r"(?m)^([ \t]*)[-−–](?=[ \t]+\d)", r"\1 ", text)
+    flat = re.sub(r"([(\[,;≤<≥>=]\s*)-\s+(?=\d)", r"\1-", norm(text))
+    masked = _VAR_GROUP.sub(lambda m: m.group(1) + m.group(2).replace(",", GROUP_SEP), flat)
     return _chain(masked)
 
 

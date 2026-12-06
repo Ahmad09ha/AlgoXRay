@@ -12,6 +12,38 @@ def digest(value):
 
 MAX_LIST_LENGTH = 150000
 
+class CapacityError(ValueError):
+    """R6: a legal input of the statement that the worker cannot hold (a value above a bound
+    lowered to follow a generation cap, or a size above the worker's list limit). It is not
+    an illegal input and not a format mismatch; the input is still refused."""
+
+CAPACITY_WORDING = " is within the problem's bounds but above the worker capacity of "
+
+def _capacity_or_illegal(exc, manifest, case):
+    """CapacityError when the case is legal with every cap-lowered bound at its source value."""
+    from .v4_domain_runtime import DomainRuntime, source_view, declared_view
+    fields = manifest.get("fields") if type(manifest) is dict else None
+    if type(fields) is not list or not any(type(f) is dict and ("source_max" in f or any(
+            type(c) is dict and "source_max" in c for c in (f.get("columns") or []) if f.get("kind") == "records")) for f in fields):
+        return exc
+    view = source_view(manifest)
+    try:
+        DomainRuntime(view).validate(case)
+    except (ValueError, TypeError, KeyError):
+        return exc
+    declared = declared_view(manifest)
+    over = []
+    for f in declared["fields"]:
+        bodies = case["cases"] if "repeat" in declared else [case]
+        if "source_max" in f:
+            values = [len(b[f["name"]]) if f["kind"] == "word" else max(b[f["name"]], default=f["min"]) for b in bodies]
+            if any(v > f["max"] for v in values):
+                over.append(f["name"] + CAPACITY_WORDING + str(f["max"]))
+        for j, c in enumerate(f["columns"] if f["kind"] == "records" else []):
+            if "source_max" in c and any(row[j] > c["max"] for b in bodies for row in b[f["name"]]):
+                over.append("%s.%s%s%d" % (f["name"], c["name"], CAPACITY_WORDING, c["max"]))
+    return CapacityError("; ".join(over) or ("Input" + CAPACITY_WORDING + "this package"))
+
 def word_value(field,rng,size=None,index=None):
     """Finite textual domains are indivisible tokens, not character alphabets."""
     if "choices" in field:
@@ -264,6 +296,8 @@ def parse_stdin(manifest, stdin):
             if len(line) == 1 and fields[line[0]]["kind"] == "edges":
                 from .v4_domain_graph import edge_count
                 count = edge_count(fields[line[0]], case)
+                if count > MAX_LIST_LENGTH:
+                    raise CapacityError("%s has %d edges, which%s%d" % (line[0], count, CAPACITY_WORDING, MAX_LIST_LENGTH))
                 if not 0 <= count <= MAX_LIST_LENGTH:
                     raise ValueError("Invalid edge count for " + line[0])
                 case[line[0]] = [integers(read_row()) for _ in range(count)]
@@ -272,6 +306,8 @@ def parse_stdin(manifest, stdin):
                 # R6: count rows of the same k integer columns.
                 from .v4_records import row_count
                 count, width = row_count(fields[line[0]], case), len(fields[line[0]]["columns"])
+                if count > MAX_LIST_LENGTH:
+                    raise CapacityError("%s has %d rows, which%s%d" % (line[0], count, CAPACITY_WORDING, MAX_LIST_LENGTH))
                 if not 0 <= count <= MAX_LIST_LENGTH:
                     raise ValueError("Invalid record count for " + line[0])
                 rows = []
@@ -301,6 +337,9 @@ def parse_stdin(manifest, stdin):
                     tokens = []
                 elif kind == "ints":
                     length = dimension(field, "length", case)
+                    # A size within its declared bound but above the worker's list limit is capacity.
+                    if length > MAX_LIST_LENGTH:
+                        raise CapacityError("%s has %d elements, which%s%d" % (name, length, CAPACITY_WORDING, MAX_LIST_LENGTH))
                     if not 0 <= length <= MAX_LIST_LENGTH or len(tokens) < length:
                         raise ValueError("Wrong number of tokens for " + name)
                     case[name] = integers(tokens[:length])
@@ -309,9 +348,9 @@ def parse_stdin(manifest, stdin):
                     if not tokens:
                         raise ValueError("Missing integer " + name)
                     case[name] = integers(tokens[:1])[0]
-                    if not field["min"] <= case[name] <= field["max"]:
-                        if field["min"] <= case[name] <= field.get("declared_max", field["max"]):
-                            raise ValueError(name + " is within the problem's bounds but above the worker capacity of " + str(field["max"]))
+                    # R6 "separate limits": an input is legal up to the declared maximum;
+                    # the generation cap (max) bounds only generated cases.
+                    if not field["min"] <= case[name] <= field.get("declared_max", field["max"]):
                         raise ValueError("Illegal " + name)
                     tokens = tokens[1:]
                 else:
@@ -327,13 +366,18 @@ def parse_stdin(manifest, stdin):
 
     if "repeat" in manifest:
         count = integers(read_row())
-        if len(count) != 1 or not manifest["repeat"]["min"] <= count[0] <= manifest["repeat"]["max"]:
+        if len(count) != 1 or not manifest["repeat"]["min"] <= count[0] <= manifest["repeat"].get("declared_max", manifest["repeat"]["max"]):
             raise ValueError("Invalid repeated case count")
         case = {"t": count[0], "cases": [body() for _ in range(count[0])]}
     else:
         case = body()
     reader.finish()
-    return validate_case(manifest, case)
+    try:
+        return validate_case(manifest, case)
+    except CapacityError:
+        raise
+    except ValueError as exc:
+        raise _capacity_or_illegal(exc, manifest, case) from None
 
 def validate_package(p, *, allow_pending_review=False):
     if type(p) is not dict or not {"manifest","reference","controls"}<=set(p)<={"manifest","reference","controls","reference_alt","provenance","intake","checker","catalog","test_plan","logic_contract"}: raise ValueError("Expected manifest,reference,controls")
@@ -379,9 +423,11 @@ def validate_package(p, *, allow_pending_review=False):
     if "intake" in p:
         from .v4_intake import validate_intake
         validate_intake(p["intake"],m["statement"])
-        from .v4_draft_review import sample_issues
+        from .v4_draft_review import sample_issues, capacity_issue
         issues=sample_issues(m,p["intake"])
         if issues and not allow_pending_review:
+            if all(capacity_issue(x) for x in issues):
+                raise ValueError("Published examples are legal but above the worker capacity; approval needs a review of: "+"; ".join(issues))
             raise ValueError("Draft does not match supplied input examples: "+"; ".join(issues))
     if "provenance" in p:
         from .v4_draft_review import validate_provenance

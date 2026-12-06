@@ -16,6 +16,7 @@ from .v4_intake import prepare_problem, validate_intake, validate_samples
 from .v4_provider import bounded_propose, ProviderError, validated_result
 from .v4_test_plan import construct, LEVELS
 from .v4_clause_coverage import clause_coverage, formula_gap, note_blocks, public, repair_hint, stating_sentences
+from .v4_sample_skeleton import sample_skeleton, skeleton_hint, frame as skeleton_frame, holds as skeleton_holds, seen_values
 
 REVISION="v3-compiler-preview-9"
 MAX_ATTEMPTS=4
@@ -269,13 +270,18 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     if len(pending)>16:raise CompileError("unresolved_overflow","Too many unresolved constraints; review the source")
     try:review=review_draft(statement,manifest,evidence,pending)
     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
+    from .v4_draft_review import capacity_issue
     issues=sample_issues(manifest,intake)
+    # R6: a published sample above the worker capacity is a legal input, not a format error;
+    # it blocks for review instead of being fed back as a mismatch to "fix" a correct bound.
+    held=[x for x in issues if capacity_issue(x)];issues=[x for x in issues if not capacity_issue(x)]
     if issues:
         layout=infer_layout(manifest,intake)
         if layout is not None:
             manifest={**manifest,"lines":layout}
             canonical_notes.append("Line layout regrouped so that every published sample parses: "+json.dumps(layout))
             issues=sample_issues(manifest,intake)
+            held=[x for x in issues if capacity_issue(x)];issues=[x for x in issues if not capacity_issue(x)]
             if not issues:
                 # The regrouped lines change which sentence is about which field.
                 cited,cite_notes=cite_from_source(statement,manifest,evidence)
@@ -311,6 +317,8 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
     gaps=[x[:400] for x in length_gaps(statement,manifest)]
     if gaps:
         unmapped+=gaps;coverage={**coverage,"unmapped":coverage["unmapped"]+["described length"]}
+    if held:
+        unmapped+=[("Not checked: %s (keep the source bounds; the owner checks this sample)"%x)[:400] for x in held]
     model_notes=[x for x in ir["unresolved"] if x!=FALLBACK_NOTE and not note_blocks(x,coverage)]
     if model_notes:
         canonical_notes.append("%d model note(s) recorded for the operator: every constraint-bearing clause is mapped"%len(model_notes))
@@ -495,7 +503,7 @@ def _as_records(m,ev,line,count,offset,statement):
     if any(re.search(r'"(?:ref|len|sum|min_of|max_of|distinct|of)": "%s"'%re.escape(n),json.dumps(p)) for p in m.get("constraints",[]) for n in gone):
         raise ValueError("A constraint about the line cannot be stated by a record block")
     taken=set(by_name)|{x["name"] for x in columns}
-    if _endpoint_pair(columns) and structure_sentences(statement):
+    if _endpoint_pair(columns) and structure_sentences(statement,_row_names(m,columns,count)):
         raise ValueError("The rows may be edges of a structure the statement declares; left to the edge-list path")
     name=next(x for x in ("rows","records",line[0]+"_rows",line[0]+"_records") if x not in taken)
     rec={"name":name,"kind":"records","min":min(x["min"] for x in columns),"max":max(x["max"] for x in columns),"count_from":count,"columns":columns}
@@ -556,27 +564,84 @@ def _record_edits(manifest,statement,claimed=()):
                 " ".join(line),c,"%+d"%off if off else "")))
     return edits
 
-# R6: wording that declares a graph-like structure over the input rows.
-_STRUCTURE=re.compile(r"\b(?:trees?|forests?|graphs?|edges?|cycles?|paths?|connected|connecting|connects|roads?|vertex|vertices|nodes?)\b",re.I)
+# R6: wording that declares a graph-like structure over the input rows. Graph terms
+# declare it on their own; story-prone words (a path, roads, reaching, a boss) only in a
+# sentence about the input's items; links (bridges, flights, cables) only together with
+# a connectivity or an n-1 count claim in that sentence.
+_STRUCTURE=re.compile(r"\b(?:trees?|forests?|graphs?|edges?|cycles?|vertex|vertices|nodes?)\b",re.I)
+_STRUCTURE_STORY=re.compile(r"\b(?:paths?|connected|connecting|connects|roads?|reach(?:es|ed|ing|able)?|boss(?:es)?|subordinates?|ancestors?|"
+                            r"parents?|managers?)\b|\bfrom any\b.{0,80}?\bto any\b|\bget from\b.{0,80}?\bto\b",re.I)
+_STRUCTURE_LINKS=re.compile(r"\b(?:bridges?|flights?|cables?|links?)\b",re.I)
+_CONNECTIVITY=re.compile(r"\b(?:connected|connects?|connecting|reach(?:es|ed|ing|able)?)\b|\bfrom any\b.{0,80}?\bto any\b|\bget from\b.{0,80}?\bto\b"
+                         r"|(?<![A-Za-z0-9_])[a-z]\s*[-−–]\s*1(?![0-9])",re.I)
+_PLURAL_NOUN=re.compile(r"\b(?:number of|(?<![A-Za-z0-9_])[a-z](?:\s*[-+−]\s*\d)?)\s+([a-z]{3,}s)\b",re.I)
+_NOT_ITEMS={"integers","numbers","lines","characters","digits","letters","strings","words","tests","cases","queries","times",
+            "elements","values","symbols","bits","seconds","operations","spaces"}
 
-def structure_sentences(statement):
-    """Sentences before the Output heading (legend included) that declare a graph-like structure."""
-    head=re.search(r"(?m)^[ \t]*Output[ \t]*:?[ \t]*$",statement or "")
-    text=statement[:head.start()] if head else (statement or "")
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n",text) if s.strip() and _STRUCTURE.search(s)]
+def _stem(word):
+    w=word.lower()
+    return w[:-3]+"y" if w.endswith("ies") else w[:-2] if w.endswith(("ses","xes","ches","shes")) else w[:-1] if w.endswith("s") else w
+
+def _input_items(statement):
+    """Stems of the plural nouns the input counts ("the number of cities", "n employees")."""
+    from .v4_draft_review import notation
+    section=re.search(r"(?ms)^Input[ \t]*\n(.*?)\nOutput[ \t]*(?:\n|$)",statement or "")
+    text=notation(section.group(1)) if section else ""
+    return {_stem(m.group(1)) for m in _PLURAL_NOUN.finditer(text) if m.group(1).lower() not in _NOT_ITEMS}
+
+def _structure_regions(statement):
+    """The legend and Input (everything before the Output heading) and the Note section."""
+    statement=statement or ""
+    head=re.search(r"(?m)^[ \t]*Output[ \t]*:?[ \t]*$",statement)
+    note=re.search(r"(?m)^[ \t]*Notes?[ \t]*:?[ \t]*$",statement)
+    regions=[statement[:head.start()] if head else statement]
+    if head and note and note.start()>head.start():regions.append(statement[note.end():])
+    return regions
+
+def structure_sentences(statement,names=()):
+    """Sentences of the legend, the Input and the Note that declare a graph-like structure.
+
+    `names` are the input names the rows concern (endpoint columns, counts): a
+    story-prone word counts only in a sentence that mentions one of them or an
+    item the input counts; without names only graph terms and counted items do.
+    """
+    from .v4_draft_review import notation
+    items=None;out=[]
+    named=[n for n in names if type(n) is str and n and n.lower() not in ("a","i")]
+    mention=re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?:_\{?[a-z0-9]{1,3}\}?|[0-9]{1,2}|[ij])?(?![A-Za-z0-9_])"%"|".join(map(re.escape,named)),re.I) if named else None
+    for text in _structure_regions(statement):
+        for s in re.split(r"(?<=[.!?])\s+|\n",text):
+            s=s.strip()
+            if not s:continue
+            if _STRUCTURE.search(s):out.append(s);continue
+            story=_STRUCTURE_STORY.search(s);links=_STRUCTURE_LINKS.search(s) and _CONNECTIVITY.search(notation(s))
+            if not (story or links):continue
+            if items is None:items=_input_items(statement)
+            flat=notation(s)
+            if (mention and mention.search(flat)) or any(_stem(w) in items for w in re.findall(r"[A-Za-z]{3,}",flat)):
+                out.append(s)
+    return out
 
 def _endpoint_pair(columns):
     """Two columns over the same 0- or 1-based range (u_i, v_i <= n): rows that may be edges."""
     return any(a["min"]==b["min"] and a["min"] in (0,1) and a["max"]==b["max"] and a.get("max_from")==b.get("max_from")
                for i,a in enumerate(columns) for b in columns[i+1:])
 
+def _row_names(manifest,columns,count):
+    """Names a structural sentence about these rows may mention: their columns and their row count.
+
+    Other scalars (a grid size n in "a garden path of an n by n grid") say nothing about
+    the rows; the items the Input counts are matched separately (structure_sentences)."""
+    names=[c.get("name") for c in columns]+[count]
+    return [n for n in dict.fromkeys(names) if type(n) is str]
+
 def structure_blockers(statement,manifest):
     """A record block whose rows look like edges of a structure the statement declares
     states none of that structure (a tree, connectivity, no loops): it blocks."""
-    said=None;out=[]
+    out=[]
     for f in manifest["fields"]:
         if f.get("kind")=="records" and _endpoint_pair(f["columns"]):
-            said=structure_sentences(statement) if said is None else said
+            said=structure_sentences(statement,_row_names(manifest,f["columns"],f.get("count_from")))
             if said:out.append(("Not represented: «%s» (the rows of %s may be edges of the structure this sentence declares: describe them as an edges field)"%(said[0][:200],f["name"]))[:400])
     return out
 
@@ -824,6 +889,10 @@ def uncapped(manifest):
     m=deepcopy(manifest)
     for f in m["fields"]:
         if "declared_max" in f:f["max"]=f.pop("declared_max")
+        # R6: so does a bound that had been lowered to follow a cap (source_max).
+        if "source_max" in f:f["max"]=f.pop("source_max")
+        for c in (f.get("columns") or []) if f.get("kind")=="records" else ():
+            if "source_max" in c:c["max"]=c.pop("source_max")
     r=m.get("repeat")
     if type(r) is dict and "declared_max" in r:r["max"]=r.pop("declared_max")
     by_name={f["name"]:f for f in m["fields"]}
@@ -854,13 +923,23 @@ def structural_repair(manifest,intake,evidence,statement=""):
 
     Published samples are legal inputs, so they may falsify a declared repeat,
     length or element reference. Field bounds are never changed; ties fail.
+    R6: the sample skeleton adds size edits (a literal grid or list size the
+    samples contradict, replaced by the one earlier integer that equals it in
+    every sample), orders candidates so that those it confirms come first,
+    and breaks a tie only when exactly one reading is confirmed and every
+    other is contradicted by it. Identical results of different edits are one.
     Returns (manifest, evidence, note) or None.
     """
-    edits=_structural_edits(manifest,intake,evidence,statement)[:8]
+    skeleton=sample_skeleton((intake or {}).get("samples"))
+    edits=_structural_edits(manifest,intake,evidence,statement)+_skeleton_edits(manifest,skeleton,statement)
+    # Within a pair, edits apply in the order they were proposed (a repeat before a size of one test).
+    proposed={id(e):k for k,e in enumerate(edits)}
+    edits=_by_agreement(manifest,evidence,edits,skeleton)[:8]
     from itertools import combinations
     for size in (1,2):
-        accepted=[]
+        accepted=[];seen=set()
         for combo in combinations(edits,size):
+            combo=tuple(sorted(combo,key=lambda e:proposed[id(e)]))
             m,ev=deepcopy(manifest),list(evidence)
             try:
                 for apply,_ in combo:m,ev=apply(m,ev)
@@ -878,10 +957,144 @@ def structural_repair(manifest,intake,evidence,statement=""):
                     if capped is None:continue
                     trial,cap_note=capped;combo=combo+((None,cap_note),)
                 if not sample_issues(trial,intake):
-                    accepted.append((trial,ev,"; ".join(note for _,note in combo)));break
+                    key=digest(trial)
+                    if key not in seen:
+                        seen.add(key);accepted.append((trial,ev,"; ".join(note for _,note in combo)))
+                    break
         if len(accepted)==1:return accepted[0]
-        if accepted:return None
+        if accepted:
+            verdicts=[_agrees(skeleton,a[0]) for a in accepted]
+            if verdicts.count(True)==1 and verdicts.count(False)==len(accepted)-1:
+                trial,ev,note=accepted[verdicts.index(True)]
+                return trial,ev,note+"; the only reading whose counts the sample skeleton confirms"
+            return None
     return None
+
+def _scalar_positions(manifest):
+    """(line, token) of the one-token fields that open one input body (of one test under a repeat).
+
+    Positions are known up to the first field that is not one int or one
+    nonempty word; tokens after it on its line and later lines are not placed.
+    """
+    by_name={f["name"]:f for f in manifest["fields"]};pos={}
+    for i,line in enumerate(manifest["lines"]):
+        for j,n in enumerate(line):
+            f=by_name.get(n)
+            if not f or not (f["kind"]=="int" or (f["kind"]=="word" and type(f.get("min")) is int and f["min"]>=1)):return pos
+            pos[n]=(i,j)
+    return pos
+
+def _own_line(manifest,name,pos):
+    """Index of the line that holds only `name`, if every earlier line is placed by _scalar_positions."""
+    s=next((i for i,line in enumerate(manifest["lines"]) if line==[name]),None)
+    if s is None or any(n not in pos for line in manifest["lines"][:s] for n in line):return None
+    return s
+
+def _rows_counted(view,at,s,last,offset=0):
+    """The skeleton has the count at `at` as the number of lines of the block that starts at line s."""
+    return ((last and at[0]+1==s and skeleton_holds(view,at,"lines_after",offset=offset))
+            or (not offset and skeleton_holds(view,at,"block",line=s)))
+
+def _cols_counted(view,at,s,compact):
+    each,first=("length_each","length") if compact else ("tokens_each","tokens")
+    return skeleton_holds(view,at,each) or skeleton_holds(view,at,first,line=s)
+
+# R6: an Input sentence that names a count as a size of this kind ("n lines", "m characters", "length m").
+_SIZE_NOUNS={"rows":r"(?:lines?|rows?|strings?)",
+             "cols":r"(?:characters?|symbols?|letters?|digits?|columns?|cells?|integers?|numbers?|elements?|values?)",
+             "length":r"(?:integers?|numbers?|values?|elements?)"}
+
+def _size_sentence(statement,name,attr):
+    """The first Input sentence that names `name` as a size of kind `attr`, or None."""
+    from .v4_draft_review import notation,quote_in_source
+    named=r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])"%re.escape(name)
+    pattern=named+r"\s+(?:[\w-]+\s+){0,2}?"+_SIZE_NOUNS[attr]+r"\b"
+    if attr=="cols":pattern="(?:%s|\\blength\\s+(?:of\\s+)?(?:exactly\\s+)?%s)"%(pattern,named)
+    for s in _input_sentences(statement or "",named):
+        if re.search(pattern,notation(s),re.I) and quote_in_source(s[:600],statement):return s[:600]
+    return None
+
+def _skeleton_sizes(m,skeleton,name,attrs,statement):
+    """attr -> (earlier integer, source sentence): the one earlier integer that the skeleton gives as
+    that size of `name` where the literal disagrees, and that an Input sentence names as such a size."""
+    view=skeleton_frame(skeleton,"repeat" in m)
+    if not view:return {}
+    by_name={f["name"]:f for f in m["fields"]};pos=_scalar_positions(m);s=_own_line(m,name,pos)
+    if s is None or name not in by_name:return {}
+    f=by_name[name];last=s==len(m["lines"])-1;out={}
+    ints=[x for x in pos if by_name[x]["kind"]=="int" and pos[x][0]<s]
+    for a in attrs:
+        if a=="rows":found=[x for x in ints if _rows_counted(view,pos[x],s,last)]
+        elif a=="cols":found=[x for x in ints if _cols_counted(view,pos[x],s,bool(f.get("alphabet")))]
+        else:found=[x for x in ints if skeleton_holds(view,pos[x],"tokens",line=s)]
+        # Ambiguity (several earlier integers fit) or a literal every sample agrees with: no edit.
+        if len(found)!=1 or seen_values(view,pos[found[0]])==[f[a],f[a]]:continue
+        # The samples only choose among sizes the source states; an unstated size is never made.
+        said=_size_sentence(statement,found[0],a)
+        if said:out[a]=(found[0],said)
+    return out
+
+def _skeleton_edits(manifest,skeleton,statement=""):
+    """R6: a literal grid or list size that the samples contradict, as the earlier integer that the
+    sample skeleton gives as that size in every sample. Only a unique candidate that an Input
+    sentence names as such a size is proposed; that sentence is its citation, bounds are unchanged.
+    Each edit is computed for the draft as it is and, when its first value may become a repeat
+    count, for one test body; it applies only to the manifest it was computed for."""
+    if not skeleton:return []
+    fields=manifest["fields"];edits=[]
+    variants=[manifest]
+    if "repeat" not in manifest and skeleton.get("body") and len(fields)>1 and manifest["lines"][0]==[fields[0]["name"]] and fields[0]["kind"]=="int":
+        variants.append({**manifest,"fields":fields[1:],"lines":manifest["lines"][1:],"repeat":{"min":fields[0]["min"],"max":fields[0]["max"]}})
+    for f in fields:
+        attrs=tuple(a for a in (("rows","cols") if f["kind"]=="matrix" else ("length",) if f["kind"]=="ints" else ()) if type(f.get(a)) is int)
+        if not attrs:continue
+        for variant in variants:
+            changes=_skeleton_sizes(variant,skeleton,f["name"],attrs,statement)
+            if not changes:continue
+            def counted(m,ev,name=f["name"],changes=changes,repeated="repeat" in variant):
+                if ("repeat" in m)!=repeated or _skeleton_sizes(m,skeleton,name,tuple(changes),statement)!=changes:
+                    raise ValueError("The sample skeleton was read for another layout")
+                out=[{**{k:v for k,v in x.items() if k not in changes},**{a+"_from":g for a,(g,_) in changes.items()}} if x["name"]==name else x for x in m["fields"]]
+                kept=[e for e in ev if not (e.get("field")==name and e.get("attribute") in changes)]
+                return {**m,"fields":out},kept+[{"field":name,"attribute":a+"_from","quote":q} for a,(_,q) in changes.items()]
+            edits.append((counted,"%s %s: the earlier integer the sample skeleton gives as that size in every published sample%s"%(
+                f["name"],", ".join("%s_from %s"%(a,g) for a,(g,_) in changes.items())," of one test" if "repeat" in variant else "")))
+    return edits
+
+def _agrees(skeleton,m):
+    """True if the skeleton confirms every count of `m` it can place, False if it contradicts one, else None."""
+    if not skeleton:return None
+    if "repeat" in m and not skeleton.get("tests"):return False
+    view=skeleton_frame(skeleton,"repeat" in m)
+    if not view:return None
+    by_name={f["name"]:f for f in m["fields"]};pos=_scalar_positions(m);verdict=None
+    for s,line in enumerate(m["lines"]):
+        if any(n not in pos for row in m["lines"][:s] for n in row):break
+        if len(line)!=1 or line[0] in pos:continue
+        f=by_name[line[0]];last=s==len(m["lines"])-1;checks=[]
+        if f["kind"] in ("records","edges") and type(f.get("count_from")) is str:checks.append(("rows",f["count_from"],f.get("count_offset",0)))
+        if f["kind"]=="edges" and f.get("tree") and type(f.get("vertices_from")) is str:checks.append(("rows",f["vertices_from"],-1))
+        if f["kind"]=="matrix":
+            if type(f.get("rows_from")) is str:checks.append(("rows",f["rows_from"],0))
+            if type(f.get("cols_from")) is str:checks.append(("cols",f["cols_from"],0))
+        if f["kind"]=="ints" and type(f.get("length_from")) is str:checks.append(("tokens",f["length_from"],f.get("length_offset",0)))
+        for kind,x,d in checks:
+            if x not in pos or s-pos[x][0]>3 or (kind=="rows" and d and not last):continue
+            if kind=="rows":ok=_rows_counted(view,pos[x],s,last,d)
+            elif kind=="cols":ok=_cols_counted(view,pos[x],s,bool(f.get("alphabet")))
+            else:ok=skeleton_holds(view,pos[x],"tokens",line=s,offset=d)
+            if not ok:return False
+            verdict=True
+    return verdict
+
+def _by_agreement(manifest,evidence,edits,skeleton):
+    """Candidate edits whose single result the skeleton confirms first, contradicted ones last (stable)."""
+    if not skeleton:return edits
+    def rank(edit):
+        try:m,_=edit[0](deepcopy(manifest),list(evidence))
+        except (ValueError,TypeError,KeyError):return 1
+        return {True:0,None:1,False:2}[_agrees(skeleton,m)]
+    return sorted(edits,key=rank)
 
 SIZE_KEYS=("length_from","count_from","vertices_from","rows_from","cols_from")
 _SCALE=10**6
@@ -920,14 +1133,19 @@ def scale_to_capacity(manifest):
             if parent:f["min"]=f.get("base",1);f["max"]=f.get("base",1)+parent["max"]-1
             # An element bound by an earlier capped field follows its cap (a_i <= n).
             bound=by_name.get(f.get("max_from")) if f.get("kind")=="ints" and "max_from_factor" not in f else None
-            if bound and bound.get("kind")=="int" and "declared_max" in bound and f["max"]>bound["max"]:f["max"]=bound["max"]
+            if bound and bound.get("kind")=="int" and "declared_max" in bound and f["max"]>bound["max"]:
+                # R6: the source value is kept to report such an input as capacity, never to admit it.
+                f.setdefault("source_max",f["max"]);f["max"]=bound["max"]
             # A word whose length is an earlier capped integer follows that cap.
             length=by_name.get(f.get("length_from")) if f.get("kind")=="word" else None
-            if length and length.get("kind")=="int" and f["max"]>length["max"]:f["max"]=max(f["min"],length["max"])
+            if length and length.get("kind")=="int" and f["max"]>length["max"]:
+                if "declared_max" in length and f["max"]>max(f["min"],length["max"]):f.setdefault("source_max",f["max"])
+                f["max"]=max(f["min"],length["max"])
             # R6: so does a record column bounded by a capped integer.
             for c in (f.get("columns") or []) if f.get("kind")=="records" else ():
                 bound=by_name.get(c.get("max_from"))
-                if bound and bound.get("kind")=="int" and "declared_max" in bound and c["max"]>bound["max"]:c["max"]=max(c["min"],bound["max"])
+                if bound and bound.get("kind")=="int" and "declared_max" in bound and c["max"]>max(c["min"],bound["max"]):
+                    c.setdefault("source_max",c["max"]);c["max"]=max(c["min"],bound["max"])
             _records_envelope(f)
         return m
 
@@ -1308,7 +1526,24 @@ Use unresolved only for nested repeats, cross-case sums, graph/tree constraints,
 ambiguous semantics or multiple valid outputs not expressible by these policies. Never omit them.
 unresolved describes the problem statement only: never put implementation advice, programming-language limits, overflow or performance remarks there.
 If previous_proposal and repair_feedback are supplied, correct that proposal; do not repeat a rejected one.
+sample_layout, when supplied, is measured from the published sample inputs only: the values on each input line and which earlier
+value equals, in every sample, the number of later lines, the number of values on a line or the length of a word. Use it to choose rows,
+line breaks, repeat and the *_from counts. It is not a source: min, max, alphabets, choices and guarantees come from the statement.
 Examples test format, not completeness of constraints. Do not invent samples or constraints."""
+
+def _request_bytes(task,data,shape):
+    """Upper estimate of a provider request: the payload, its schema and the fixed envelope."""
+    return len(json.dumps({"task":task,"data":data},ensure_ascii=False).encode())+len(json.dumps(shape).encode())+1500
+
+def layout_request(request,layout,shape):
+    """R6: the request with the sample layout hint, unless that would exceed the request limit."""
+    if not layout:return request
+    from .v4_provider import MAX_REQUEST
+    keys=list(request)
+    at=keys.index("samples")+1 if "samples" in keys else len(keys)
+    trial={k:request[k] for k in keys[:at]};trial["sample_layout"]=layout;trial.update({k:request[k] for k in keys[at:]})
+    data={"stage":"problem_understanding_v3",**trial}
+    return trial if _request_bytes("contract_draft",data,shape)<=MAX_REQUEST else request
 
 def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WALL_SECONDS):
     if not 1<=attempts<=MAX_ATTEMPTS or not 1<=wall_seconds<=WALL_SECONDS:raise ValueError("Invalid V3 budget")
@@ -1351,12 +1586,15 @@ def understand(statement,intake,provider,*,attempts=MAX_ATTEMPTS,wall_seconds=WA
             intake["samples"]=samples
             validate_intake(intake,statement)
     seen=set();feedback=[];best=None;last=None;previous=None;failed={}
+    # R6: the line layout measured from the published samples (a hint; never a source).
+    layout=skeleton_hint(sample_skeleton(intake["samples"]))
     for attempt in range(attempts):
         identity=None
         try:
             request={"statement":statement,"samples":intake["samples"],"instruction":INSTRUCTIONS,
                      "repair_feedback":feedback,"source_candidate":None}
             if previous is not None and feedback:request["previous_proposal"]=previous
+            request=layout_request(request,layout,schema(core=True))
             ir=ask("problem_understanding_v3",request,schema(core=True))
             previous=ir
             validated_result(ir,schema(core=True))

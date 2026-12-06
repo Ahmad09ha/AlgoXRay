@@ -115,6 +115,18 @@ _REL = {"\u2264": "le", "<": "lt", "\u2265": "ge", ">": "gt", "=": "eq"}
 
 # R6: "less than its index", "not exceeding its position": a bound by the element's own index.
 _OWN_INDEX = re.compile(r"\b(?:its|their|the element's|the item's)\s+(?:own\s+)?(?:index|indices|position|positions)\b", re.I)
+# R6: the compared term right after the comparison is the subject's own index or the item
+# itself: "p_i is less than i", "a smaller number than the vertex itself", "than its own number".
+_OWN_AFTER = re.compile(r"\s*(?:(?:the|its|their)\s+(?:own\s+)?(?:index|indices|position|positions|number|label)\b|its\s+own\b"
+                        r"|(?:(?:the|this|that)\s+)?(?:[\w'-]+\s+){0,2}?(?:itself|themselves)\b|(?P<index>[ij])(?![\w'{}]))", re.I)
+# "has a smaller number than", "a larger index than": a comparison in words with a noun inside.
+_CMP_NOUN = re.compile(r"\b(?:smaller|lower|less|greater|larger|bigger|higher)\s+(?:[\w'-]+\s+){1,2}?than\b", re.I)
+
+
+def _own_bound(mf, text, end):
+    """The comparison that ends at `end` bounds an item by its own index or number."""
+    m = _OWN_AFTER.match(text, end)
+    return m is not None and not (m.group("index") and mf.named([m.group("index")]))
 
 
 def _indexed_by(term, var):
@@ -564,9 +576,13 @@ def _atoms(mf, at, text, graph):
     for m in _CMP.finditer(text):
         if m.start() in numeric or _SIMPLE.match(text, m.start()):
             continue
-        own = _OWN_INDEX.search(text, m.end()) is not None
+        own = _OWN_INDEX.search(text, m.end()) is not None or _own_bound(mf, text, m.end())
         by = mf.constraint_at(*whole) or mf.legacy_at(*whole) or (None if formal or own else _verbal(mf, *whole))
         atoms.append({"kind": "comparison", "text": m.group(0), "mapped_by": by})
+    for m in _CMP_NOUN.finditer(text):
+        # Only a bound by the item's own index is read here; no field bound states it.
+        if _own_bound(mf, text, m.end()) or _OWN_INDEX.search(text, m.end()):
+            atoms.append({"kind": "comparison", "text": m.group(0), "mapped_by": mf.constraint_at(*whole) or mf.legacy_at(*whole)})
     for word, rx in WORDS:
         m = rx.search(text)
         if m:

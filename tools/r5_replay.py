@@ -1,7 +1,8 @@
 ﻿"""Recompile the recorded model responses of an R5 run with the current compiler (no model).
 
 A problem counts as validated when at least one recorded response compiles to
-draft_validated. Only DEV rows are replayed: H3 is never used to develop.
+draft_validated. Only rows of --group are replayed (default DEV; since R6, H3 is
+development data too). Held-out groups must never be passed here.
 
     python tools/r5_replay.py D:\\icips-dynamic-runs\\r5-understand-base --cache D:\\icips-dynamic-runs\\sources-r5
 """
@@ -39,11 +40,12 @@ def main():
     p.add_argument("folder", type=Path)
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--show", action="store_true")
+    p.add_argument("--group", default="DEV", choices=("DEV", "H3"))
     a = p.parse_args()
     before, after, changed = Counter(), Counter(), []
     for f in sorted(a.folder.glob("*.json")):
         row = json.loads(f.read_text(encoding="utf-8"))
-        if row.get("group") != "DEV" or row.get("status") == "not_imported":
+        if row.get("group") != a.group or row.get("status") == "not_imported":
             continue
         src = json.loads((a.cache / (row["id"] + ".json")).read_text(encoding="utf-8"))
         status, blockers = best(src, row)
