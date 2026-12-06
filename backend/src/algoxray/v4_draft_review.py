@@ -33,10 +33,11 @@ _PARITY_WORDS={"odd":r"\bodd\b","even":r"\beven\b"}
 def allowed_stated(value,quote):
     """R7: the quotation names exactly this value set: parity words ("either zero or odd"),
     "divisible by K" / "multiple of K" for residue 0, and zero; nothing it leaves out."""
-    if type(value) is not dict:return False
+    if type(value) is not dict or not ("mod" in value or value.get("values")):return False
     q=notation(quote).lower();ok=True
     if "mod" in value:
-        m,rs=value["mod"],value["residues"]
+        m,rs=value["mod"],value.get("residues")
+        if type(rs) is not list or type(m) is not int:return False
         if m==2 and len(rs)==1:
             want="odd" if rs==[1] else "even"
             ok=re.search(_PARITY_WORDS[want],q) is not None and re.search(_PARITY_WORDS["even" if want=="odd" else "odd"],q) is None
@@ -51,7 +52,7 @@ _TIMES={1:r"exactly once|exactly one\b",2:r"exactly twice|exactly two\b"}
 
 def counts_stated(value,quote):
     """R7: every counted character is quoted ('G') and its count is stated with "exactly"."""
-    if type(value) is not dict or not value:return False
+    if type(value) is not dict or not value or any(type(k) is not int for k in value.values()):return False
     q=notation(quote)
     quoted=set(re.findall(r"[\"'«“‘]([!-~])[\"'»”’]",q))
     if not set(value)<=quoted:return False

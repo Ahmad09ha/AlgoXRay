@@ -310,6 +310,21 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
                     try:review=review_draft(statement,manifest,evidence,pending)
                     except (ValueError,TypeError,KeyError) as exc:raise CompileError("invalid_evidence",str(exc)) from None
     if issues:raise CompileError("sample_mismatch","; ".join(issues+layout_hints(manifest,intake,issues)))
+    # R7: a comparison over a combination of integer scalars ("n + m != 0", "n/k <= 10^5")
+    # is read into the exact constraint it writes, quoted by that comparison; on the final
+    # structure only, and only when the manifest stays valid and every sample satisfies it.
+    from .v4_auto_cite import stated_expressions
+    try:written=stated_expressions(statement,manifest,[c.get("predicate") for c in ir.get("constraints") or [] if type(c) is dict])
+    except (ValueError,TypeError,KeyError):written=[]
+    if written and len(manifest.get("constraints") or [])+len(written)<=16:
+        trial={**manifest,"constraints":list(manifest.get("constraints") or [])+[deepcopy(c["predicate"]) for c in written]}
+        try:
+            validate_manifest(trial)
+            if sample_issues(trial,intake):raise ValueError("a published sample violates the comparison as read")
+        except (ValueError,TypeError,KeyError,OverflowError):pass
+        else:
+            manifest=trial;ir={**ir,"constraints":list(ir.get("constraints") or [])+written}
+            canonical_notes.extend("constraint read from the source comparison: %s"%c["quote"] for c in written)
     checks=[]
     for index,level in enumerate(LEVELS[1:]):
         try:
@@ -1540,10 +1555,8 @@ Field kinds:
   only an exact integer larger than 9223372036854775807 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
-    optional allowed when every element is restricted further: {mod, residues} and/or values,
-    e.g. "a_i is either zero or odd" is allowed {mod:2, residues:[1], values:[0]}; "each a_i is even" is {mod:2, residues:[0]}.
-  word may add char_counts when listed characters occur an exact number of times: "'G' and 'T' appear exactly once" is char_counts {"G":1,"T":1}.
-  word may add subsequence_of = an earlier word when the statement says this word is a subsequence of it.
+    optional allowed {mod, residues, values}: every element x has x % mod in residues or is one of values (only when stated).
+  word may add char_counts {character: exact count} or subsequence_of = an earlier word, only when stated.
   matrix {min,max per cell, rows or rows_from, cols or cols_from}. For compact character grids (one string per row without spaces), add alphabet as the complete allowed character string, min=0 and max=len(alphabet)-1. Internal cell values are alphabet indices; stdin is serialized as characters. Cite the alphabet and both dimensions, not derived indices. Do not encode character grids as space-separated integer cells.
   edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
     {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);
@@ -1551,13 +1564,11 @@ Field kinds:
   records = a block of lines with the same integer columns, on its own line group, one row per line ("each of the next m lines holds x_j and y_j"):
     {count_from = earlier int giving the number of lines, optional count_offset for "n-1 lines", columns = [{name, kind "int", min, max, optional min_from/max_from = earlier int}, ...]}.
     Cite each column's min/max by the column's own name. A list whose length is an earlier int plus a constant ("m-1 values c_2, ..., c_m") is ints with length_from m and length_offset -1.
-    Optional, only when stated: a column's sorted/descending/unique (its values over the rows: "the t_i are distinct", "given in chronological order");
-    the block's sorted/descending/unique (whole rows, compared left to right: "the times h m are given in increasing order" is sorted and unique on the block);
-    the block's relations [{left, right, op}] between two columns of the same row, earlier column on the left ("1 <= l_i <= r_i <= n": l le r, both max_from n).
+    Only when stated: sorted/descending/unique on a column (its values over the rows) or on the block (whole rows in order),
+    and block relations [{left, right, op}] between two columns of one row ("l_i <= r_i" is l le r).
 min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
 Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
-  A constant goes into offset, meaning left + offset op right: "k <= n-1" is {left:"n",right:"k",op:"ge",offset:-1}; "a > b" is {left:"a",right:"b",op:"gt"}.
-  "distinct integers a, b, c" on one line is op "ne" for every pair: {left:"a",right:"b",op:"ne"}, {left:"a",right:"c",op:"ne"}, {left:"b",right:"c",op:"ne"}.
+  A constant goes into offset (left + offset op right): "k <= n-1" is {left:"n",right:"k",op:"ge",offset:-1}. Distinct integers on one line: op "ne" for every pair.
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.
 constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
 as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
@@ -1570,10 +1581,8 @@ predicate grammar (JSON, nothing else is accepted):
     | {"prefix_min"|"prefix_max":{"of":"a"}} (smallest/largest running sum of list a over its nonempty prefixes)
     | {"prefix_min"|"prefix_max"|"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}} (running balance of word s; unlisted characters add 0)
   predicate: {"le"|"lt"|"ge"|"gt"|"eq"|"ne":[e,e]} | {"all"|"any":[p,...]} | {"not":p}
-    an operand of a comparison may also be the exact quotient {"ratio":[e,e]} (denominator at least 1)
+    a comparison operand may also be the exact quotient {"ratio":[e,e]} ("n/k <= 10^5": {"le":[{"ratio":[{"ref":"n"},{"ref":"k"}]},100000]})
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
-  example, "n+m != 0": {"ne":[{"add":[{"ref":"n"},{"ref":"m"}]},0]}; "n/k <= 10^5": {"le":[{"ratio":[{"ref":"n"},{"ref":"k"}]},100000]}
-  example, "not all a_i are zero" (a_i >= 0): {"ge":[{"sum":"a"},1]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
   example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
 A matrix field is visible to constraints as its row-major list of cells (alphabet indices for compact character matrices).

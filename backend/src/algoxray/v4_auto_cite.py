@@ -19,6 +19,7 @@ line or string, or continues a sentence of the same paragraph that is about
 it. Clause coverage still decides afterwards; nothing here can admit a value
 that the source does not state. No problem ID, title or algorithm name is used.
 """
+import json
 import re
 
 from .v4_draft_review import notation, quote_in_source, review_draft, product_bound
@@ -865,6 +866,124 @@ def correct(statement, manifest):
 
 _ORDER_WORDS = re.compile(r"\b(?:(non-?decreasing|non-?increasing)|(?:strictly\s+)?(increasing|decreasing|ascending|descending)\s+order|"
                           r"(chronological)\s+order)\b", re.I)
+
+
+_EXPR_TOKEN = re.compile(r"\s*(?:(\d+\s*·\s*10\s*\^\s*\d+|10\s*\^\s*\d+|\d+)|([A-Za-z][A-Za-z0-9_]*)|([-+*/·()]))")
+_EXPR_OPS = {"≤": "le", "<": "lt", "≥": "ge", ">": "gt", "=": "eq", "≠": "ne"}
+
+
+def _expression(text, scalars):
+    """R7: the expression a chain term writes over integer scalars (+, -, ·/*, parentheses,
+    and one top-level quotient a/b read exactly as a ratio); None for anything else."""
+    tokens, pos = [], 0
+    text = text.strip()
+    while pos < len(text):
+        m = _EXPR_TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            return None
+        pos = m.end()
+        if m.group(1):
+            v = _value(m.group(1))
+            if v is None:
+                return None
+            tokens.append(("num", v))
+        elif m.group(2):
+            if m.group(2) not in scalars:
+                return None
+            tokens.append(("ref", m.group(2)))
+        else:
+            tokens.append(("op", m.group(3).replace("·", "*")))
+    depth, slashes = 0, []
+    for i, (k, v) in enumerate(tokens):
+        depth += (v == "(") - (v == ")") if k == "op" else 0
+        if k == "op" and v == "/":
+            if depth:
+                return None
+            slashes.append(i)
+    if len(slashes) > 1:
+        return None
+    if slashes:
+        a, b = _parse_sum(tokens[:slashes[0]]), _parse_sum(tokens[slashes[0] + 1:])
+        return {"ratio": [a, b]} if a is not None and b is not None else None
+    return _parse_sum(tokens)
+
+
+def _parse_sum(tokens):
+    out, rest = _parse_product(tokens)
+    while out is not None and rest and rest[0] in (("op", "+"), ("op", "-")):
+        op, (right, rest) = rest[0][1], _parse_product(rest[1:])
+        if right is None:
+            return None
+        out = {"add": [out, right]} if op == "+" else {"sub": [out, right]}
+    return out if out is not None and not rest else None
+
+
+def _parse_product(tokens):
+    out, rest = _parse_atom(tokens)
+    while out is not None and rest and rest[0] == ("op", "*"):
+        right, rest = _parse_atom(rest[1:])
+        if right is None:
+            return None, rest
+        out = {"mul": [out, right]}
+    return out, rest
+
+
+def _parse_atom(tokens):
+    if not tokens:
+        return None, tokens
+    k, v = tokens[0]
+    if k == "num":
+        return v, tokens[1:]
+    if k == "ref":
+        return {"ref": v}, tokens[1:]
+    if (k, v) == ("op", "("):
+        depth = 0
+        for i, (kk, vv) in enumerate(tokens):
+            depth += (vv == "(") - (vv == ")") if kk == "op" else 0
+            if depth == 0:
+                inner = _parse_sum(tokens[1:i])
+                return inner, tokens[i + 1:]
+    return None, tokens
+
+
+def stated_expressions(statement, manifest, declared=()):
+    """R7: "n + m != 0", "n/k <= 10^5", "k1 + k2 <= 10^3": a comparison in an Input sentence
+    whose one side combines integer scalars of one body becomes the exact constraint it
+    writes, quoted by that comparison. Totals over test cases and anything the small
+    grammar cannot read exactly are left alone. Returns [{"predicate", "quote"}]."""
+    from .v4_clause_coverage import _expression_bound, _ACROSS_CASES
+    from .v4_domain_constraints import field_env
+    from .v4_domain_expr import compile_pred, ExprError
+    scalars = {f["name"] for f in manifest["fields"] if f.get("kind") == "int"}
+    found, seen = [], {json.dumps(p, sort_keys=True) for p in declared}
+    for s in source_sentences(statement):
+        if not s["inside"] or _AGGREGATE.search(s["text"]) or _ACROSS_CASES.search(s["text"]):
+            continue
+        for terms, ops in _chains(s["text"]):
+            for (_, a), op, (_, b) in zip(terms, ops, terms[1:]):
+                if op not in _EXPR_OPS or GROUP_SEP in a + b:
+                    continue
+                numeric = [x for x in (a, b) if _NUM_FULL.match(x)]
+                other = b if numeric and numeric[0] == a else a
+                if not (_expression_bound(op, other) if numeric else (_expression_bound(op, a) or _expression_bound(op, b))):
+                    continue
+                if not numeric and _offset_field(a, sorted(scalars)) and _offset_field(b, sorted(scalars)):
+                    continue  # "k <= n - 1" between two fields is a relation with an offset
+                left, right = _expression(a, scalars), _expression(b, scalars)
+                if left is None or right is None or (type(left) is dict and "ratio" in left and type(right) is dict and "ratio" in right):
+                    continue
+                predicate = {_EXPR_OPS[op]: [left, right]}
+                key = json.dumps(predicate, sort_keys=True)
+                if key in seen:
+                    continue
+                try:
+                    if compile_pred(predicate, field_env(manifest["fields"])).decide() == "never":
+                        continue
+                except (ExprError, KeyError, TypeError, ValueError):
+                    continue
+                seen.add(key)
+                found.append({"predicate": predicate, "quote": "%s %s %s" % (a, op, b)})
+    return found
 
 
 def stated_record_orders(statement, manifest):

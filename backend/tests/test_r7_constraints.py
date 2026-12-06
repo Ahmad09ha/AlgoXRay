@@ -382,26 +382,48 @@ RATIO = ("Input\nThe only line contains three integers y, k, n (1 ≤ y, k, n �
 
 
 def test_expression_clauses_need_an_exact_constraint():
+    # Coverage alone: without a constraint the clause is unmapped (it is never a field bound).
+    from algoxray.v4_clause_coverage import clause_coverage
+    from algoxray.v4_draft_review import review_draft
     q = "0 ≤ a, b, n, m ≤ 10^18"
     rows = [[{"name": x, "kind": "int", "min": 0, "max": 10**18} for x in ("a", "b", "n", "m")]]
     evidence = [ev(x, a, q) for x in ("a", "b", "n", "m") for a in ("min", "max")]
     rep = {"min": 1, "max": 100, "quote": "1 ≤ t ≤ 100"}
+    plain = manifest(rows[0], [["a", "b", "n", "m"]], repeat={"min": 1, "max": 100})
+    checks = review_draft(EXPRESSION, plain, evidence, [])["checks"]
+    assert clause_coverage(EXPRESSION, plain, evidence, checks)["unmapped"] == ["n + m ≠ 0"]
+    # The compiler reads the comparison into the exact constraint it writes.
     draft = compile_ir(EXPRESSION, ir(rows, evidence, repeat=rep))
-    assert unmapped(draft) == ["n + m ≠ 0"]
+    assert draft["manifest"]["constraints"] == [{"ne": [{"add": [{"ref": "n"}, {"ref": "m"}]}, 0]}] and unmapped(draft) == []
     constraint = {"predicate": {"ne": [{"add": [{"ref": "n"}, {"ref": "m"}]}, 0]}, "quote": "n + m ≠ 0"}
     draft = compile_ir(EXPRESSION, ir(rows, evidence, repeat=rep, constraints=[constraint]))
-    assert unmapped(draft) == []
+    assert unmapped(draft) == [] and len(draft["manifest"]["constraints"]) == 1
     with pytest.raises(ValueError):
         parse_stdin(draft["manifest"], "1\n1 1 0 0\n")
     q = "1 ≤ y, k, n ≤ 10^9"
     rows = [[{"name": x, "kind": "int", "min": 1, "max": 10**9} for x in ("y", "k", "n")]]
     evidence = [ev(x, a, q) for x in ("y", "k", "n") for a in ("min", "max")]
-    assert unmapped(compile_ir(RATIO, ir(rows, evidence))) == ["n/k ≤ 10^5"]
+    plain = manifest(rows[0], [["y", "k", "n"]])
+    checks = review_draft(RATIO, plain, evidence, [])["checks"]
+    assert clause_coverage(RATIO, plain, evidence, checks)["unmapped"] == ["n/k ≤ 10^5"]
+    draft = compile_ir(RATIO, ir(rows, evidence))
+    assert draft["manifest"]["constraints"] == [{"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}] and unmapped(draft) == []
     ratio = {"predicate": {"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}, "quote": "n/k ≤ 10^5"}
     draft = compile_ir(RATIO, ir(rows, evidence, constraints=[ratio]))
     assert unmapped(draft) == [] and not any("Unverified guarantee evidence" in b for b in draft["compiler"]["blockers"])
     with pytest.raises(ValueError):
         parse_stdin(draft["manifest"], "1 1 1000000000\n")
+
+
+def test_expression_reader_is_exact_and_narrow():
+    from algoxray.v4_auto_cite import _expression
+    s = {"n", "m", "k", "a", "b"}
+    assert _expression("n + m", s) == {"add": [{"ref": "n"}, {"ref": "m"}]}
+    assert _expression("n/k", s) == {"ratio": [{"ref": "n"}, {"ref": "k"}]}
+    assert _expression("2·10^5", s) == 200000
+    assert _expression("(a - b)·k", s) == {"mul": [{"sub": [{"ref": "a"}, {"ref": "b"}]}, {"ref": "k"}]}
+    for bad in ("n/k/m", "x + 1", "2n", "n^2", "a_i + 1", "(n/k)·m"):
+        assert _expression(bad, s) is None, bad
 
 
 STONES = ("Input\nThe only line contains 14 integers a_1, a_2, ..., a_14 (0 ≤ a_i ≤ 10^9).\n"
