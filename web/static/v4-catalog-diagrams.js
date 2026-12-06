@@ -868,7 +868,8 @@ window.CatalogDiagrams = (() => {
     const sample = events[position];
     // The latest complete snapshot at or before this step. Inside a called function
     // (e.g. find() of a union-find) the caller's list is not among the locals, so the
-    // exact step has no snapshot; the last one before it is still the true state.
+    // exact step has no snapshot. The last one before it is shown, labelled as earlier:
+    // the called function may have changed the list since (path compression does).
     let at = -1, rows = null;
     if (binding) {
       for (let i = Math.min(position, events.length - 1); i >= 0; i--) {
@@ -927,7 +928,8 @@ window.CatalogDiagrams = (() => {
       const where = sample && sample.frame_id !== binding.frame_id ?
         "الخطوة الحالية (" + sample.event_id + ") داخل " + sample.function + "()، حيث لا يظهر " + binding.name + " بين متغيّراتها" :
         "لا لقطة كاملة له عند الخطوة الحالية";
-      caption.textContent = "آخر لقطة لـ " + binding.name + " قبل هذه الخطوة: " + snapshot.event_id + " · السطر " + snapshot.line + " · " + where + ".";
+      caption.textContent = "آخر لقطة لـ " + binding.name + " قبل هذه الخطوة: " + snapshot.event_id + " · السطر " + snapshot.line + " · " + where +
+        ". قد تكون الدالة غيّرت " + binding.name + " بعد هذه اللقطة؛ القيم الحالية تظهر عند أول لقطة تالية.";
     }
   }
   tableVariable.addEventListener("change", () => paintTable(selectedEvents, selectedPosition));
