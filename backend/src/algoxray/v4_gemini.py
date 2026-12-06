@@ -145,7 +145,8 @@ def _provider_for_uncached(model,cloud_consent=False):
     if model in MODELS:
         if cloud_consent is not True:raise ProviderError("cloud_consent_required")
         return GeminiProvider(model)
-    if model in ("qwen2.5-coder:7b","qwen2.5-coder:3b"):return OllamaProvider(model=model)
+    from .v4_provider import LOCAL_MODELS
+    if model in LOCAL_MODELS:return OllamaProvider(model=model)
     raise ProviderError("unsupported_model")
 
 def provider_status():

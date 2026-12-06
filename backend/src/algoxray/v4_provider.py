@@ -47,6 +47,9 @@ MAX_REQUEST=48000
 MAX_RESPONSE=65536
 TASKS={"contract_draft","diagnosis","repair","reference_draft","case_suggestions","preparation_plan","preparation_case","preparation_mutant"}
 DEFAULT_LOCAL_MODEL = "qwen2.5-coder:7b"
+# R6: local models that may be selected explicitly (comparison runs); the default is unchanged.
+LOCAL_MODELS = (DEFAULT_LOCAL_MODEL, "qwen2.5-coder:3b", "qwen3.5:9b")
+THINKING_LOCAL_MODELS = ("qwen3.5:9b",)
 
 @dataclass(frozen=True)
 class MockProvider:
@@ -64,7 +67,7 @@ class OllamaProvider:
     def propose(self,task,data,schema):
         self.usage.clear()
         if task not in TASKS: raise ProviderError("unsupported_task")
-        if self.model not in (DEFAULT_LOCAL_MODEL,"qwen2.5-coder:3b"):
+        if self.model not in LOCAL_MODELS:
             raise ProviderError("unsupported_local_model")
         if not 1 <= self.timeout <= 120 or not 1024 <= self.context <= 4096:
             raise ProviderError("invalid_budget")
@@ -77,6 +80,10 @@ class OllamaProvider:
                              {"role":"user","content":json.dumps({"task":task,"data":data},ensure_ascii=False,allow_nan=False)}]}
         if self.model == DEFAULT_LOCAL_MODEL:
             payload["keep_alive"] = -1
+        if self.model in THINKING_LOCAL_MODELS:
+            # R6: a thinking model must answer the schema directly; its hidden reasoning
+            # would otherwise use the whole output budget and leave the JSON truncated.
+            payload["think"] = False
         raw=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()
         if len(raw)>MAX_REQUEST: raise ProviderError("request_too_large")
         if not LOCK.acquire(blocking=False): raise ProviderError("model_busy")
