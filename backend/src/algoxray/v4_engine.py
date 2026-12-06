@@ -317,8 +317,10 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
     budget=reduce_calls
     accepted=[]
     skipped_unavailable=0
-    # Inputs the search already ran did not fail with this signature (it stops at the first
-    # failure), so a reduction probe never repeats them.
+    # Inputs this analysis already ran are not probed again. The search ran its inputs before
+    # its first failure (they matched or were inconclusive); guided suggestions may include
+    # inputs that also failed but were not chosen. Skipping them only forgoes a re-run; no
+    # input becomes a witness without its own probe and replay.
     checked={digest(original["case"]),*seen}
     stop_reason="budget_exhausted" if not budget else "signature_unavailable" if signature is None else "no_smaller_candidate"
     # R7: the call budget is counted at the scale of the original witness. When the original
@@ -345,7 +347,12 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                                "medium_probe_cost": .5 if large_original else 1,
                                "time_budget_seconds": reduce_calls*PROBE_UNIT_SECONDS if large_original else None,
                                "small_input_bytes": SMALL_INPUT_BYTES, "large_input_bytes": LARGE_INPUT_BYTES},
-                "scope": "Smallest compatible witness observed within budget. Accepted transformations preserve the recorded failure signature."}
+                **({"new_witness": {"strategy": "small_generated", "relation": "independent_generated_input"},
+                    "scope": "Smallest compatible witness observed within budget. A smaller input from the package generator, "
+                             "not a transformation of the original, failed with the same signature and became a new witness; "
+                             "later accepted transformations preserve that signature."}
+                   if any(step.get("strategy") == "small_generated" for step in accepted) else
+                   {"scope": "Smallest compatible witness observed within budget. Accepted transformations preserve the recorded failure signature."})}
 
     def attempt(c, strategy):
         """One reduction probe: accepted, rejected, skipped, unaffordable, stop or cancelled."""
@@ -394,7 +401,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             return "rejected"
         if failure_signature(candidate) != signature:
             return "rejected"
-        accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"], "strategy": strategy})
+        accepted.append({"case": c, "complexity": complexity(m, c), "stdin": candidate["stdin"], "strategy": strategy,
+                         **({"relation": "independent_generated_input"} if strategy == "small_generated" else {})})
         found = candidate
         ledger.partial.update(witness=found, reduction=reduction_snapshot("replay_pending"))
         return "accepted"
@@ -456,6 +464,8 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
             # record that the trace was unavailable so the report says so.
             for role,key in (("reference","reference_trace"),("student","student_trace")):
                 mark=(replayed.get(role) or {}).get(key)
+                if mark:
+                    reduction.setdefault("trace_unavailable_roles",{}).setdefault(role,mark.removeprefix("over_worker_limit_"))
                 if mark and "trace_unavailable" not in reduction:
                     reduction["trace_unavailable"]={"role":role,"status":mark.removeprefix("over_worker_limit_")}
             # Instrumentation is optional evidence, not the authority for a verdict.
@@ -465,6 +475,7 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                     (kind=="inconclusive" and replayed.get("student",{}).get("status") in ("timeout","infrastructure_error","output_limit"))):
                 reduction["trace_unavailable"] = {"role": "reference" if kind=="oracle_unavailable" else "student",
                     "status": replayed.get("reference" if kind=="oracle_unavailable" else "student",{}).get("status")}
+                reduction.setdefault("trace_unavailable_roles",{}).setdefault(reduction["trace_unavailable"]["role"],reduction["trace_unavailable"]["status"])
                 replayed=pair(expected["case"],0)
                 kind=replayed["kind"]
             if kind=="cancelled":

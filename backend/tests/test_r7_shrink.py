@@ -160,6 +160,10 @@ def test_small_generated_inputs_follow_a_large_first_failure():
     assert result["search"]["selected_case_origin"]["level"] == "maximum"
     accepted = result["reduction"]["accepted"]
     assert accepted and accepted[0]["strategy"] == "small_generated"
+    # Labelled as a new, independent witness, not as a shrink of the original.
+    assert accepted[0]["relation"] == "independent_generated_input"
+    assert result["reduction"]["new_witness"]["relation"] == "independent_generated_input"
+    assert "not a transformation of the original" in result["reduction"]["scope"]
     assert len(result["witness"]["stdin"].encode()) <= SMALL_INPUT_BYTES
     # The large original is still replayed as observed.
     assert result["reduction"]["original_replay_status"] == "verified"
@@ -182,6 +186,8 @@ def test_traced_prefix_kept_when_traced_run_exceeds_worker_limit():
     assert student["status"] == "ok" and len(student["events"]) == 1
     assert student["trace_status"] == "truncated" and student["student_trace"] == "over_worker_limit_timeout"
     assert result["reduction"]["trace_unavailable"]["status"] == "timeout"
+    # Both traced runs exceeded the limit; the first mark alone would name only the reference.
+    assert result["reduction"]["trace_unavailable_roles"] == {"reference": "timeout", "student": "timeout"}
     # The verdict comes from the plain run: the traced timeout is never the witness.
     assert result["witness"]["kind"] == "wrong_answer"
 
@@ -227,11 +233,12 @@ def test_prepared_suite_runs_smallest_saved_inputs_first(watermelon, monkeypatch
     assert sizes[wrong["search"]["tests"][0]["input_sha256"]] == min(sizes.values())
 
 
-def report(student, case, reduction=None, events=()):
+def report(student, case, reduction=None, events=(), policy="tokens", expected="83088000000000\n", trace_status=None):
     return {"status": "observed_mismatch", "student_source": "x = int(input())\ny = [0][x]\nprint(y)\n",
             "witness": {"case": case, "stdin": "", "kind": "wrong_answer", "student": student,
-                        "reference": {"status": "ok", "stdout": "83088000000000\n"},
-                        "judgment": {"status": "rejected"}, "trace": {"events": list(events)}},
+                        "reference": {"status": "ok", "stdout": expected},
+                        "judgment": {"status": "rejected", "policy": policy},
+                        "trace": {"events": list(events), **({"trace_status": trace_status} if trace_status else {})}},
             "reduction": reduction or {}}
 
 
@@ -241,6 +248,49 @@ def test_hints_without_trace_are_structural_not_one_generic_line():
     hints, events = evidence(data)
     assert not events and [h["level"] for h in hints] == [1, 2, 3]
     assert "1000000000" in hints[1]["text"] and "n = 83333" in hints[2]["text"] and "m = 245" in hints[2]["text"]
+    assert "تشغيل برنامجك" in hints[2]["text"] and "تجاوز حد الوقت" in hints[2]["text"]
+
+
+@pytest.mark.parametrize("policy,actual,expected", [
+    ("unordered_tokens", "1 2 3\n", "2 1 5\n"),
+    ("float_tokens", "0.5000000 2.0\n", "0.5 3.0\n"),
+    ("unordered_tokens", "7\n", "8\n"),
+    (None, "7\n", "8\n"),
+])
+def test_positional_output_hints_only_for_token_by_token_policies(policy, actual, expected):
+    hints, _ = evidence(report({"status": "ok", "stdout": actual}, {"n": 3}, policy=policy, expected=expected))
+    assert [h["level"] for h in hints] == [1, 3]
+
+
+def test_output_count_difference_holds_for_every_token_policy():
+    hints, _ = evidence(report({"status": "ok", "stdout": "1 2\n"}, {"n": 3}, policy="unordered_tokens", expected="1 2 3\n"))
+    assert [h["level"] for h in hints] == [1, 2, 3] and "3" in hints[1]["text"] and "2" in hints[1]["text"]
+
+
+def test_no_trace_note_names_the_recorded_role_and_status():
+    data = report({"status": "ok", "stdout": "5\n"}, {"n": 3}, expected="6\n",
+                  reduction={"trace_unavailable": {"role": "reference", "status": "output_limit"},
+                             "trace_unavailable_roles": {"reference": "output_limit", "student": "infrastructure_error"}})
+    text = evidence(data)[0][2]["text"]
+    assert "تشغيل الحل المرجعي" in text and "تجاوز حد الخرج" in text and "تشغيل برنامجك" in text
+    assert "حد الوقت" not in text
+
+
+def test_repeated_input_lists_its_case_count_once():
+    data = report({"status": "ok", "stdout": "5\n"}, {"t": 2, "cases": [{"n": 1}, {"n": 2}]}, expected="6\n")
+    text = evidence(data)[0][2]["text"]
+    assert text.count("t = 2") == 1
+
+
+def test_cut_trace_last_line_is_not_offered_as_a_candidate():
+    events = [{"event_id": "E1", "frame_id": "F1", "line": 1, "kind": "line", "locals": {}},
+              {"event_id": "E2", "frame_id": "F1", "line": 2, "kind": "line", "locals": {"x": 3}}]
+    cut, _ = evidence(report({"status": "ok", "stdout": "5\n"}, {"n": 3}, events=events, expected="6\n",
+                             trace_status="truncated"))
+    assert cut[-1]["authority"] == "observed" and "التتبع جزئي" in cut[-1]["text"]
+    full, _ = evidence(report({"status": "ok", "stdout": "5\n"}, {"n": 3}, events=events, expected="6\n",
+                              trace_status="complete"))
+    assert full[-1]["authority"] == "candidate"
 
 
 def test_exception_hint_points_at_recorded_failure_line():
