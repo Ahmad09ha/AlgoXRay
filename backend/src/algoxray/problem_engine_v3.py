@@ -50,10 +50,15 @@ def core_field_schema():
     def variant(kind,required,optional=None):
         props={"name":name,"kind":{"const":kind},"min":number,"max":number,**required,**(optional or {})}
         return {"type":"object","properties":props,"required":["name","kind","min","max",*required],"additionalProperties":False}
-    flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label}
+    # R7: "allowed" restricts every element to residues of a modulus and/or listed values.
+    allowed={"type":"object","properties":{"mod":{"type":"integer","minimum":2},"residues":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"maxItems":16},
+                                           "values":{"type":"array","items":number,"minItems":1,"maxItems":16}},"additionalProperties":False}
+    flags={"sorted":{"type":"boolean"},"descending":{"type":"boolean"},"unique":{"type":"boolean"},"min_from":label,"max_from":label,"allowed":allowed}
+    # R7: "char_counts" fixes how often listed characters occur in a word.
+    counts={"type":"object","additionalProperties":{"type":"integer","minimum":0}}
     digits={"type":"string","pattern":"^[1-9][0-9]{0,39}$"}
     variants=[variant("int",{}),
-              variant("word",{"alphabet":label},{"length_from":label}),
+              variant("word",{"alphabet":label},{"length_from":label,"char_counts":counts,"subsequence_of":label}),
               variant("word",{"choices":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":100}}}),
               variant("word",{"alphabet":{"const":"0123456789"},"decimal_min":digits,"decimal_max":digits}),
               variant("ints",{"length":{"type":"integer","minimum":0}},flags),
@@ -81,12 +86,14 @@ def schema(core=False):
     return obj({
         "rows":arr(arr(fields,16,1),16,1),
         "repeat":obj({"min":integer,"max":integer,"quote":text(600)}),
-        "relations":arr(obj({"left":text(31),"right":text(31),"op":{"enum":["le","lt","ge","gt","eq"]}}),16),
+        # R7: "ne" and an optional integer offset (left + offset op right: "k <= n-1" is n, k, ge, -1).
+        "relations":arr(obj({"left":text(31),"right":text(31),"op":{"enum":["le","lt","ge","gt","eq","ne"]},"offset":integer},["left","right","op"]),16),
         "output":obj({"policy":{"enum":["tokens","exact","unordered_tokens","float_tokens"]},
                       "tolerance":obj({"abs":{"type":"number"},"rel":{"type":"number"}}),
                       "output_count":integer,"relative_to":{"enum":["max_magnitude","expected"]}},["policy"]),
         "evidence":arr(obj({"field":text(31),"attribute":{"enum":["min","max","alphabet","choices","length","length_from","rows","rows_from","cols","cols_from","ones","separator","required_groups","exclude_repeated_token","max_from_factor","positive_steps_from","flow_role","decimal_min","decimal_max",
-                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset"]},"quote":text(600)}),48),
+                                                                    "vertices_from","count_from","base","directed","simple","connected","tree","acyclic","weights","length_offset","count_offset",
+                                                                    "allowed","char_counts","subsequence_of"]},"quote":text(600)}),48),
         # Guarantees between fields of one input body, in the closed data-only
         # expression language (v4_domain_expr). The compiler verifies them.
         "constraints":arr(obj({"predicate":{"type":"object"},"quote":text(600)}),16),
@@ -190,7 +197,7 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
         for i,c in enumerate(items):
             # The compiler proves syntax, domains and constructibility; it
             # cannot prove that the predicate means what the sentence says.
-            if type(c["quote"]) is not str or not c["quote"].strip() or c["quote"] not in statement:
+            if type(c["quote"]) is not str or not c["quote"].strip() or not constraint_quote_found(c["quote"],statement):
                 pending.append("Unverified guarantee evidence for constraint %d: cite the exact source sentence."%(i+1))
             canonical_notes.append("constraint %d must express exactly: %s"%(i+1,str(c["quote"])[:300]))
     # Derive explicit graph guarantees before validating the model's shape.
@@ -333,6 +340,13 @@ def compile_ir(statement,ir,intake=None,echo_of=None):
                         "canonicalization":canonical_notes,"clause_coverage":public(coverage),"model_notes":model_notes}}
 
 _FLOAT_ONLY=("tolerance","output_count","relative_to")
+
+def constraint_quote_found(quote,statement):
+    """R7: a constraint quotation is in the source, up to typography (TeX dollars, \\le, \\frac{n}{k} as n/k)."""
+    if quote in statement:return True
+    from .v4_clause_coverage import norm,normalized_source
+    q=norm(quote).strip()
+    return len(q)>=3 and re.search(r"(?<![0-9A-Za-z])"+re.escape(q)+r"(?![0-9A-Za-z])",normalized_source(statement).replace("\n"," ")) is not None
 
 def _records_envelope(f):
     cols=f.get("columns") if f.get("kind")=="records" else None
@@ -491,11 +505,15 @@ def _as_records(m,ev,line,count,offset,statement):
         columns=[{"name":n,"kind":"int","min":lst["min"],"max":lst["max"],**{a:lst[a] for a in ("min_from","max_from") if a in lst}} for n in names]
         copied={lst["name"]:names}
     else:raise ValueError("Not a line of integer columns")
-    gone=set(line);kept=[]
+    gone=set(line);kept=[];row_relations=[]
     for r in m.get("relations",[]):
         if not {r.get("left"),r.get("right")}&gone:kept.append(r);continue
+        names=[x["name"] for x in columns]
+        if copied=={} and r.get("left") in names and r.get("right") in names:
+            # R7: a relation between two columns of the line holds in every row (a row relation).
+            row_relations.append(dict(r));continue
         col=next((x for x in columns if x["name"]==r.get("right")),None);left=by_name.get(r.get("left"))
-        if col is None or left is None or left["kind"]!="int" or order.index(left["name"])>=at or r.get("op") not in ("ge","le"):
+        if col is None or left is None or left["kind"]!="int" or order.index(left["name"])>=at or r.get("op") not in ("ge","le") or r.get("offset"):
             raise ValueError("A relation about the line cannot be stated by a record block")
         key="max_from" if r["op"]=="ge" else "min_from"
         if col.get(key,left["name"])!=left["name"]:raise ValueError("Conflicting column bounds")
@@ -508,6 +526,7 @@ def _as_records(m,ev,line,count,offset,statement):
     name=next(x for x in ("rows","records",line[0]+"_rows",line[0]+"_records") if x not in taken)
     rec={"name":name,"kind":"records","min":min(x["min"] for x in columns),"max":max(x["max"] for x in columns),"count_from":count,"columns":columns}
     if offset:rec["count_offset"]=offset
+    if row_relations:rec["relations"]=row_relations
     out=[];placed=False
     for x in fields:
         if x["name"] in gone:
@@ -1495,6 +1514,10 @@ Field kinds:
   only an exact integer larger than 9223372036854775807 is word {alphabet "0123456789", decimal_min, decimal_max as digit strings, min,max = their digit counts}.
   ints = list of integers {min,max per element, length (fixed) or length_from (an earlier int)}; optional sorted, descending, unique only when stated;
     optional min_from/max_from name an earlier int that bounds every element.
+    optional allowed when every element is restricted further: {mod, residues} and/or values,
+    e.g. "a_i is either zero or odd" is allowed {mod:2, residues:[1], values:[0]}; "each a_i is even" is {mod:2, residues:[0]}.
+  word may add char_counts when listed characters occur an exact number of times: "'G' and 'T' appear exactly once" is char_counts {"G":1,"T":1}.
+  word may add subsequence_of = an earlier word when the statement says this word is a subsequence of it.
   matrix {min,max per cell, rows or rows_from, cols or cols_from}. For compact character grids (one string per row without spaces), add alphabet as the complete allowed character string, min=0 and max=len(alphabet)-1. Internal cell values are alphabet indices; stdin is serialized as characters. Cite the alphabet and both dimensions, not derived indices. Do not encode character grids as space-separated integer cells.
   edges = a graph edge list on its own line group, one line "u v" (or "u v w") per edge:
     {vertices_from = earlier int n, count_from = earlier int m, or tree=true for exactly n-1 edges; base 1 (or 0);
@@ -1502,8 +1525,13 @@ Field kinds:
   records = a block of lines with the same integer columns, on its own line group, one row per line ("each of the next m lines holds x_j and y_j"):
     {count_from = earlier int giving the number of lines, optional count_offset for "n-1 lines", columns = [{name, kind "int", min, max, optional min_from/max_from = earlier int}, ...]}.
     Cite each column's min/max by the column's own name. A list whose length is an earlier int plus a constant ("m-1 values c_2, ..., c_m") is ints with length_from m and length_offset -1.
+    Optional, only when stated: a column's sorted/descending/unique (its values over the rows: "the t_i are distinct", "given in chronological order");
+    the block's sorted/descending/unique (whole rows, compared left to right: "the times h m are given in increasing order" is sorted and unique on the block);
+    the block's relations [{left, right, op}] between two columns of the same row, earlier column on the left ("1 <= l_i <= r_i <= n": l le r, both max_from n).
 min/max are the exact source limits, never values seen in samples. Leave out optional attributes the statement does not require.
 Scalar inequalities between two input integers use relations with the earlier field on the left: n then k with k<=n is {left:"n",right:"k",op:"ge"}.
+  A constant goes into offset, meaning left + offset op right: "k <= n-1" is {left:"n",right:"k",op:"ge",offset:-1}; "a > b" is {left:"a",right:"b",op:"gt"}.
+  "distinct integers a, b, c" on one line is op "ne" for every pair: {left:"a",right:"b",op:"ne"}, {left:"a",right:"c",op:"ne"}, {left:"b",right:"c",op:"ne"}.
 If a count t precedes t repeated bodies (test cases or rows), put it in repeat {min,max,quote} and describe ONE body in rows.
 constraints (optional) lists guarantees between fields of ONE input body that field bounds and relations cannot state,
 as {predicate, quote}; quote is the exact source sentence. Do not repeat plain field bounds there.
@@ -1516,7 +1544,9 @@ predicate grammar (JSON, nothing else is accepted):
     | {"prefix_min"|"prefix_max":{"of":"a"}} (smallest/largest running sum of list a over its nonempty prefixes)
     | {"prefix_min"|"prefix_max"|"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}} (running balance of word s; unlisted characters add 0)
   predicate: {"le"|"lt"|"ge"|"gt"|"eq"|"ne":[e,e]} | {"all"|"any":[p,...]} | {"not":p}
+    an operand of a comparison may also be the exact quotient {"ratio":[e,e]} (denominator at least 1)
   example, "the total of all a_i is even": {"eq":[{"mod":[{"sum":"a"},2]},0]}
+  example, "n+m != 0": {"ne":[{"add":[{"ref":"n"},{"ref":"m"}]},0]}; "n/k <= 10^5": {"le":[{"ratio":[{"ref":"n"},{"ref":"k"}]},100000]}
   example, "the string contains at least one digit 7": {"ge":[{"count":{"of":"s","chars":"7"}},1]}
   example, "s is a regular bracket sequence": {"all":[{"ge":[{"prefix_min":{"of":"s","weights":{"(":1,")":-1}}},0]},{"eq":[{"weighted_sum":{"of":"s","weights":{"(":1,")":-1}}},0]}]}
 A matrix field is visible to constraints as its row-major list of cells (alphabet indices for compact character matrices).

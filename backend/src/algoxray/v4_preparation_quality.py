@@ -102,6 +102,8 @@ def finite_bodies(manifest, cap=16):
         # fully assembled count/body input. Never ignore scalar relations.
         if any(not bounds(manifest,f,body)[0]<=body[f["name"]]<=bounds(manifest,f,body)[1]
                for f in manifest["fields"] if f["kind"]=="int"):continue
+        # R7: "ne" relations exclude single values.
+        if any(body[r["right"]]==body[r["left"]]+r.get("offset",0) for r in manifest.get("relations",[]) if r["op"]=="ne"):continue
         out.append(body)
     return out
 

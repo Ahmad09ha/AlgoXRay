@@ -77,8 +77,9 @@ def proposals(package, observed, *, max_cases=6, target_source=None):
         if isinstance(op, ast.NotEq): return a != b
         raise ValueError("Unsupported comparison")
     for rel in m.get("relations", []):
-        cls = {"le":ast.LtE,"lt":ast.Lt,"ge":ast.GtE,"gt":ast.Gt,"eq":ast.Eq}[rel["op"]]
-        base.append(comparison(cls(), variables[rel["left"]], variables[rel["right"]]))
+        cls = {"le":ast.LtE,"lt":ast.Lt,"ge":ast.GtE,"gt":ast.Gt,"eq":ast.Eq,"ne":ast.NotEq}[rel["op"]]
+        # R7: left + offset op right.
+        base.append(comparison(cls(), variables[rel["left"]] + rel.get("offset", 0), variables[rel["right"]]))
     def expr(node, depth=0):
         if depth > 12: raise ValueError("Expression depth limit")
         sub = lambda n: expr(n, depth + 1)

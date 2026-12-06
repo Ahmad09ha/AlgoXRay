@@ -256,9 +256,13 @@ def test_record_repair_refuses_ambiguous_counts_and_unstatable_relations():
     # Samples decide between counts.
     fixed, _, _ = structural_repair(m, {"samples": [{"stdin": "1 2\n1 1\n2 2", "stdout": "0"}]}, [], "")
     assert fixed["fields"][2]["count_from"] == "m"
-    # A relation between two columns cannot be stated by a record block.
+    # R7: a relation between two columns is stated by the block as a row relation.
     related = validate_manifest({**m, "relations": [{"left": "x", "right": "y", "op": "le"}]})
-    assert structural_repair(related, {"samples": [{"stdin": "1 2\n1 1\n2 2", "stdout": "0"}]}, [], "") is None
+    fixed, _, _ = structural_repair(related, {"samples": [{"stdin": "1 2\n1 1\n2 2", "stdout": "0"}]}, [], "")
+    assert fixed["fields"][2]["relations"] == [{"left": "x", "right": "y", "op": "le"}] and "relations" not in fixed
+    # A relation from an earlier integer with an offset is not a column bound: refused.
+    shifted = validate_manifest({**m, "relations": [{"left": "n", "right": "y", "op": "ge", "offset": 1}]})
+    assert structural_repair(shifted, {"samples": [{"stdin": "1 2\n1 1\n2 2", "stdout": "0"}]}, [], "") is None
     # Rows of different widths are not a record block.
     assert structural_repair(m, {"samples": [{"stdin": "1 2\n1 1\n2", "stdout": "0"}]}, [], "") is None
     # A lone first count followed by one line stays a repeat.

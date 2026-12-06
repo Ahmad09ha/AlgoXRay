@@ -20,8 +20,9 @@ def legacy_body(m):
     # Edge lists have their own validator (v4_domain_graph); the legacy body
     # keeps every other field exactly as before. R6: record blocks likewise (v4_records).
     graph={f["name"] for f in m["fields"] if f.get("kind") in ("edges","records")}
+    # R7: "allowed" (ints) and "char_counts" (word) are checked by the V2 runtime as well.
     body={**{k:v for k,v in m.items() if k not in ("schema_version","repeat","relations","fields","constraints")},
-            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS + ("source_max",) and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
+            "fields":[{k:v for k,v in f.items() if k not in FLAGS + ELEMENT_BOUNDS + ("source_max","allowed") and not (f["kind"]=="word" and k in ("length_from","separator","required_groups","exclude_repeated_token","decimal_min","decimal_max","declared_max","char_counts","subsequence_of")) and not (f["kind"]=="matrix" and k=="ones") and not (f["kind"]=="int" and k in ("positive_steps_from","flow_role","declared_max"))} for f in m["fields"] if f["name"] not in graph]}
     if graph:body["lines"]=[row for row in m["lines"] if not set(row)&graph]
     return body
 
@@ -30,10 +31,24 @@ def _scalar_interval(f,values,incoming):
     if "positive_steps_from" in f:
         high=min(high,positive_decimal_steps(values[f["positive_steps_from"]]))
     for r in incoming:
-        x=values[r["left"]];op=r["op"]
+        op=r["op"]
+        if op=="ne":continue  # R7: a single excluded value, see excluded()
+        x=values[r["left"]]+r.get("offset",0)
         if op in ("le","lt","eq"):low=max(low,x+(op=="lt"))
         if op in ("ge","gt","eq"):high=min(high,x-(op=="gt"))
     return low,high
+
+def excluded(values,incoming):
+    """R7: the values that "ne" relations forbid for this scalar (left + offset != right)."""
+    return frozenset(values[r["left"]]+r.get("offset",0) for r in incoming if r["op"]=="ne")
+
+def avoid(value,lo,hi,exclude):
+    """The nearest value in [lo, hi] outside `exclude` (value itself when allowed); None if none."""
+    if not exclude:return value
+    for step in range(len(exclude)+1):
+        for v in (value+step,value-step):
+            if lo<=v<=hi and v not in exclude:return v
+    return None
 
 def bounds(m,f,values):
     return _scalar_interval(f,values,(r for r in m.get("relations",[]) if r["right"]==f["name"]))
@@ -113,6 +128,9 @@ class Extent:
     cols:int|None=None
     decimal:tuple[int,int]|None=None
     columns:tuple|None=None
+    exclude:frozenset|None=None  # R7: values "ne" relations forbid for a scalar
+    relations:tuple|None=None    # R7: row relations generation applies (declared and implied)
+    source:str|None=None         # R7: the word a subsequence is drawn from
 
 class DomainRuntime:
     """Internal plan; callers must pass an admitted manifest.
@@ -145,6 +163,16 @@ class DomainRuntime:
             self.constraints=tuple(self.constraints)+tuple(compile_pred(p,env) for f in self.edges for p in implied_predicates(f))
         self._incoming={f["name"]:[] for f in self.fields}
         for r in self._manifest.get("relations",[]):self._incoming[r["right"]].append(r)
+        # R7: the constructor avoids values that have no legal completion (generation_plan);
+        # empty for every manifest whose prefix proof holds as declared, and never used to validate.
+        self._generation={};self._rows={}
+        if not declared and (self._manifest.get("relations") or any(f["kind"]=="records" and f.get("relations") for f in self.fields)):
+            from .v4_domain_proof import generation_bounds
+            try:plan=generation_bounds(list(self.fields),self._manifest.get("relations",[]))
+            except (ValueError,KeyError):plan={}
+            if plan:
+                self._generation=plan["bounds"];self._rows=plan["rows"]
+                for r in plan["relations"]:self._incoming[r["right"]].append(r)
 
     def resolve(self,f,values):
         kind=f["kind"];lo,hi=f["min"],f["max"]
@@ -154,9 +182,26 @@ class DomainRuntime:
             return Extent(base,base+n-1,rows=edge_count(f,values),cols=n)
         if kind=="records":
             from .v4_records import row_count,column_bounds
-            return Extent(lo,hi,rows=row_count(f,values),columns=column_bounds(f,values))
+            columns=column_bounds(f,values)
+            if f["name"] not in self._rows:
+                return Extent(lo,hi,rows=row_count(f,values),columns=columns)
+            # R7: the generation plan narrows columns by the values drawn so far (x <= n-1 in
+            # "1 <= x < y <= n") and adds the implied relations between columns of a row.
+            names=[c["name"] for c in f["columns"]];bounds=[list(x) for x in columns]
+            for j,c in enumerate(f["columns"]):
+                g=self._generation.get(c["name"])
+                if g:bounds[j]=[max(bounds[j][0],g[0]),min(bounds[j][1],g[1])]
+            inner=[]
+            for r in self._rows[f["name"]]:
+                if r["left"] in names:inner.append(r);continue
+                x=values[r["left"]]+r.get("offset",0);j=names.index(r["right"])
+                if r["op"]=="le":bounds[j][0]=max(bounds[j][0],x)
+                if r["op"]=="ge":bounds[j][1]=min(bounds[j][1],x)
+            return Extent(lo,hi,rows=row_count(f,values),columns=tuple(map(tuple,bounds)),relations=tuple(f["relations"])+tuple(inner))
         if kind=="int":
             lo,hi=_scalar_interval(f,values,self._incoming[f["name"]])
+            if f["name"] in self._generation:
+                lo,hi=max(lo,self._generation[f["name"]][0]),min(hi,self._generation[f["name"]][1])
             # Graph size constraints must shape scalar draws before allocating
             # edges. In particular n=1 implies m=0 for a simple graph.
             from .v4_domain_graph import count_interval,vertex_interval,GraphInfeasible
@@ -179,8 +224,12 @@ class DomainRuntime:
                     else:mlo=mhi=edge["count"]
                     lo,hi=vertex_interval(edge,lo,hi,mlo,mhi)
             if lo>hi:raise GraphInfeasible("No feasible graph edge count for selected vertex count")
+            if any(r["op"]=="ne" for r in self._incoming[f["name"]]):
+                return Extent(lo,hi,exclude=excluded(values,self._incoming[f["name"]]))
         elif kind=="word":
             lo,hi=word_bounds(f,values)
+            if "subsequence_of" in f:
+                return Extent(lo,hi,source=values[f["subsequence_of"]])
             return Extent(lo,hi,decimal=decimal_bounds(f) if "decimal_min" in f else None)
         elif kind=="ints":
             lo,hi=element_bounds(f,values)
@@ -208,13 +257,22 @@ class DomainRuntime:
                 if f.get("sorted") and any(a>b for a,b in zip(v,v[1:])):raise ValueError("List must be non-decreasing: "+name)
                 if f.get("descending") and any(a<b for a,b in zip(v,v[1:])):raise ValueError("List must be non-increasing: "+name)
                 if f.get("unique") and len(set(v))!=len(v):raise ValueError("List must be unique: "+name)
+                if "allowed" in f:
+                    from .v4_value_sets import allowed_ok
+                    if not all(allowed_ok(f["allowed"],x) for x in v):raise ValueError("Element value not allowed: "+name)
             elif f["kind"]=="matrix":
                 if not matrix_valid(f,v):raise ValueError("Matrix ones count violated: "+name)
             elif f["kind"]=="word":
                 if not word_valid(f,v):
                     raise ValueError(("Exact decimal range violated: " if "decimal_min" in f else "Separated word syntax violated: " if "separator" in f else "Repeated-token-only word forbidden: " if "exclude_repeated_token" in f else "Required word group missing: ")+name)
                 if "length_from" in f and not d.lo<=len(v)<=d.hi:raise ValueError("Dependent word length violated: "+name)
-            elif f["kind"]=="int" and not d.lo<=v<=d.hi:raise ValueError("Scalar relation violated: "+name)
+                if "char_counts" in f:
+                    from .v4_value_sets import counts_ok
+                    if not counts_ok(f,v):raise ValueError("Character count violated: "+name)
+                if "subsequence_of" in f:
+                    from .v4_value_sets import is_subsequence
+                    if not is_subsequence(v,c[f["subsequence_of"]]):raise ValueError("Not a subsequence of %s: %s"%(f["subsequence_of"],name))
+            elif f["kind"]=="int" and (not d.lo<=v<=d.hi or (d.exclude and v in d.exclude)):raise ValueError("Scalar relation violated: "+name)
         if self.constraints:
             from .v4_domain_constraints import check
             check(self.constraints,self.fields,c)
@@ -323,18 +381,36 @@ def construct(runtime,rng,level,patterns=None,*,edge_biased=False,scalar_overrid
         return position(lo,hi,level,rng)
     def choose(f,d):
         kind=f["kind"]
+        value=_choose(f,d)
+        # R7: value sets and character counts are imposed constructively on the drawn value.
+        if kind=="ints" and "allowed" in f:
+            from .v4_value_sets import shape_list
+            return shape_list(f,value,d.lo,d.hi)
+        if kind=="word" and "char_counts" in f:
+            from .v4_value_sets import shape_word
+            return shape_word(f,value,rng)
+        if kind=="word" and "subsequence_of" in f:
+            from .v4_value_sets import shape_subsequence
+            return shape_subsequence(value,d.source,rng)
+        return value
+    def _choose(f,d):
+        kind=f["kind"]
         if kind=="edges":
             from .v4_domain_graph import build_edges,extent_values
             return build_edges(f,extent_values(f,d),level,rng)
         if kind=="records":
             if d.rows<0:raise ValueError("Negative record count")
+            from .v4_records import has_order,build_rows
+            if has_order(f):return build_rows(f,d,level,rng,number,edge_biased)
             return [[number(lo,hi) for lo,hi in d.columns] for _ in range(d.rows)]
         if kind=="int":
             if f["name"] in scalar_overrides:
                 value=scalar_overrides[f["name"]]
-                if not d.lo<=value<=d.hi:raise ValueError("Scalar override outside legal interval")
+                if not d.lo<=value<=d.hi or (d.exclude and value in d.exclude):raise ValueError("Scalar override outside legal interval")
                 return value
-            return number(d.lo,d.hi)
+            value=number(d.lo,d.hi)
+            # R7: a value a "ne" relation forbids moves to the nearest allowed one (no extra draw).
+            return avoid(value,d.lo,d.hi,d.exclude) if d.exclude else value
         if kind=="word":
             if edge_biased:
                 return str(number(*d.decimal)) if d.decimal else word_value(f,rng,number(d.lo,d.hi))

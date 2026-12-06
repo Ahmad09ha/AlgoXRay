@@ -83,6 +83,17 @@ def validate_manifest(m):
             if (type(f["source_max"]) is not int or not high<f["source_max"]<=MAX_INTEGER or type(follows) is not str
                     or "declared_max" not in prior.get(follows,{})):
                 raise ValueError("A source_max needs a larger value on a list or word that follows a capped integer")
+        # R7: element value sets of a list and exact character counts of a word (v4_value_sets).
+        if "allowed" in f:
+            from .v4_value_sets import validate_allowed
+            validate_allowed(f)
+        if "char_counts" in f:
+            from .v4_value_sets import validate_counts
+            src=prior.get(f.get("length_from")) if type(f.get("length_from")) is str else None
+            validate_counts(f,*((src["min"],src.get("declared_max",src["max"])) if src else (low,f.get("declared_max",high))))
+        if "subsequence_of" in f:
+            from .v4_value_sets import validate_subsequence
+            validate_subsequence(f,prior)
         if f["kind"]=="int" and "positive_steps_from" in f:
             key=f["positive_steps_from"]
             source=prior.get(key) if type(key) is str else None
@@ -181,19 +192,23 @@ def validate_manifest(m):
     positions={f["name"]:i for i,f in enumerate(m["fields"])}
     seen=set()
     for r in relations:
-        if (type(r) is not dict or set(r)!={"left","right","op"} or
-                any(type(x) is not str for x in r.values()) or r["op"] not in OPS or
+        # R7: op "ne" and an integer offset ("k <= n-1" is n + (-1) >= k) are optional.
+        if (type(r) is not dict or not {"left","right","op"}<=set(r)<={"left","right","op","offset"} or
+                any(type(r[k]) is not str for k in ("left","right","op")) or r["op"] not in OPS|{"ne"} or
+                ("offset" in r and (type(r["offset"]) is not int or r["offset"]==0 or abs(r["offset"])>MAX_INTEGER)) or
                 r["left"] not in prior or r["right"] not in prior or
                 prior[r["left"]]["kind"]!="int" or prior[r["right"]]["kind"]!="int" or
                 positions[r["left"]]>=positions[r["right"]]):
             raise ValueError("Relations must compare earlier and later integer fields")
-        key=(r["left"],r["right"],r["op"])
+        key=(r["left"],r["right"],r["op"],r.get("offset",0))
         if key in seen:raise ValueError("Duplicate relation")
         seen.add(key)
     # Prove totality over the legal scalar prefix rather than treating
     # correlated bounds as independent or using per-problem exceptions.
-    from .v4_domain_proof import prove_constructible
-    prove_constructible([f for f in m["fields"] if f["kind"]!="edges"],relations)
+    # R7: values with no legal completion (a = 1 in "1 <= a, b", "a > b") are left to
+    # generation_bounds, which the constructor uses; the declared bounds stay as stated.
+    from .v4_domain_proof import generation_bounds
+    generation_bounds([f for f in m["fields"] if f["kind"]!="edges"],relations)
     # Conservative serialized bytes including empty list lines and separators.
     total=len(m["lines"])+len(m["fields"]);cells=0
     for f in m["fields"]:
@@ -256,6 +271,9 @@ def draw_volume(m):
 def strategy(m):
     from hypothesis import strategies as st
     maxima={f["name"]:f["max"] for f in m["fields"]}
+    # R7: value sets and character counts are imposed by the seeded constructor.
+    if any("allowed" in f or "char_counts" in f or "subsequence_of" in f for f in m["fields"]):
+        return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     if ("repeat" in m and draw_volume(m)>HYPOTHESIS_DRAWS) or m.get("repeat",{}).get("max",0)>1000 or any(f["kind"] in ("edges","records") for f in m["fields"]) or any(f["kind"]=="ints" and (f["length"] if "length" in f else maxima[f["length_from"]])>1000 for f in m["fields"]):
         return st.integers(0,2**32-1).map(lambda seed:next(generate(m,seed,1,random_only=True)))
     runtime=DomainRuntime(m)
@@ -263,7 +281,11 @@ def strategy(m):
     def cases(draw):
         def choose(f,d):
             lo,hi=d.lo,d.hi;kind=f["kind"];numbers=st.integers(lo,hi)
-            if kind=="int":v=draw(numbers)
+            if kind=="int":
+                v=draw(numbers)
+                if d.exclude:
+                    from .v4_domain_runtime import avoid
+                    v=avoid(v,lo,hi,d.exclude)
             elif kind=="word":
                 if d.decimal:v=str(draw(st.integers(*d.decimal)))
                 elif "separator" in f:

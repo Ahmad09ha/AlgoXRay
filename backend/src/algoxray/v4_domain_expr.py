@@ -26,8 +26,13 @@ Expression forms (exactly one key per object, except integer literals):
 Predicate forms:
   {"le"|"lt"|"ge"|"gt"|"eq"|"ne": [e1, e2]}
   {"all"|"any": [p1, ...]}  (1..16)   {"not": p}
+R7: an operand of a comparison may be an exact quotient {"ratio": [e1, e2]}:
+the rational number e1/e2, with e2 >= 1 for every declared value. "n/k <= 10^5"
+is {"le": [{"ratio": [{"ref": "n"}, {"ref": "k"}]}, 100000]}. It is compared
+exactly (never rounded) and accepted nowhere else.
 """
 from dataclasses import dataclass
+from fractions import Fraction
 import re
 
 MAX_ABS=10**40
@@ -111,6 +116,7 @@ class Expr:
         if op=="count_mod":return {"count":{"of":a[0],"mod":[a[1],a[2]]}}
         if op in _SCAN:return {op:{"of":a[0]} if a[1] is None else {"of":a[0],"weights":dict(a[1])}}
         if op in _NARY or op in ("sub","mul"):return {op:[x.describe() for x in a]}
+        if op=="ratio":return {op:[x.describe() for x in a]}
         if op in ("div","mod"):return {op:[a[0].describe(),a[1]]}
         return {op:a[0].describe()}
 
@@ -309,12 +315,24 @@ class _Compiler:
         op,arg=next(iter(raw.items()))
         if op in COMPARISONS:
             _require(type(arg) is list and len(arg)==2,"A comparison needs exactly two operands")
-            return Pred(op,(self.expr(arg[0],depth+1),self.expr(arg[1],depth+1)))
+            return Pred(op,(self.operand(arg[0],depth+1),self.operand(arg[1],depth+1)))
         if op in ("all","any"):
             _require(type(arg) is list and 1<=len(arg)<=MAX_PREDICATES,"Expected 1..16 predicates")
             return Pred(op,tuple(self.pred(x,depth+1) for x in arg))
         if op=="not":return Pred(op,(self.pred(arg,depth+1),))
         raise ExprError("Unknown predicate operator: "+str(op)[:40])
+
+    def operand(self,raw,depth):
+        """A comparison operand: an integer expression or an exact quotient (R7)."""
+        if not (type(raw) is dict and len(raw)==1 and "ratio" in raw):
+            return self.expr(raw,depth)
+        self.tick(depth)
+        arg=raw["ratio"]
+        _require(type(arg) is list and len(arg)==2,"ratio needs a numerator and a denominator")
+        a,b=self.expr(arg[0],depth+1),self.expr(arg[1],depth+1)
+        _require(b.lo>=1,"ratio requires a denominator that is at least 1 for every declared value")
+        corners=[Fraction(x,y) for x in (a.lo,a.hi) for y in (b.lo,b.hi)]
+        return _bounded("ratio",(a,b),min(corners),max(corners))
 
 def compile_expr(raw,env):
     """Compile an integer expression against the fields visible at this point."""
@@ -360,6 +378,10 @@ def _eval(e,scope):
     if op=="max":return max(_eval(x,scope) for x in a)
     if op=="sub":return _eval(a[0],scope)-_eval(a[1],scope)
     if op=="mul":return _eval(a[0],scope)*_eval(a[1],scope)
+    if op=="ratio":
+        den=_eval(a[1],scope)
+        _require(den>=1,"ratio with a denominator below 1")
+        return Fraction(_eval(a[0],scope),den)
     if op=="div":return _eval(a[0],scope)//a[1]
     if op=="mod":return _eval(a[0],scope)%a[1]
     value=_eval(a[0],scope)
