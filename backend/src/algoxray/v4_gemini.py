@@ -138,10 +138,10 @@ def _provider_for_uncached(model,cloud_consent=False):
     if model==GROQ_MODEL:
         if cloud_consent is not True:raise ProviderError("cloud_consent_required")
         return GroqProvider()
-    from .v4_openrouter import MODEL,OpenRouterProvider
-    if model==MODEL:
+    from .v4_openrouter import MODELS as OPENROUTER_MODELS,OpenRouterProvider
+    if model in OPENROUTER_MODELS:
         if cloud_consent is not True:raise ProviderError("cloud_consent_required")
-        return OpenRouterProvider()
+        return OpenRouterProvider(model=model)
     if model in MODELS:
         if cloud_consent is not True:raise ProviderError("cloud_consent_required")
         return GeminiProvider(model)

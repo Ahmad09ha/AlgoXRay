@@ -45,7 +45,7 @@ def do_import(args):
 def do_understand(args):
     from algoxray.problem_engine_v3 import understand, CompileError
     from verify_dynamic_journey import SerialModel
-    SerialModel.model = args.model
+    SerialModel.model, SerialModel.consent, SerialModel.min_interval = args.model, args.cloud_consent, args.min_interval
     args.output.mkdir(parents=True, exist_ok=True)
     for p in selection(args.selection, args.group, args.only):
         out = args.output / (p["id"] + ".json")
@@ -90,6 +90,8 @@ def main():
     a.add_argument("--model", default="qwen2.5-coder:7b")
     a.add_argument("--delay", type=float, default=4.0)
     a.add_argument("--again", action="store_true")
+    a.add_argument("--cloud-consent", action="store_true", help="Owner consent to send statements and samples to a cloud model")
+    a.add_argument("--min-interval", type=float, default=0.0, help="Seconds between model calls (provider rate limits)")
     args = a.parse_args()
     (do_import if args.step == "import" else do_understand)(args)
 
