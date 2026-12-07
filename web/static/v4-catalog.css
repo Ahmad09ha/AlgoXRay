@@ -66,6 +66,13 @@
 #selected-tags li { padding: 2px 8px; border-radius: 5px; background: var(--workspace-accent-tint); color: var(--workspace-accent-strong); font-size: .78rem; overflow-wrap: anywhere; }
 .problem-body { min-width: 0; }
 #statement { white-space: pre-line; overflow-wrap: anywhere; max-height: 255px; overflow: auto; margin: 0; padding-block: 4px; }
+/* Owner request 2026-12-07: the statement sits under the editor across the full width, so it is
+   readable and the problem picker column stays short. */
+.problem-statement { grid-column: 1 / -1; display: grid; gap: 10px; }
+.problem-statement h2 { margin: 0; font-size: 1.05rem; }
+.problem-statement #statement { max-height: min(60vh, 560px); font-size: 1rem; line-height: 1.75; }
+.problem-statement #problem-format { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 18px; }
+.problem-statement #problem-format dd { font-size: .9rem; }
 #problem-format { background: var(--workspace-bg); border-radius: 7px; padding: 8px 10px; margin: 12px 0 0; }
 #problem-format > div { display: grid; grid-template-columns: minmax(74px, .7fr) minmax(0, 1fr); gap: 5px; align-items: baseline; }
 #problem-format dt { color: var(--workspace-muted); font-size: .78rem; }

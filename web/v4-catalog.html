@@ -6,7 +6,7 @@
   <title>كتالوج المسائل | AlgoXRay</title>
   <link rel="stylesheet" href="/static/v4.css">
   <link rel="stylesheet" href="/static/v4-workspace-theme.css">
-<link rel="stylesheet" href="/static/v4-catalog.css?rev=14">
+<link rel="stylesheet" href="/static/v4-catalog.css?rev=15">
   <script src="/static/v4-catalog-plot.js" defer></script>
 <script src="/static/v4-graph-layout.js?rev=2" defer></script>
 <script src="/static/v4-catalog-diagrams.js?rev=11" defer></script>
@@ -47,17 +47,6 @@
       <select id="problem" dir="auto" aria-describedby="problem-count statement" disabled></select>
       <small id="problem-count" role="status"></small>
       <ul id="selected-tags" aria-label="تاغات المسألة" hidden></ul>
-      <div class="problem-body">
-        <p id="statement" aria-live="polite">عم نحمّل المسائل…</p>
-        <dl id="problem-format" hidden>
-          <div><dt>صيغة المدخل</dt><dd id="format-input"></dd></div>
-          <div><dt>صيغة الخرج</dt><dd id="format-output"></dd></div>
-        </dl>
-      </div>
-      <div class="problem-footer">
-        <a id="problem-link" target="_blank" rel="noopener" hidden>نص المسألة الأصلي</a>
-        <small id="trust"></small>
-      </div>
     </aside>
     <form class="panel editor" id="editor">
       <div class="editor-heading">
@@ -104,6 +93,20 @@
         <span id="status" role="status"></span>
       </div>
     </form>
+    <section id="problem-statement" class="panel problem-statement" aria-labelledby="statement-title">
+      <h2 id="statement-title">نص المسألة</h2>
+      <div class="problem-body">
+        <p id="statement" aria-live="polite">عم نحمّل المسائل…</p>
+        <dl id="problem-format" hidden>
+          <div><dt>صيغة المدخل</dt><dd id="format-input"></dd></div>
+          <div><dt>صيغة الخرج</dt><dd id="format-output"></dd></div>
+        </dl>
+      </div>
+      <div class="problem-footer">
+        <a id="problem-link" target="_blank" rel="noopener" hidden>نص المسألة الأصلي</a>
+        <small id="trust"></small>
+      </div>
+    </section>
   </section>
   <section class="panel catalog-results" id="results" hidden>
     <header class="result-head">
