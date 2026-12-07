@@ -51,7 +51,8 @@
 .story-label { direction: ltr; unicode-bidi: isolate; font-size: .82rem; }
 .story-count { margin-inline-start: auto; color: var(--workspace-muted); font-size: .78rem; }
 .story-recursion, .story-tables { margin-top: 14px; }
-.story-rec-scroll { overflow-x: auto; border: 1px solid var(--workspace-line); border-radius: 10px; background: var(--workspace-surface); padding: 6px; }
+/* AX-R8-002: deep recursion trees scroll inside a capped box instead of stretching the page. */
+.story-rec-scroll { overflow: auto; max-height: min(55vh, 460px); border: 1px solid var(--workspace-line); border-radius: 10px; background: var(--workspace-surface); padding: 6px; }
 .story-rec-svg { display: block; height: auto; max-width: none; direction: ltr; }
 .story-rec-svg .rec-edge { stroke: #9aa5b1; stroke-width: 1.5; }
 .story-rec-svg .rec-edge.future { stroke-dasharray: 3 4; opacity: .35; }

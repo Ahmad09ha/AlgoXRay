@@ -286,6 +286,15 @@
     const scroller = el("div", "story-rec-scroll");
     scroller.append(svg);
     box.append(scroller, legend);
+    // AX-R8-002: a deep recursion (DFS over a grid) drew a tree over 1400px tall. The tree now
+    // scrolls inside a capped box, kept on the call that is running at this step.
+    requestAnimationFrame(() => {
+      const active = [...svg.querySelectorAll(".rec-node.active")].pop();
+      if (!active || !scroller.isConnected) return;
+      const a = active.getBoundingClientRect(), s = scroller.getBoundingClientRect();
+      scroller.scrollTop += (a.top + a.height / 2) - (s.top + s.height / 2);
+      scroller.scrollLeft += (a.left + a.width / 2) - (s.left + s.width / 2);
+    });
     if (rec.truncated) box.append(el("p", "story-muted", "الشجرة مقتطعة: عرضنا أول " + calls.length + " استدعاء."));
   }
 

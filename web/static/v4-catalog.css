@@ -84,6 +84,9 @@
 .problem-statement #statement { max-height: min(60vh, 560px); font-size: 1rem; line-height: 1.75; }
 .problem-statement #problem-format { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 18px; }
 .problem-statement #problem-format dd { font-size: .9rem; }
+/* AX-R8-001: each line of the statement takes its own direction from its first strong letter,
+   so English lines read left to right (punctuation at the end) and Arabic lines stay RTL. */
+.problem-statement #statement, .problem-statement #problem-format dd { unicode-bidi: plaintext; text-align: start; }
 #problem-format { background: var(--workspace-bg); border-radius: 7px; padding: 8px 10px; margin: 12px 0 0; }
 #problem-format > div { display: grid; grid-template-columns: minmax(74px, .7fr) minmax(0, 1fr); gap: 5px; align-items: baseline; }
 #problem-format dt { color: var(--workspace-muted); font-size: .78rem; }
@@ -200,7 +203,8 @@
 .diagram-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
 .diagram-picker select { min-height: 39px; padding: 5px 9px; }
 #input-diagram { background: var(--workspace-bg); }
-#diagram-graph { min-width: 0; width: 100%; max-width: 560px; margin: 0 auto; }
+/* AX-R8-002: a graph with many vertices gets a larger canvas; keep it within the screen. */
+#diagram-graph { min-width: 0; width: 100%; max-width: 560px; max-height: min(65vh, 560px); margin: 0 auto; }
 #diagram-overlay-picker { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0; }
 #diagram-overlay-picker[hidden] { display: none; }
 #diagram-overlay-picker select { min-height: 39px; padding: 5px 9px; max-width: 100%; }

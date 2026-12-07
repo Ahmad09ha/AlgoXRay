@@ -949,8 +949,11 @@ window.CatalogDiagrams = (() => {
       if (structure.kind === "graph") paintGraph();
       else {
         info.replaceChildren();
-        by("diagram-note").textContent = structure.kind === "array" && structure.size > structure.values.length ?
-          "أول " + structure.values.length + " عنصرًا من أصل " + structure.size + " في المدخل." : "القيم من المدخل المجرّب.";
+        // AX-R8-008: the drawing is the input as read, not the program's array at this step.
+        const asRead = structure.kind === "array" ?
+          " هذه المصفوفة كما قُرئت من المدخل، قبل أن يغيّرها الكود؛ قيمها عند هذه الخطوة في «القيم المرصودة»." : "";
+        by("diagram-note").textContent = (structure.kind === "array" && structure.size > structure.values.length ?
+          "أول " + structure.values.length + " عنصرًا من أصل " + structure.size + " في المدخل." : "القيم من المدخل المجرّب.") + asRead;
       }
     }
     if (showInput && structure.source === "sample") {
