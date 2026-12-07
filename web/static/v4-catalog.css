@@ -69,6 +69,12 @@
 /* Owner request 2026-12-07: the statement sits under the editor across the full width, so it is
    readable and the problem picker column stays short. */
 .problem-statement { grid-column: 1 / -1; display: grid; gap: 10px; }
+/* Owner request: the picker and the editor are one row of equal height; the code area grows
+   to fill the editor panel instead of leaving empty space, and the statement starts right below. */
+.catalog-input > .problem, .catalog-input > #editor { align-self: stretch; }
+.catalog-input > #editor { display: flex; flex-direction: column; }
+.catalog-input > #editor .editor-shell { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.catalog-input > #editor .editor-buffer { flex: 1 1 auto; height: auto; min-height: clamp(220px, 28vh, 380px); }
 .problem-statement h2 { margin: 0; font-size: 1.05rem; }
 .problem-statement #statement { max-height: min(60vh, 560px); font-size: 1rem; line-height: 1.75; }
 .problem-statement #problem-format { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 18px; }
