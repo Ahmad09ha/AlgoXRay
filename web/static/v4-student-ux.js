@@ -142,7 +142,9 @@ window.StudentUX = (() => {
       grid.append(box("المتوقع", witness?.reference?.stdout ?? witness?.reference?.known_expected ?? "—", "expected"));
       grid.append(box("خرج حلّك", student.stdout || student.status || "—", "actual"));
       host.dataset.layout = "case";
-      actions.push(action("وين صار الغلط؟", () => openTab("trace", by("code-story") && !by("code-story").hidden ? "code-story" : null), true));
+      // AX-R8-004: jump to the step where the wrong answer is printed (or the crash), not to step 0.
+      actions.push(action("وين صار الغلط؟", () => window.FailureFocus ? window.FailureFocus.focusFailure() :
+        openTab("trace", by("code-story") && !by("code-story").hidden ? "code-story" : null), true));
       actions.push(action("التلميحات", () => openTab("hints")));
       actions.push(action("\u0639\u062f\u0651\u0644 \u0627\u0644\u0643\u0648\u062f \u0648\u062d\u0644\u0651\u0644 \u0645\u0646 \u062c\u062f\u064a\u062f", () => { const field=by("student-source"); field.scrollIntoView({block:"center"}); field.focus(); }));
       host.append(el("h3", "ux-summary-title", title), el("p", "ux-summary-detail", detail), grid);

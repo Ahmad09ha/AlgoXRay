@@ -106,6 +106,7 @@ function filterProblems(preferred = by("problem").value, chooseFirst = true) {
 function clearResult() {
   current = performanceReport = selectedWitness = judgmentWitness = null;
   by("results").hidden = true;
+  window.FailureFocus?.clear();
   text("status", "");
 }
 
@@ -713,6 +714,15 @@ function focusTrace(position) {
   (by("execution-map").hidden ? by("tab-trace") : by("step")).focus();
 }
 
+// AX-R8-006: bring the result into view only once the page has settled (busy state cleared,
+// summary, diagrams and tabs laid out); scrolling right after render() landed short because
+// content above the result kept changing height afterwards.
+function revealResult() {
+  const target = by("results");
+  if (!target || target.hidden) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => target.scrollIntoView({block: "start"})));
+}
+
 async function start(mode) {
   if (run) return;
   const problem = problems.find(item => item.id === by("problem").value);
@@ -729,6 +739,7 @@ async function start(mode) {
   body.defer_ai = true;
   clearResult();
   run = body.analysis_id;
+  let reveal = false;
   setBusy(true);
   text("status", mode === "trace" ? "تشغيل المدخل المحدد وجمع التتبّع…" : "تشغيل الاختبارات والبحث عن حالة فشل…");
   try {
@@ -737,7 +748,7 @@ async function start(mode) {
     const { explanation_key: key, ...analysis } = result;
     render(analysis, mode);
     by("verdict").focus({preventScroll: true});
-    by("results").scrollIntoView({block: "start"});
+    reveal = true;
     if (key) void attachModelExplanation(analysis, key);
     text("status", "");
   } catch (error) {
@@ -745,6 +756,7 @@ async function start(mode) {
   } finally {
     run = null;
     setBusy(false);
+    if (reveal) revealResult();
   }
 }
 
