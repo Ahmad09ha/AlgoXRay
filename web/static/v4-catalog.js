@@ -61,10 +61,26 @@ function filterProblems(preferred = by("problem").value, chooseFirst = true) {
   const term = searchKey(by("problem-search").value);
   const tag = searchKey(by("problem-tag").value);
   const select = by("problem");
-  const matches = problems.filter(problem =>
-    (!tag || problem.tags.some(label => searchKey(label) === tag)) &&
-    [problem.code, problem.title, problem.id, ...problem.tags].some(value => value && searchKey(value).includes(term))
-  );
+  // AX-R8-007: search only what the student sees. The internal package id ("v3_…" hash) is
+  // matched only when typed in full; a problem code matches from its start ("79" finds 79A,
+  // not 1795B). Best matches come first: exact code, code prefix, title, tags.
+  const rank = problem => {
+    if (!term) return 1;
+    const code = searchKey(problem.code || "");
+    if (code === term || searchKey(problem.id || "") === term) return 4;
+    if (code && code.startsWith(term)) return 3;
+    const title = searchKey(problem.title || "");
+    if (title.includes(term) && !(code && title.startsWith(code) && !title.slice(code.length).includes(term))) return 2;
+    // Difficulty tags ("*1300") match only as a whole rating, so "1" does not list every problem.
+    return problem.tags.some(label => {
+      const key = searchKey(label);
+      return key.startsWith("*") ? key === term || key.slice(1) === term : key.includes(term);
+    }) ? 1 : 0;
+  };
+  const ranked = problems.map((problem, index) => ({problem, index, score: rank(problem)}))
+    .filter(item => item.score > 0 && (!tag || item.problem.tags.some(label => searchKey(label) === tag)));
+  if (term) ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  const matches = ranked.map(item => item.problem);
   const placeholder = new Option("\u0627\u062e\u062a\u0631 \u0645\u0633\u0623\u0644\u0629", "");
   placeholder.disabled = true;
   placeholder.hidden = matches.length > 0;

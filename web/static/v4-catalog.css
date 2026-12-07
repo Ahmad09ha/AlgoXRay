@@ -60,9 +60,11 @@
 .catalog button:disabled { cursor: not-allowed; }
 .catalog .primary { background: var(--workspace-accent); border-color: var(--workspace-accent); color: #fff; padding-inline: 20px; }
 .catalog .primary:hover:not(:disabled) { background: var(--workspace-accent-strong); color: #fff; }
-.problem { display: grid; gap: 11px; }
+/* AX-R8-003: the picker keeps its natural height; spare height must never be shared out among
+   the search box, tag select and tag chips. */
+.problem { display: grid; gap: 11px; align-content: start; }
 .catalog .problem select, #problem-search { width: 100%; padding: 8px 11px; min-height: 43px; }
-#selected-tags { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; margin: 0; }
+#selected-tags { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 5px; list-style: none; padding: 0; margin: 0; }
 #selected-tags li { padding: 2px 8px; border-radius: 5px; background: var(--workspace-accent-tint); color: var(--workspace-accent-strong); font-size: .78rem; overflow-wrap: anywhere; }
 .problem-body { min-width: 0; }
 #statement { white-space: pre-line; overflow-wrap: anywhere; max-height: 255px; overflow: auto; margin: 0; padding-block: 4px; }
@@ -71,7 +73,10 @@
 .problem-statement { grid-column: 1 / -1; display: grid; gap: 10px; }
 /* Owner request: the picker and the editor are one row of equal height; the code area grows
    to fill the editor panel instead of leaving empty space, and the statement starts right below. */
-.catalog-input > .problem, .catalog-input > #editor { align-self: stretch; }
+/* AX-R8-003: the editor still grows to at least the picker's height (short code leaves no gap),
+   but the picker no longer stretches with long code; it stays in view while the code scrolls. */
+.catalog-input > #editor { align-self: stretch; }
+.catalog-input > .problem { align-self: start; position: sticky; top: 12px; }
 .catalog-input > #editor { display: flex; flex-direction: column; }
 .catalog-input > #editor .editor-shell { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .catalog-input > #editor .editor-buffer { flex: 1 1 auto; height: auto; min-height: clamp(220px, 28vh, 380px); }
@@ -343,6 +348,7 @@
 @media (max-width: 740px) {
   .catalog-header-inner { flex-wrap: wrap; gap: 11px; }
   .catalog-input { grid-template-columns: minmax(0, 1fr); }
+  .catalog-input > .problem { position: static; }
   .problem-body { max-height: none; }
 }
 @media (max-width: 480px) {
