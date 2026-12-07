@@ -177,6 +177,19 @@ def test_correct_solution_is_never_turned_into_a_witness():
     assert "reduction" not in result
 
 
+def test_example_for_a_passing_solution_is_a_real_drawable_case():
+    # Tests run smallest first; the example shown must not be the trivial first one but the
+    # largest passing input that is still drawable (or a published sample).
+    log = []
+    p = package(test_plan={"version": 1, "patterns": {}})
+    result = analyze_package(p, GOOD, generator="catalog", count=6, reduce_calls=16, capture_example=True, run=worker(log))
+    assert result["status"] == "no_witness_found"
+    shown = len(result["example_observation"]["witness"]["stdin"].encode())
+    executed = sorted({size for source, size, limit in log if source == GOOD and size <= v4_engine.EXAMPLE_MAX_BYTES})
+    assert shown <= v4_engine.EXAMPLE_MAX_BYTES
+    assert len(executed) > 1 and shown == executed[-1] and shown > executed[0], (shown, executed)
+
+
 def test_traced_prefix_kept_when_traced_run_exceeds_worker_limit():
     log = []
     case = big_case(3000, 3000)

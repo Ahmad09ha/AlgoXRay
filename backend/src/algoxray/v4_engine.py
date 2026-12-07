@@ -13,6 +13,10 @@ from .v4_loop_observations import with_loops
 from .v4_diagnostic_context import diagnose_execution
 from .v4_compare import rank
 from .v4_cfg import output_chain
+
+# Largest passing input (bytes) shown as the example of a solution with no failure: big enough
+# to be a real case, small enough for the graph/grid drawings (≤24 vertices) and a full trace.
+EXAMPLE_MAX_BYTES = 400
 from .v4_guidance import hypothesis_cases,suggestions,classify_probe
 from .v4_provider import OllamaProvider,DIAGNOSIS_SCHEMA,check_hypotheses,check_facts,ProviderError,bounded_propose
 
@@ -236,6 +240,11 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
         cases = ((candidate, None) for candidate in candidates)
     ledger.enter("search")
     seen=set();found=None;example=None;inconclusive=Counter();first_inconclusive=None
+    example_rank_best=None
+    def example_rank(proposal, result):
+        published = bool(proposal) and (proposal.get("origin") == "published" or proposal.get("level") == "published")
+        size = len(result.get("stdin") or "")
+        return (1 if size <= EXAMPLE_MAX_BYTES else 0, 1 if published else 0, size if size <= EXAMPLE_MAX_BYTES else -size)
     for c, proposal in cases:
         key=digest(c)
         if key in seen: continue
@@ -256,8 +265,13 @@ def _analyze_package(p,source,seed,count,reduce_calls,case,provider,run,cancel,g
                 search["selected_case_origin"] = search["tests"][-1]
                 search["first_mismatch_ms"] = ledger.elapsed()
             break
-        if capture_example and example is None and (not catalog_search or result["kind"] == "match"):
-            example = result
+        if capture_example and (not catalog_search or result["kind"] == "match"):
+            # The example shown for a solution with no failure: tests now run smallest first, so the
+            # first passing test is usually trivial ("1 0 / 0"). Prefer a published sample of the
+            # problem, then the largest passing test that is still small enough to draw and trace.
+            rank = example_rank(proposal, result)
+            if example is None or (catalog_search and rank > example_rank_best):
+                example, example_rank_best = result, rank
         if result["kind"] == "inconclusive":
             inconclusive[result["student"]["status"]] += 1
             if first_inconclusive is None:
