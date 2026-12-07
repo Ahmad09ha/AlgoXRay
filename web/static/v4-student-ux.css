@@ -31,6 +31,13 @@
 .catalog-settings > summary { cursor: pointer; color: var(--workspace-muted); }
 .catalog-settings[open] > summary { margin-bottom: 8px; }
 
+/* Owner request: the three steps line up with the panels below them. Step 1 has the width of the
+   problem column (.catalog-input: minmax(230px, .88fr) | 2fr, same gap); steps 2 and 3 share the
+   editor column. */
+@media (min-width: 741px) {
+  .ux-steps { --ux-gap: clamp(12px, 2vw, 20px); column-gap: var(--ux-gap);
+    grid-template-columns: max(230px, calc((100% - var(--ux-gap)) * .88 / 2.88)) minmax(0, 1fr) minmax(0, 1fr); }
+}
 @media (max-width: 740px) {
   .ux-steps { grid-template-columns: minmax(0, 1fr); }
   .ux-summary-grid { grid-template-columns: minmax(0, 1fr); }
