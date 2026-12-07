@@ -11,7 +11,7 @@
 <script src="/static/v4-graph-layout.js?rev=2" defer></script>
 <script src="/static/v4-catalog-diagrams.js?rev=11" defer></script>
   <link rel="stylesheet" href="/static/v4-code-story.css?rev=5">
-  <script src="/static/v4-catalog-performance.js?rev=2" defer></script>
+  <script src="/static/v4-catalog-performance.js?rev=3" defer></script>
 <script src="/static/v4-code-story.js?rev=4" defer></script>
   <link rel="stylesheet" href="/static/v4-student-ux.css?rev=4">
   <script src="/static/v4-student-ux.js?rev=5" defer></script>
@@ -119,7 +119,7 @@
     <div class="catalog-tabs" role="tablist" aria-label="تفاصيل النتيجة">
       <button type="button" id="tab-judgment" role="tab" aria-controls="judgment" aria-selected="true">النتيجة والاختبارات</button>
       <button type="button" id="tab-trace" role="tab" aria-controls="trace" aria-selected="false" tabindex="-1">تتبّع التنفيذ</button>
-      <button type="button" id="tab-performance" role="tab" aria-controls="performance" aria-selected="false" tabindex="-1">الأداء والتعقيد</button>
+      <button type="button" id="tab-performance" role="tab" aria-controls="performance" aria-selected="false" tabindex="-1">الأداء</button>
       <button type="button" id="tab-hints" role="tab" aria-controls="hints" aria-selected="false" tabindex="-1">التلميحات</button>
     </div>
     <div id="judgment" role="tabpanel" aria-labelledby="tab-judgment" hidden>
@@ -267,7 +267,7 @@
       </div>
       <p id="performance-scope"></p>
       <section class="catalog-figure" aria-labelledby="performance-block-title">
-        <h3 id="performance-block-title">زمن البلوكات والتعقيد</h3>
+        <h3 id="performance-block-title">زمن البلوكات</h3>
         <p id="performance-block-empty" hidden>ما في بلوكات قابلة للعرض في هالتشغيل.</p>
         <div class="catalog-table-scroll">
           <table id="performance-blocks"><thead><tr><th>البلوك</th><th>المرّات المرصودة</th><th>الزمن التراكمي</th><th>متوسط الزمن لكل دخول</th><th>التعقيد المقدّر</th></tr></thead><tbody></tbody></table>

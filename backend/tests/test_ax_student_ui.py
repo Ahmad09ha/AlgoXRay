@@ -135,7 +135,8 @@ def test_no_recheck_tab_on_the_student_page(page):
     assert page.errors == []
 
 
-def test_performance_explains_estimates_and_average_per_entry(page):
+def test_performance_shows_measured_times_and_hides_complexity_estimates(page):
+    # Owner decision 2026-12-07: complexity estimates are hidden (SHOW_COMPLEXITY = false).
     page.evaluate("""() => CatalogPerformance.showAnalysis(
         {complexity: {size_field: null, blocks: [{kind: 'module', line: 1, end_line: 9, estimate: null}], lines: [], tips: [], suggested_sizes: []}},
         {trace: {events: [], profile: {execution_wall_ns: 492200, blocks: [{kind: 'for', line: 3, end_line: 9, hits: 2, inclusive_wall_ns: 28000}]}}},
@@ -143,11 +144,11 @@ def test_performance_explains_estimates_and_average_per_entry(page):
     rows = page.locator("#performance-blocks tbody tr")
     assert rows.count() == 2
     cells = rows.nth(1).locator("td")
-    assert cells.count() == 5 and cells.nth(3).text_content() == "14.0 µs"
-    assert "ما تعرّفنا على متغير حجم المدخل" in page.locator("#performance-scope").text_content()
+    assert cells.count() == 4 and cells.nth(3).text_content() == "14.0 µs"
+    assert "ما تعرّفنا على متغير حجم المدخل" not in page.locator("#performance-scope").text_content()
     page.evaluate("""() => CatalogPerformance.showAnalysis(
         {complexity: {size_field: 't', blocks: [{kind: 'module', line: 1, end_line: 9, estimate: 'O(t)'}], lines: [], tips: [], suggested_sizes: [10, 100, 1000]}},
         {trace: {events: [], profile: {execution_wall_ns: 1, blocks: []}}}, () => {})""")
-    assert page.locator("#performance-complexity").text_content() == "O(t)"
+    assert page.locator("#performance-complexity").locator("xpath=..").is_hidden()
     assert page.locator("#performance-sizes").input_value() == "10, 100, 1000"
-    assert "عدد حالات الاختبار" in page.locator("#performance-scope").text_content()
+    assert "عدد حالات الاختبار" not in page.locator("#performance-scope").text_content()

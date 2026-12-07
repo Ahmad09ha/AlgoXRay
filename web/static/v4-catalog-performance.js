@@ -4,6 +4,16 @@ window.CatalogPerformance = (() => {
   const by = id => document.getElementById(id);
   const text = (id, value) => { by(id).textContent = value; };
   const unavailable = "غير محدد";
+  // Owner decision (2026-12-07): the static complexity estimate is hidden from students for now.
+  // Measured times stay. Set to true to show the estimate column, the program estimate and the
+  // fitted growth slope again; the backend still computes them.
+  const SHOW_COMPLEXITY = false;
+  function hideComplexityColumn(tableId) {
+    const host = by(tableId);
+    const table = host?.tagName === "TABLE" ? host : host?.querySelector("table");
+    const head = table?.tHead?.rows?.[0];
+    if (head && head.cells.length) head.cells[head.cells.length - 1].hidden = !SHOW_COMPLEXITY;
+  }
   const kinds = {module: "البرنامج", function: "دالة", for: "حلقة for", while: "حلقة while", if: "شرط",
     asyncfor: "حلقة async for", try: "معالجة استثناء", trystar: "معالجة استثناء", match: "مطابقة",
     with: "كتلة with", asyncwith: "كتلة async with"};
@@ -49,15 +59,18 @@ window.CatalogPerformance = (() => {
     text("performance-total", duration(profile?.execution_wall_ns));
     const moduleEstimate = estimates.find(row => row.kind === "module")?.estimate;
     text("performance-complexity", moduleEstimate ?? unavailable);
+    by("performance-complexity").parentElement.hidden = !SHOW_COMPLEXITY;
+    hideComplexityColumn("performance-blocks");
+    hideComplexityColumn("performance-lines");
     const axis = analysis.complexity?.size_field;
     // AX-005: say why the complexity is unknown instead of a bare "غير محدد".
     const firstUnknown = (analysis.complexity?.lines ?? []).find(row => !row.estimate);
-    const why = moduleEstimate ? "" : !axis ?
+    const why = !SHOW_COMPLEXITY || moduleEstimate ? "" : !axis ?
       "لم نقدّر التعقيد: ما تعرّفنا على متغير حجم المدخل في حلّك (عادةً يُقرأ مثل n = int(input())). " :
       firstUnknown ? "لم نقدّر التعقيد الكلي: السطر " + firstUnknown.line + " يستعمل بنية ما منقدّر كلفتها بعد (مثل نص أو دالة أو قائمة غير معروفة الطول). " : "";
     text("performance-scope", why + (profile?.status === "partial" ? "القياس مع التتبّع جزئي. " : "") +
       "زمن البلوكات تراكمي ويشمل البلوكات الداخلة فيه، والتتبّع يبطّئ التشغيل؛ للأرقام الحقيقية استعمل القياس بدون تتبّع تحت. " +
-      (axis ? "التعقيد تقدير من بنية الكود حسب " + (axis === "t" ? "t (عدد حالات الاختبار)" : "حقل الحجم " + axis) + "، بكلفة ثابتة للعمليات الحسابية. " : ""));
+      (SHOW_COMPLEXITY && axis ? "التعقيد تقدير من بنية الكود حسب " + (axis === "t" ? "t (عدد حالات الاختبار)" : "حقل الحجم " + axis) + "، بكلفة ثابتة للعمليات الحسابية. " : ""));
     const events = witness?.trace?.events ?? [];
     function label(line, caption) {
       const index = events.findIndex(event => event.line === line);
@@ -75,8 +88,9 @@ window.CatalogPerformance = (() => {
     body.replaceChildren();
     for (const row of rows) {
       // AX-005: the average time per entry is cumulative time / entries (no division by zero).
-      addRow(body, [label(row.line, labelBlock(row)), row.hits ?? "—", row.hits ? duration(row.inclusive_wall_ns) : "—",
-        row.hits ? duration(Math.round(row.inclusive_wall_ns / row.hits)) : "—", row.estimate ?? unavailable]);
+      const cells = [label(row.line, labelBlock(row)), row.hits ?? "—", row.hits ? duration(row.inclusive_wall_ns) : "—",
+        row.hits ? duration(Math.round(row.inclusive_wall_ns / row.hits)) : "—"];
+      addRow(body, SHOW_COMPLEXITY ? [...cells, row.estimate ?? unavailable] : cells);
     }
     by("performance-blocks").hidden = !rows.length;
     by("performance-block-empty").hidden = Boolean(rows.length);
@@ -92,7 +106,10 @@ window.CatalogPerformance = (() => {
     const lines = [...timed.entries()].sort(([, a], [, b]) => b.wall - a.wall).slice(0, 12);
     const lineBody = by("performance-lines").querySelector("tbody");
     lineBody.replaceChildren();
-    for (const [line, stats] of lines) addRow(lineBody, [label(line, "السطر " + line), stats.hits, duration(stats.wall), lineEstimates.get(line) ?? unavailable]);
+    for (const [line, stats] of lines) {
+      const cells = [label(line, "السطر " + line), stats.hits, duration(stats.wall)];
+      addRow(lineBody, SHOW_COMPLEXITY ? [...cells, lineEstimates.get(line) ?? unavailable] : cells);
+    }
     by("performance-lines").hidden = !lines.length;
     by("performance-hotspot").hidden = !lines.length || lines[0][1].wall === 0;
     if (lines.length) text("performance-hotspot", "ابدأ بفحص السطر " + lines[0][0] + "؛ أخذ أكبر زمن ذاتي في هالتتبّع.");
@@ -146,7 +163,7 @@ window.CatalogPerformance = (() => {
       result.stop_reason !== "completed" ? messages[result.stop_reason] ?? messages.incomplete :
       result.points.some(point => point.correctness === "recorded_mismatch") ?
         "انتهى القياس، لكن حلّك خالف الخرج المتوقع في مدخل مقاس: هذا زمن حل خرجه خاطئ، وليس أداء حل صحيح." : messages.benchmark_observation);
-    const fit = result.growth?.status === "descriptive_fit" ? " ميل النمو المرصود " + result.growth.wall_log_log_exponent + " ضمن هذه الأحجام." : "";
+    const fit = SHOW_COMPLEXITY && result.growth?.status === "descriptive_fit" ? " ميل النمو المرصود " + result.growth.wall_log_log_exponent + " ضمن هذه الأحجام." : "";
     const checked = comparing && result.checks?.length ? " فُحص خرج النسختين على " + result.checks.length + " مدخلات." : "";
     text("performance-measure-caption", "ثلاث تشغيلات لكل مدخل داخل العامل بدون تتبّع، وتشمل ترجمة وتشغيل Python." + checked + fit);
   }
